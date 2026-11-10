@@ -1,0 +1,66 @@
+{
+ "schema": 1,
+ "load_path": [
+  ".",
+  "lisp",
+  "tests"
+ ],
+ "support": [],
+ "cases": [
+  {
+   "name": "childframe-wm-create-describes-itself",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "A new controller starts on its first workspace with no windows."
+  },
+  {
+   "name": "childframe-wm-create-rejects-bad-workspaces",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Workspaces must be a nonempty list of unique symbols."
+  },
+  {
+   "name": "childframe-wm-open-describes-the-window",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Opening a buffer records one window with the requested title and geometry."
+  },
+  {
+   "name": "childframe-wm-open-defaults-to-the-buffer-name-and-a-rect",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Without a title or intent the window takes the buffer name and the default rectangle."
+  },
+  {
+   "name": "childframe-wm-open-rejects-invalid-input",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "A dead buffer, an unknown policy, a bad dismiss or rect, or an unknown workspace signals."
+  },
+  {
+   "name": "childframe-wm-close-keeps-the-buffer-by-default",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "The default close policy leaves the buffer alive and the second close is a no-op."
+  },
+  {
+   "name": "childframe-wm-close-kills-when-asked",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "A kill close policy kills the buffer it was told to own."
+  },
+  {
+   "name": "childframe-wm-focus-orders-the-stack",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Focusing an older window moves it to the top of the stack."
+  },
+  {
+   "name": "childframe-wm-close-returns-focus-to-the-newest-live-window",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Closing the focused window focuses the newest window that is still open."
+  },
+  {
+   "name": "childframe-wm-open-switches-workspace",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Opening into another workspace makes it the active one."
+  },
+  {
+   "name": "childframe-wm-state-is-detached",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Callers can retain the returned state without changing the controller."
+  }
+ ]
+}

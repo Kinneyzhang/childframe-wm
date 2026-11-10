@@ -1,0 +1,66 @@
+;;; childframe-wm-present.el --- Presenters: real child frames or a recorder -*- lexical-binding: t; -*-
+
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
+;;; Commentary:
+
+;; Internal: the controller talks to a presenter through six verbs, open, close,
+;; move, resize, show and raise, and receives two reports, geometry-changed and
+;; activate.  `frames' draws a real child frame; `null' records the verbs so
+;; that the model can be tested in batch.
+
+;;; Code:
+
+(require 'cl-lib)
+(require 'childframe-wm-record)
+(require 'childframe-wm-title)
+
+(declare-function childframe-wm-surface-open "childframe-wm-surface" (window))
+(declare-function childframe-wm-surface-close "childframe-wm-surface" (frame))
+
+(defun cfw-present-resolve (presenter)
+  "Return the presenter implementation for PRESENTER.
+PRESENTER is `frames', `null', or an object returned by
+`cfw-present-null'.  Signals `childframe-wm-error' for anything else."
+  (cond
+   ((consp presenter) presenter)
+   ((eq presenter 'null) (cfw-present-null))
+   ((eq presenter 'frames) 'frames)
+   ((null presenter)
+    (signal 'childframe-wm-error (list "a presenter is required" nil)))
+   (t (signal 'childframe-wm-error (list "unknown presenter" presenter)))))
+
+;;;; Null presenter
+
+(defun cfw-present-null ()
+  "Return a presenter that records calls instead of drawing a frame."
+  (list :kind 'null :log (list nil)))
+
+(defun cfw--null-record (presenter verb window)
+  "Record VERB on WINDOW in the null PRESENTER."
+  (let ((cell (plist-get presenter :log)))
+    (setcar cell (cons (list verb (plist-get window :id)) (car cell)))))
+
+;;;; Verbs
+
+(defun cfw-present-open (presenter window)
+  "Open WINDOW through PRESENTER and return its handle."
+  (if (eq presenter 'frames)
+      (childframe-wm-surface-open window)
+    (cfw--null-record presenter 'open (list :id (cfw--window-id window)))
+    (list :handle (cfw--window-id window))))
+
+(defun cfw-present-close (presenter handle)
+  "Close HANDLE through PRESENTER."
+  (if (eq presenter 'frames)
+      (childframe-wm-surface-close handle)
+    (cfw--null-record presenter 'close (list :id (plist-get handle :handle)))))
+
+(defun cfw-present-raise (presenter handle)
+  "Raise HANDLE through PRESENTER."
+  (if (eq presenter 'frames)
+      (childframe-wm-surface-raise handle)
+    (cfw--null-record presenter 'raise (list :id (plist-get handle :handle)))))
+
+(provide 'childframe-wm-present)
+;;; childframe-wm-present.el ends here
