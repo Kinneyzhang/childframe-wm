@@ -126,6 +126,11 @@
    "name": "childframe-wm-dock-shows-the-active-workspace",
    "file": "tests/childframe-wm-tests.el",
    "purpose": "The dock lists the windows of the active workspace and marks minimized ones."
+  },
+  {
+   "name": "childframe-wm-open-records-the-input-and-fit-policies",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "KEYS nil and FIT are recorded in the public window state."
   }
  ]
 }

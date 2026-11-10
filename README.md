@@ -64,6 +64,18 @@ workspace to `childframe-wm-session-file`; the default controller does that on
 exit, and `M-x childframe-wm-restore-session` reopens them. A buffer comes back
 from its file; a buffer with no file only comes back within the same session.
 
+## Window policies
+
+`childframe-wm-open` takes the five policies that decide how a window behaves:
+
+| Keyword | Default | Meaning |
+| --- | --- | --- |
+| `:keys` | `t` | `nil` makes the window click-through: it never takes the keyboard, which suits a status or preview window |
+| `:close` | `bury` | `bury` keeps the buffer, `kill` deletes it, `stop` leaves it alone |
+| `:dismiss` | `nil` | a number closes the window after that many seconds, `t` closes it when it loses the focus |
+| `:dedicated` | `nil` | `display-buffer` may not replace the buffer |
+| `:fit` | `nil` | size the window to its content once it is shown; `childframe-wm-fit` refits later |
+
 ## Chrome
 
 A window draws one header line as its title bar and nothing else, so the buffer

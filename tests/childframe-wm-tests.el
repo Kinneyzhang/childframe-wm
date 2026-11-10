@@ -332,5 +332,17 @@
     (kill-buffer main-buffer)
     (kill-buffer work-buffer)))
 
+(ert-deftest childframe-wm-open-records-the-input-and-fit-policies ()
+  "KEYS nil is recorded and FIT is reported, so a presenter can honour them."
+  (let* ((controller (cfw-tests--controller))
+         (buffer (cfw-tests--buffer)))
+    (let* ((id (childframe-wm-open controller :buffer buffer :title "quiet" :keys nil))
+           (state (childframe-wm-window controller id)))
+      (should-not (plist-get state :keys)))
+    (let* ((id (childframe-wm-open controller :buffer buffer :title "fit" :fit t))
+           (state (childframe-wm-window controller id)))
+      (should (plist-get state :fit)))
+    (kill-buffer buffer)))
+
 (provide 'childframe-wm-tests)
 ;;; childframe-wm-tests.el ends here

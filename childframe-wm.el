@@ -29,7 +29,7 @@
 ;; is `frames' (the default) to draw real child frames, or `null' to record
 ;; operations without creating a frame, which is what batch tests use.
 ;;
-;; Function: childframe-wm-open (controller &key title buffer intent close dismiss dedicated workspace)
+;; Function: childframe-wm-open (controller &key title buffer intent close dismiss dedicated workspace keys fit)
 ;;;###autoload (autoload 'childframe-wm-open "childframe-wm" nil nil)
 ;; Open BUFFER in a window and return its id, a symbol.  TITLE defaults to the
 ;; buffer name and is the text of the window's title bar.  INTENT is
@@ -38,8 +38,11 @@
 ;; work area.  CLOSE is `bury' (default, keep the buffer), `kill' or `stop`.
 ;; DISMISS is nil (default, keep the window until closed), `t' (hide it when the
 ;; session travels elsewhere) or a number of seconds.  DEDICATED non-nil stops
+;; `display-buffer' from replacing the buffer.  DEDICATED non-nil stops
 ;; `display-buffer' from replacing the buffer.  WORKSPACE defaults to the
-;; controller's active workspace.
+;; controller's active workspace.  KEYS nil makes the window click-through: it
+;; never takes the keyboard, which suits a status or preview window.  FIT
+;; non-nil sizes the window to its content once it is shown.
 ;;
 ;; Function: childframe-wm-close (controller id)
 ;;;###autoload (autoload 'childframe-wm-close "childframe-wm" nil nil)
@@ -143,6 +146,10 @@
 ;; Function: childframe-wm-resize (controller id dw dh)
 ;; Grow window ID by DW and DH pixels and return the new rect.
 ;;
+;; Function: childframe-wm-fit (controller id)
+;; Size window ID to its content within the parent frame and return the new
+;; rect.  `childframe-wm-open' does it for you when `:fit' is non-nil.
+;;
 ;; Function: childframe-wm-maximize (controller id)
 ;; Fill the parent frame with window ID, remembering the rect it had.
 ;;
@@ -209,7 +216,7 @@
 ;;;; Controller
 
 (cl-defstruct (cfw--controller (:constructor cfw--controller-create))
-  name workspaces active presenter windows stack history)
+  name workspaces active presenter windows stack history parent)
 
 (cl-defun childframe-wm-create (&key name (workspaces '(main)) (presenter 'frames))
   "Create a controller for floating windows."
@@ -224,7 +231,10 @@
      :presenter (cfw-present-resolve presenter)
      :windows (make-hash-table :test #'eq)
      :stack nil
-     :history nil)))
+     :history nil
+     ;; The frame a window floats over.  Fixed at creation, so a second window
+     ;; never becomes a child of the first one's frame.
+     :parent (selected-frame))))
 
 (defun childframe-wm-windows (controller)
   "Return detached public state for every window, newest first."
@@ -245,7 +255,7 @@
 
 ;;;; Windows
 
-(cl-defun childframe-wm-open (controller &key title buffer intent close dismiss dedicated workspace)
+(cl-defun childframe-wm-open (controller &key title buffer intent close dismiss dedicated workspace keys fit)
   "Open BUFFER as a floating window and return its id."
   (let* ((id (cfw--fresh-id controller))
          (window (cfw--make-window id
@@ -253,7 +263,7 @@
                                    (cfw--controller-active controller)
                                    :title title :buffer buffer :intent intent
                                    :close close :dismiss dismiss :dedicated dedicated
-                                   :workspace workspace)))
+                                   :workspace workspace :keys keys :fit fit)))
     (puthash id window (cfw--controller-windows controller))
     (setf (cfw--controller-stack controller)
           (cons id (cfw--controller-stack controller)))
@@ -272,6 +282,8 @@
        (setf (cfw--controller-history controller)
              (delq id (cfw--controller-history controller)))
        (signal (car err) (cdr err))))
+    (when (cfw--window-fit window)
+      (childframe-wm-fit controller id))
     (cfw--arm-dismiss controller window)
     (cfw--announce-focus controller)
     (cfw--refresh-dock)
@@ -426,6 +438,52 @@ Return WORKSPACE.  Signals `childframe-wm-error' for an unknown workspace."
         (childframe-wm-focus controller id)
         saved))))
 
+(defun childframe-wm-fit (controller id)
+  "Size window ID to its content, within the parent frame.
+Return the new rect.  Useful after the buffer grew, or for a window opened with
+`:fit' non-nil.  The width follows the longest line and the height the number of
+lines, bounded by the parent frame and by a usable minimum."
+  (let ((window (cfw--window-record controller id)))
+    (unless window
+      (signal 'childframe-wm-error (list "unknown window" id)))
+    (let* ((frame (cfw--window-frame window))
+           (parent (cfw--parent-frame controller id))
+           (rect (cfw--window-rect window))
+           (buffer (plist-get (cfw--window-host window) :buffer)))
+      (if (not (buffer-live-p buffer))
+          rect
+        (let* ((char-width (frame-char-width parent))
+               (line-height (frame-char-height parent))
+               (content (with-current-buffer buffer
+                          (save-excursion
+                            (goto-char (point-min))
+                            (let ((lines 0) (width 0))
+                              (while (and (not (eobp)) (< lines 400))
+                                (setq width (max width (string-pixel-width
+                                                        (buffer-substring
+                                                         (line-beginning-position)
+                                                         (line-end-position)))))
+                                (setq lines (1+ lines))
+                                (forward-line 1))
+                              (list width lines)))))
+               (text-width (car content))
+               (text-lines (cadr content))
+               (width (max (* 24 char-width)
+                           (min (frame-inner-width parent)
+                                (+ text-width (* 3 char-width)))))
+               (header (if (framep frame)
+                           (window-header-line-height (frame-root-window frame))
+                         0))
+               (height (max (* 8 line-height)
+                            (min (frame-inner-height parent)
+                                 (+ (* text-lines line-height) header
+                                    (* 2 line-height)))))
+               (sized (list (nth 0 rect) (nth 1 rect) width height)))
+          (setf (cfw--window-rect window) sized)
+          (when (framep frame)
+            (cfw-present-resize (cfw--controller-presenter controller) frame sized))
+          sized)))))
+
 (defun childframe-wm-toggle-maximize (controller id)
   "Maximize window ID, or return it to its previous rect when it is maximized."
   (let ((window (cfw--window-record controller id)))
@@ -436,11 +494,10 @@ Return WORKSPACE.  Signals `childframe-wm-error' for an unknown workspace."
       (childframe-wm-maximize controller id))))
 
 (defun cfw--parent-frame (controller id)
-  "Return the parent frame of window ID, or the selected frame."
-  (let* ((window (cfw--window-record controller id))
-         (frame (and window (cfw--window-frame window))))
-    (or (and (frame-live-p frame) (frame-parent frame))
-        (selected-frame))))
+  "Return the frame window ID floats over."
+  (ignore id)
+  (or (cfw--controller-parent controller)
+      (selected-frame)))
 
 (defun cfw--focused (controller)
   "Return the newest window of CONTROLLER that is not minimized, or nil."
@@ -734,6 +791,8 @@ Nil means they create one on first use, with a single `main' workspace and the
   (let* ((controller (childframe-wm-controller))
          (id (cfw--focused controller)))
     (and id (childframe-wm-resize controller id dw dh))))
+
+(declare-function cfw--window-fit "childframe-wm-record" (window))
 
 (defvar childframe-wm-command-map)
 

@@ -22,6 +22,9 @@
   window; the real tabs keep their space and the chips give way first.
 - Sessions: `childframe-wm-save-session`, `-restore-session` and an automatic
   save of the default controller when Emacs exits.
+- `:keys' and `:fit' window policies, plus `childframe-wm-fit'.
+- The controller keeps the frame it floats over, so windows opened one after
+  another stay siblings instead of nesting inside the previous child frame.
 - `childframe-wm-status-line` echoes the focused window's mode line, because a
   child frame has none.
 - Dismiss policies: a number closes the window after that many seconds, `t`

@@ -19,9 +19,9 @@
 (defconst cfw--default-title "window")
 
 (cl-defstruct (cfw--window (:constructor cfw--window-create))
-  id title host keys close dismiss dedicated workspace intent rect saved state frame timer)
+  id title host keys close dismiss dedicated workspace intent rect saved state frame timer fit)
 
-(cl-defun cfw--make-window (id spaces active &key title buffer intent close dismiss dedicated workspace)
+(cl-defun cfw--make-window (id spaces active &key title buffer intent close dismiss dedicated workspace keys fit)
   "Validate the arguments for window ID and return its record.
 SPACES and ACTIVE come from the controller; a window may only join a workspace
 the controller already owns."
@@ -42,7 +42,8 @@ the controller already owns."
      :id id
      :title (or (and title (format "%s" title)) (buffer-name buffer))
      :host (list :buffer buffer)
-     :keys t
+     :keys (if (eq keys nil) nil t)
+     :fit (and fit t)
      :close policy
      :dismiss dismiss
      :dedicated (and dedicated t)
@@ -77,7 +78,9 @@ minimized and sits in that workspace."
         :state (cfw--window-state window)
         :close (cfw--window-close window)
         :dismiss (cfw--window-dismiss window)
-        :dedicated (cfw--window-dedicated window)))
+        :dedicated (cfw--window-dedicated window)
+        :keys (cfw--window-keys window)
+        :fit (cfw--window-fit window)))
 
 (provide 'childframe-wm-record)
 ;;; childframe-wm-record.el ends here

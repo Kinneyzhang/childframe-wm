@@ -40,10 +40,9 @@ buttons on the right with a left-aligned title.  Nil draws no title bar.")
   "Create the frame for WINDOW of CONTROLLER and return it."
   (unless (childframe-wm-surface-supported-p)
     (signal 'childframe-wm-error (list "this display cannot show child frames")))
-  (let* ((parent (selected-frame))
+  (let* ((parent (or (cfw--controller-parent controller) (selected-frame)))
          (rect (cfw--window-rect window))
-         (frame (make-frame
-                 `((parent-frame . ,parent)
+         (params `((parent-frame . ,parent)
                    (undecorated . t)
                    (left . ,(nth 0 rect))
                    (top . ,(nth 1 rect))
@@ -59,7 +58,10 @@ buttons on the right with a left-aligned title.  Nil draws no title bar.")
                    (top-visible . 24)
                    (bottom-visible . 24)
                    (keep-ratio . t)
-                   (title . ,(cfw--window-title window))))))
+                   (title . ,(cfw--window-title window))))
+         (frame (make-frame (if (cfw--window-keys window)
+                                params
+                              (cons '(no-accept-focus . t) params)))))
     ;; width and height are pixel values, so they must not go through the
     ;; character-based frame parameters.
     (set-frame-size frame (nth 2 rect) (nth 3 rect) t)
