@@ -19,6 +19,9 @@
 (require 'childframe-wm-record)
 (require 'childframe-wm-title)
 
+(declare-function childframe-wm-close "childframe-wm" (controller id))
+(declare-function childframe-wm-minimize "childframe-wm" (controller id))
+
 (defconst cfw-surface--surface-lift 4)
 (defconst cfw-surface--title-lift 10)
 (defconst cfw-surface--border-lift 22)
@@ -32,8 +35,8 @@ buttons on the right with a left-aligned title.  Nil draws no title bar.")
   "Return non-nil where a child frame can be displayed."
   (or (display-graphic-p) (featurep 'tty-child-frames)))
 
-(defun childframe-wm-surface-open (window)
-  "Create the frame for WINDOW and return it."
+(defun childframe-wm-surface-open (window controller)
+  "Create the frame for WINDOW of CONTROLLER and return it."
   (unless (childframe-wm-surface-supported-p)
     (signal 'childframe-wm-error (list "this display cannot show child frames")))
   (let* ((parent (selected-frame))
@@ -60,6 +63,8 @@ buttons on the right with a left-aligned title.  Nil draws no title bar.")
     ;; character-based frame parameters.
     (set-frame-size frame (nth 2 rect) (nth 3 rect) t)
     (set-frame-parameter frame 'cfw-window (cfw--window-title window))
+    (set-frame-parameter frame 'cfw-window-id (cfw--window-id window))
+    (set-frame-parameter frame 'cfw-controller controller)
     (cfw-surface--restyle frame)
     (let ((root (frame-root-window frame)))
       (set-window-parameter root 'mode-line-format 'none)
@@ -78,6 +83,17 @@ buttons on the right with a left-aligned title.  Nil draws no title bar.")
     (when (frame-parent frame)
       (select-frame (frame-parent frame)))
     (delete-frame frame)))
+
+(defun childframe-wm-surface-hide (frame)
+  "Take FRAME off the display without deleting it."
+  (when (frame-live-p frame)
+    (make-frame-invisible frame)))
+
+(defun childframe-wm-surface-show (frame)
+  "Put a hidden FRAME back on the display."
+  (when (frame-live-p frame)
+    (make-frame-visible frame)
+    (raise-frame frame)))
 
 (defun childframe-wm-surface-raise (frame)
   "Raise FRAME above its siblings."
@@ -219,12 +235,22 @@ width instead."
 ;;;; Title-bar commands
 
 (defun cfw-surface--control (command)
-  "Run the controller operation named by COMMAND for this title-bar click."
-  (let ((frame (cfw-surface--event-frame last-command-event)))
+  "Run the controller operation named by COMMAND for this title-bar click.
+The click goes through the controller, so closing or minimizing from the title
+bar leaves the model in the same state as the public commands do."
+  (let* ((frame (cfw-surface--event-frame last-command-event))
+         (controller (and (frame-live-p frame)
+                          (frame-parameter frame 'cfw-controller)))
+         (id (and (frame-live-p frame)
+                  (frame-parameter frame 'cfw-window-id))))
     (when (frame-live-p frame)
       (pcase command
-        ('close (childframe-wm-surface-close frame))
-        ('minimize (make-frame-invisible frame))
+        ('close (if controller
+                    (childframe-wm-close controller id)
+                  (childframe-wm-surface-close frame)))
+        ('minimize (if controller
+                       (childframe-wm-minimize controller id)
+                     (childframe-wm-surface-hide frame)))
         ('maximize (cfw-surface--maximize frame))))))
 
 (defun cfw-surface--maximize (frame)

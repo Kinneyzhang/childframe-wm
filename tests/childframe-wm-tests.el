@@ -162,5 +162,32 @@
     (kill-buffer first-buffer)
     (kill-buffer second-buffer)))
 
+(ert-deftest childframe-wm-minimize-hides-and-restores ()
+  "Minimize keeps the record, moves the focus and restore brings it back."
+  (let* ((controller (cfw-tests--controller))
+         (first-buffer (cfw-tests--buffer))
+         (second-buffer (cfw-tests--buffer))
+         (first (childframe-wm-open controller :buffer first-buffer :title "first"))
+         (second (childframe-wm-open controller :buffer second-buffer :title "second")))
+    (should (childframe-wm-minimize controller second))
+    (should (eq 'minimized (plist-get (childframe-wm-window controller second) :state)))
+    (should (eq first (plist-get (childframe-wm-state controller) :focused)))
+    (should (childframe-wm-restore controller second))
+    (should (eq 'normal (plist-get (childframe-wm-window controller second) :state)))
+    (should (eq second (plist-get (childframe-wm-state controller) :focused)))
+    (kill-buffer first-buffer)
+    (kill-buffer second-buffer)))
+
+(ert-deftest childframe-wm-focus-restores-a-minimized-window ()
+  "Focusing a minimized window shows it again."
+  (let* ((controller (cfw-tests--controller))
+         (buffer (cfw-tests--buffer))
+         (id (childframe-wm-open controller :buffer buffer :title "solo")))
+    (childframe-wm-minimize controller id)
+    (should (null (plist-get (childframe-wm-state controller) :focused)))
+    (childframe-wm-focus controller id)
+    (should (eq 'normal (plist-get (childframe-wm-window controller id) :state)))
+    (kill-buffer buffer)))
+
 (provide 'childframe-wm-tests)
 ;;; childframe-wm-tests.el ends here

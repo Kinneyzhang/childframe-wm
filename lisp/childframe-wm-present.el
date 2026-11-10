@@ -4,8 +4,8 @@
 
 ;;; Commentary:
 
-;; Internal: the controller talks to a presenter through six verbs, open, close,
-;; move, resize, show and raise, and receives two reports, geometry-changed and
+;; Internal: the controller talks to a presenter through the verbs open, close,
+;; hide, show and raise, and receives two reports, geometry-changed and
 ;; activate.  `frames' draws a real child frame; `null' records the verbs so
 ;; that the model can be tested in batch.
 
@@ -15,7 +15,9 @@
 (require 'childframe-wm-record)
 (require 'childframe-wm-title)
 
-(declare-function childframe-wm-surface-open "childframe-wm-surface" (window))
+(declare-function childframe-wm-surface-open "childframe-wm-surface" (window controller))
+(declare-function childframe-wm-surface-hide "childframe-wm-surface" (frame))
+(declare-function childframe-wm-surface-show "childframe-wm-surface" (frame))
 (declare-function childframe-wm-surface-close "childframe-wm-surface" (frame))
 
 (defun cfw-present-resolve (presenter)
@@ -43,10 +45,10 @@ PRESENTER is `frames', `null', or an object returned by
 
 ;;;; Verbs
 
-(defun cfw-present-open (presenter window)
-  "Open WINDOW through PRESENTER and return its handle."
+(defun cfw-present-open (presenter window controller)
+  "Open WINDOW for CONTROLLER through PRESENTER and return its handle."
   (if (eq presenter 'frames)
-      (childframe-wm-surface-open window)
+      (childframe-wm-surface-open window controller)
     (cfw--null-record presenter 'open (list :id (cfw--window-id window)))
     (list :handle (cfw--window-id window))))
 
@@ -61,6 +63,18 @@ PRESENTER is `frames', `null', or an object returned by
   (if (eq presenter 'frames)
       (childframe-wm-surface-raise handle)
     (cfw--null-record presenter 'raise (list :id (plist-get handle :handle)))))
+
+(defun cfw-present-hide (presenter handle)
+  "Hide HANDLE through PRESENTER."
+  (if (eq presenter 'frames)
+      (childframe-wm-surface-hide handle)
+    (cfw--null-record presenter 'hide (list :id (plist-get handle :handle)))))
+
+(defun cfw-present-show (presenter handle)
+  "Show HANDLE again through PRESENTER."
+  (if (eq presenter 'frames)
+      (childframe-wm-surface-show handle)
+    (cfw--null-record presenter 'show (list :id (plist-get handle :handle)))))
 
 (provide 'childframe-wm-present)
 ;;; childframe-wm-present.el ends here

@@ -71,6 +71,16 @@
    "name": "childframe-wm-cycle-and-close-use-the-stack",
    "file": "tests/childframe-wm-tests.el",
    "purpose": "Cycle walks the stack and close-focused removes the newest window."
+  },
+  {
+   "name": "childframe-wm-minimize-hides-and-restores",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Minimize keeps the record, moves the focus, and restore shows the window again."
+  },
+  {
+   "name": "childframe-wm-focus-restores-a-minimized-window",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Focusing a minimized window shows it again."
   }
  ]
 }
