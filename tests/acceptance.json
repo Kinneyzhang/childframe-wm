@@ -111,6 +111,21 @@
    "name": "childframe-wm-dock-mode-edits-the-tab-bar",
    "file": "tests/childframe-wm-tests.el",
    "purpose": "The dock mode adds its formatter to the tab bar and takes it away again."
+  },
+  {
+   "name": "childframe-wm-nudge-moves-and-resizes",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "One arrow key moves the focused window, Shift plus an arrow resizes it."
+  },
+  {
+   "name": "childframe-wm-toggle-maximize-round-trips",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "The maximize toggle maximizes once and restores on the second call."
+  },
+  {
+   "name": "childframe-wm-dock-shows-the-active-workspace",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "The dock lists the windows of the active workspace and marks minimized ones."
   }
  ]
 }

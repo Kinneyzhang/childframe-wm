@@ -42,7 +42,7 @@ open so the tab bar looks exactly as it did before."
                          childframe-wm-default-controller)))
     (if (null controller)
         ""
-      (let* ((frame (selected-frame))
+      (let* ((frame (or (frame-parent (selected-frame)) (selected-frame)))
              (windows (seq-filter
                        (lambda (window)
                          (eq (cfw--window-workspace window)
@@ -122,12 +122,18 @@ never measures it; it just leaves room and gives up its own chips first.")
   "Return non-nil when the dock is part of `tab-bar-format'."
   (memq 'childframe-wm-dock-tabs tab-bar-format))
 
+(defvar cfw-dock--owns-tab-bar nil
+  "Non-nil when the dock turned the tab bar on and should turn it off again.")
+
 (defun childframe-wm-dock-enable ()
   "Put the dock at the right end of the tab bar and redraw it.
 The tab bar is the only row Emacs keeps free for this, so enabling the dock
-turns the tab bar on."
+turns the tab bar on, and turning the dock off turns it off again when the dock
+was the one that turned it on."
   (require 'tab-bar)
-  (tab-bar-mode 1)
+  (unless (bound-and-true-p tab-bar-mode)
+    (setq cfw-dock--owns-tab-bar t)
+    (tab-bar-mode 1))
   (setq tab-bar-format
         (append (remove 'childframe-wm-dock-tabs tab-bar-format)
                 '(childframe-wm-dock-tabs)))
@@ -136,6 +142,9 @@ turns the tab bar on."
 (defun childframe-wm-dock-disable ()
   "Take the dock out of the tab bar and redraw it."
   (setq tab-bar-format (remove 'childframe-wm-dock-tabs tab-bar-format))
+  (when cfw-dock--owns-tab-bar
+    (setq cfw-dock--owns-tab-bar nil)
+    (tab-bar-mode -1))
   (force-mode-line-update t))
 
 (provide 'childframe-wm-dock)

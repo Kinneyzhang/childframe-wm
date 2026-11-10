@@ -274,6 +274,7 @@
        (signal (car err) (cdr err))))
     (cfw--arm-dismiss controller window)
     (cfw--announce-focus controller)
+    (cfw--refresh-dock)
     id))
 
 (defun childframe-wm-window (controller id)
@@ -300,6 +301,7 @@
         (when frame (cfw-present-close presenter frame))
         (cfw--release-content window)
         (cfw--restore-focus controller)
+        (cfw--refresh-dock)
         t))))
 
 (defun childframe-wm-minimize (controller id)
@@ -318,6 +320,7 @@ Return non-nil when ID existed."
         (let ((next (cfw--next-live-window controller)))
           (when next (childframe-wm-focus controller next))))
       (cfw--announce-focus controller)
+      (cfw--refresh-dock)
       id)))
 
 (defun childframe-wm-restore (controller id)
@@ -330,6 +333,7 @@ Return non-nil when ID existed."
         (when (and was-minimized frame)
           (cfw-present-show (cfw--controller-presenter controller) frame)))
       (childframe-wm-focus controller id)
+      (cfw--refresh-dock)
       id)))
 
 (defun childframe-wm-switch-workspace (controller workspace)
@@ -347,6 +351,7 @@ Return WORKSPACE.  Signals `childframe-wm-error' for an unknown workspace."
           (cfw-present-hide (cfw--controller-presenter controller) frame)))))
   (let ((next (cfw--focused controller)))
     (when next (childframe-wm-focus controller next)))
+  (cfw--refresh-dock)
   workspace)
 
 (defun cfw--controller-window-list (controller)
@@ -487,6 +492,12 @@ A window is visible when it is not minimized and sits in the active workspace."
   :type 'file
   :group 'childframe-wm)
 
+(defun cfw--refresh-dock ()
+  "Repaint the tab bar when the dock is showing, so the chips follow the model."
+  (when (and (fboundp 'childframe-wm-dock-enabled-p)
+             (childframe-wm-dock-enabled-p))
+    (force-mode-line-update t)))
+
 (defun cfw--announce-focus (controller)
   "Echo the focused window's mode line for CONTROLLER.
 A child frame has no mode line, so the echo area carries the state of the window
@@ -616,6 +627,7 @@ Return the number of windows reopened."
     (when next (childframe-wm-focus controller next))))
 
 (declare-function cfw-dock-tabs "childframe-wm-dock" ())
+(declare-function childframe-wm-dock-enabled-p "childframe-wm-dock" ())
 (declare-function childframe-wm-dock-enable "childframe-wm-dock" ())
 (declare-function childframe-wm-dock-disable "childframe-wm-dock" ())
 

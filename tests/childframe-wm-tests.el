@@ -282,5 +282,55 @@
         (should-not (memq 'childframe-wm-dock-tabs tab-bar-format)))
     (childframe-wm-dock-mode -1)))
 
+(ert-deftest childframe-wm-nudge-moves-and-resizes ()
+  "One arrow key moves the focused window, Shift plus an arrow resizes it."
+  (let* ((childframe-wm-default-controller (cfw-tests--controller))
+         (buffer (cfw-tests--buffer))
+         (id (childframe-wm-open-buffer buffer)))
+    (setq last-command-event 'right)
+    (childframe-wm-nudge)
+    (should (equal (list (+ 40 childframe-wm-nudge-step) 60 640 360)
+                   (plist-get (childframe-wm-window childframe-wm-default-controller id)
+                              :rect)))
+    (setq last-command-event 'S-down)
+    (childframe-wm-nudge)
+    (should (equal (list (+ 40 childframe-wm-nudge-step) 60 640
+                         (+ 360 childframe-wm-nudge-step))
+                   (plist-get (childframe-wm-window childframe-wm-default-controller id)
+                              :rect)))
+    (kill-buffer buffer)))
+
+(ert-deftest childframe-wm-toggle-maximize-round-trips ()
+  "The toggle maximizes once and restores on the second call."
+  (let* ((controller (cfw-tests--controller))
+         (buffer (cfw-tests--buffer))
+         (id (childframe-wm-open controller :buffer buffer :title "t")))
+    (childframe-wm-toggle-maximize controller id)
+    (should (plist-get (childframe-wm-window controller id) :maximized))
+    (childframe-wm-toggle-maximize controller id)
+    (should-not (plist-get (childframe-wm-window controller id) :maximized))
+    (kill-buffer buffer)))
+
+(ert-deftest childframe-wm-dock-shows-the-active-workspace ()
+  "The dock lists the windows of the active workspace and marks minimized ones."
+  (let* ((childframe-wm-default-controller (cfw-tests--controller))
+         (main-buffer (cfw-tests--buffer "*dock-main*"))
+         (work-buffer (cfw-tests--buffer "*dock-work*"))
+         (main-id (childframe-wm-open-buffer main-buffer)))
+    (let ((work-id (childframe-wm-open childframe-wm-default-controller
+                                       :buffer work-buffer :title "work-one"
+                                       :workspace 'work)))
+      (childframe-wm-switch-workspace childframe-wm-default-controller 'main)
+      (let ((dock (childframe-wm-dock-tabs)))
+        (should (string-match-p "dock-main" dock))
+        (should-not (string-match-p "work-one" dock))
+        (childframe-wm-minimize childframe-wm-default-controller main-id)
+        (let ((minimized-dock (childframe-wm-dock-tabs)))
+          (should (string-match-p "dock-main" minimized-dock))
+          (should (string-match-p "▁" minimized-dock))))
+      (childframe-wm-close childframe-wm-default-controller work-id))
+    (kill-buffer main-buffer)
+    (kill-buffer work-buffer)))
+
 (provide 'childframe-wm-tests)
 ;;; childframe-wm-tests.el ends here
