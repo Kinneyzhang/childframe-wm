@@ -64,14 +64,17 @@ buttons on the right with a left-aligned title.  Nil draws no title bar.")
     (let ((root (frame-root-window frame)))
       (set-window-parameter root 'mode-line-format 'none)
       (set-window-buffer root (plist-get (cfw--window-host window) :buffer))
-      (set-window-dedicated-p root (cfw--window-dedicated window))
-      (cfw-surface--title-bar frame))
+      (set-window-dedicated-p root (cfw--window-dedicated window)))
+    ;; Focus first: the title row paints its controls from the focus state.
     (select-frame frame)
+    (cfw-surface--title-bar frame)
+    (cfw-surface--start-pointer)
     frame))
 
 (defun childframe-wm-surface-close (frame)
   "Delete FRAME when it is still live."
   (when (frame-live-p frame)
+    (cfw-surface--stop-pointer-if-idle)
     (when (frame-parent frame)
       (select-frame (frame-parent frame)))
     (delete-frame frame)))
@@ -88,13 +91,99 @@ buttons on the right with a left-aligned title.  Nil draws no title bar.")
          (title (or (and (frame-live-p frame)
                          (frame-parameter frame 'cfw-window))
                     cfw--default-title))
-         (style (cfw-title-system childframe-wm-title-style)))
+         (style (cfw-title-system childframe-wm-title-style))
+         (focus (frame-focus-state frame)))
+    (set-frame-parameter frame 'cfw-drawn-focus focus)
     (if (eq style 'tty)
         (set-window-parameter root 'header-line-format nil)
       (set-window-parameter
        root 'header-line-format
-       (cfw-title-string title (window-body-width root) style
-                         (frame-focus-state frame))))))
+       (cfw-title-string title (window-body-width root) style focus
+                         (frame-parameter frame 'cfw-hover))))))
+
+(defun cfw-surface--frames ()
+  "Return the live windows of every controller on this display."
+  (seq-filter (lambda (frame)
+                (and (frame-live-p frame)
+                     (frame-parameter frame 'cfw-window)))
+              (frame-list)))
+
+(defvar cfw-surface--title-timer nil
+  "One-shot idle timer that repaints the title rows, or nil.")
+
+(defun cfw-surface--after-size-change (&rest _)
+  "Repaint every title row once the new width has settled.
+The hook runs before the window tree takes the new size, so reading the width
+here would centre the row for the old one; the idle timer reads the settled
+width instead."
+  (unless (timerp cfw-surface--title-timer)
+    (setq cfw-surface--title-timer
+          (run-with-idle-timer 0.05 nil #'cfw-surface--refresh-titles))))
+
+(defun cfw-surface--refresh-titles ()
+  "Repaint every floating title row at the current width."
+  (setq cfw-surface--title-timer nil)
+  (dolist (frame (cfw-surface--frames))
+    (cfw-surface--title-bar frame)))
+
+(add-hook 'window-size-change-functions #'cfw-surface--after-size-change)
+(add-function :after after-focus-change-function #'cfw-surface--after-focus-change)
+
+(defun cfw-surface--after-focus-change (&rest _)
+  "Repaint a title row whose focus state changed."
+  (dolist (frame (cfw-surface--frames))
+    (unless (eq (frame-parameter frame 'cfw-drawn-focus)
+                (frame-focus-state frame))
+      (cfw-surface--title-bar frame))))
+
+;;;; Pointer hover on the control group
+
+(defconst cfw-surface--hover-reach 8
+  "How many characters from the left edge reveal the round controls' symbols.")
+
+(defvar cfw-surface--pointer-timer nil
+  "Timer that keeps the control-group hover state current, or nil.")
+
+(defun cfw-surface--hover-p (frame x y)
+  "Return non-nil when pixel X,Y rests on FRAME's control group."
+  (and (eq (cfw-title-system childframe-wm-title-style) 'ns)
+       (>= x 0)
+       (< x (* cfw-surface--hover-reach (frame-char-width frame)))
+       (>= y 0)
+       (< y (+ (window-header-line-height (frame-root-window frame)) 2))))
+
+(defun cfw-surface--track-pointer ()
+  "Repaint a title row whose control-group hover state changed."
+  (let* ((position (mouse-pixel-position))
+         (frame (car position))
+         (x (cadr position))
+         (y (cddr position)))
+    (dolist (candidate (cfw-surface--frames))
+      (let ((hover (and (eq frame candidate)
+                        (numberp x) (numberp y)
+                        (cfw-surface--hover-p candidate x y))))
+        (unless (eq (frame-parameter candidate 'cfw-hover) hover)
+          (set-frame-parameter candidate 'cfw-hover hover)
+          (cfw-surface--title-bar candidate))))
+    (unless (cfw-surface--frames)
+      (cfw-surface--stop-pointer))))
+
+(defun cfw-surface--start-pointer ()
+  "Keep the hover state current while any window is open."
+  (unless (timerp cfw-surface--pointer-timer)
+    (setq cfw-surface--pointer-timer
+          (run-with-timer 0.15 0.15 #'cfw-surface--track-pointer))))
+
+(defun cfw-surface--stop-pointer ()
+  "Stop the hover timer."
+  (when (timerp cfw-surface--pointer-timer)
+    (cancel-timer cfw-surface--pointer-timer)
+    (setq cfw-surface--pointer-timer nil)))
+
+(defun cfw-surface--stop-pointer-if-idle ()
+  "Stop the hover timer when the last window is going away."
+  (unless (cdr (cfw-surface--frames))
+    (cfw-surface--stop-pointer)))
 
 (defun cfw-surface--restyle (frame)
   "Paint FRAME as a card in its own theme."

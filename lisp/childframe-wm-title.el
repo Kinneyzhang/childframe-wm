@@ -42,6 +42,16 @@
 (defconst cfw-title--round-idle "#6d7378"
   "Colour of the round controls when the window is not focused.")
 
+(defconst cfw-title--caption-hover
+  '((close :background "#c42b1c" :foreground "#ffffff"))
+  "Hover fill of the Windows caption buttons; only close changes colour.")
+
+(defconst cfw-title--round-hover
+  '((close . "⊗") (minimize . "⊖") (maximize . "⊕"))
+  "Glyph of each round control while the pointer rests on the control group.
+macOS reveals the symbols on hover; a character cell cannot punch a hole in a
+filled dot, so the ringed symbol stands in for it.")
+
 (defun cfw-title-system (&optional style)
   "Resolve STYLE to a layout key: `ns', `w32' or `tty'.
 STYLE defaults to `childframe-wm-title-style'.  `auto' derives the key from the
@@ -63,14 +73,15 @@ title bar, which this module reports as `tty'."
   (or (cdr (assq (cfw-title-system system) cfw-title--zones))
       (cdr (assq 'tty cfw-title--zones))))
 
-(defun cfw-title-string (title columns &optional system focus)
+(defun cfw-title-string (title columns &optional system focus hover)
   "Return the title row for TITLE in COLUMNS character cells.
 SYSTEM is a layout key or nil for the current one.  FOCUS says whether the
-window has the keyboard; macOS greys its round controls when it does not."
+window has the keyboard; macOS greys its round controls when it does not.
+HOVER says the pointer rests on the control group, which reveals its symbols."
   (let* ((zone (cfw-title-zone system))
          (width (string-width title)))
     (pcase (plist-get zone :controls)
-      ('left (cfw-title--macos title width columns zone focus))
+      ('left (cfw-title--macos title width columns zone focus hover))
       ('right (cfw-title--windows title width columns zone))
       (_ (cfw-title--centred title columns)))))
 
@@ -82,22 +93,26 @@ window has the keyboard; macOS greys its round controls when it does not."
   (concat (make-string (cfw-title--pad columns (string-width title)) ?\s)
           (propertize title 'face 'bold)))
 
-(defun cfw-title--macos (title width columns zone focus)
+(defun cfw-title--macos (title width columns zone focus hover)
   "Round controls at the left and TITLE centred, the macOS layout."
   (let* ((order (plist-get zone :order))
          (gap (plist-get zone :gap))
          (rendered (+ (* 1.0 (length order)) (* gap (1- (length order)))))
-         (pad (max 1 (round (- (cfw-title--pad columns width) rendered)))))
-    (concat " " (cfw-title--round-controls zone focus)
+         ;; The leading space is part of the left offset too.
+         (pad (max 1 (round (- (cfw-title--pad columns width) rendered 1)))))
+    (concat " " (cfw-title--round-controls zone focus hover)
             (make-string pad ?\s)
             (propertize title 'face 'bold))))
 
-(defun cfw-title--round-controls (zone focus)
-  "Return the round controls for ZONE."
+(defun cfw-title--round-controls (zone focus &optional hover)
+  "Return the round controls for ZONE.
+HOVER reveals the symbol of each control."
   (let ((gap (propertize " " 'display
                          (list 'space :relative-width (plist-get zone :gap)))))
     (mapconcat (lambda (control)
-                 (cfw-title--button "●"
+                 (cfw-title--button (if hover
+                                        (cdr (assq control cfw-title--round-hover))
+                                      "●")
                                     (if focus
                                         (or (cdr (assq control cfw-title--round))
                                             cfw-title--round-idle)
@@ -110,7 +125,8 @@ window has the keyboard; macOS greys its round controls when it does not."
   "TITLE at the left and caption buttons at the right, the Windows layout."
   (let* ((buttons (mapconcat (lambda (control)
                                (cfw-title--button (cdr (assq control cfw-title--glyphs))
-                                                  nil control))
+                                                  nil control
+                                                  (cdr (assq control cfw-title--caption-hover))))
                              (plist-get zone :order)
                              ""))
          (pad (max 1 (- columns width (string-width buttons) 1))))
@@ -118,17 +134,18 @@ window has the keyboard; macOS greys its round controls when it does not."
             (make-string pad ?\s)
             buttons)))
 
-(defun cfw-title--button (glyph colour control)
+(defun cfw-title--button (glyph colour control &optional hover-face)
   "Return GLYPH as the control for CONTROL, painted with COLOUR.
-The control carries its own keymap, so a click on it never reaches the frame's
-header-line drag handler."
+HOVER-FACE paints the control while the pointer rests on it.  The control
+carries its own keymap, so a click on it never reaches the frame's header-line
+drag handler."
   (propertize glyph
               'face (if colour (list :foreground colour) nil)
               'keymap (let ((map (make-sparse-keymap)))
                         (define-key map [header-line mouse-1]
                                     (cfw-title--command control))
                         map)
-              'mouse-face 'highlight
+              'mouse-face (or hover-face 'highlight)
               'help-echo (cfw-title--label control)))
 
 (defun cfw-title--command (control)
