@@ -189,5 +189,98 @@
     (should (eq 'normal (plist-get (childframe-wm-window controller id) :state)))
     (kill-buffer buffer)))
 
+(ert-deftest childframe-wm-workspace-switch-hides-the-others ()
+  "Switching a workspace makes its own windows visible and hides the rest."
+  (let* ((controller (cfw-tests--controller))
+         (main-buffer (cfw-tests--buffer))
+         (work-buffer (cfw-tests--buffer))
+         (main-id (childframe-wm-open controller :buffer main-buffer :title "m"))
+         (work-id (childframe-wm-open controller :buffer work-buffer :title "w"
+                                      :workspace 'work)))
+    (should (eq 'work (plist-get (childframe-wm-state controller) :active)))
+    (should (plist-get (childframe-wm-window controller work-id) :visible))
+    (should-not (plist-get (childframe-wm-window controller main-id) :visible))
+    (childframe-wm-switch-workspace controller 'main)
+    (should (plist-get (childframe-wm-window controller main-id) :visible))
+    (should-not (plist-get (childframe-wm-window controller work-id) :visible))
+    (should (eq main-id (plist-get (childframe-wm-state controller) :focused)))
+    (kill-buffer main-buffer)
+    (kill-buffer work-buffer)))
+
+(ert-deftest childframe-wm-geometry-moves-resizes-and-maximizes ()
+  "Move, resize and maximize keep the record in step with the window."
+  (let* ((controller (cfw-tests--controller))
+         (buffer (cfw-tests--buffer))
+         (id (childframe-wm-open controller :buffer buffer :title "geo"
+                                 :intent '(rect 10 20 400 300))))
+    (should (equal '(30 40 400 300) (childframe-wm-move controller id 20 20)))
+    (should (equal '(30 40 500 360) (childframe-wm-resize controller id 100 60)))
+    (should (equal '(30 40 500 360) (plist-get (childframe-wm-window controller id) :rect)))
+    (childframe-wm-maximize controller id)
+    (should (plist-get (childframe-wm-window controller id) :maximized))
+    (should (equal '(0 0) (seq-take (plist-get (childframe-wm-window controller id) :rect) 2)))
+    (childframe-wm-unmaximize controller id)
+    (should-not (plist-get (childframe-wm-window controller id) :maximized))
+    (should (equal '(30 40 500 360) (plist-get (childframe-wm-window controller id) :rect)))
+    (kill-buffer buffer)))
+
+(ert-deftest childframe-wm-close-policies-release-the-content ()
+  "Bury keeps the buffer, kill removes it and stop leaves it alone."
+  (let ((controller (cfw-tests--controller)))
+    (let* ((keep (cfw-tests--buffer))
+           (id (childframe-wm-open controller :buffer keep :title "keep" :close 'bury)))
+      (childframe-wm-close controller id)
+      (should (buffer-live-p keep)))
+    (let* ((doomed (cfw-tests--buffer))
+           (id (childframe-wm-open controller :buffer doomed :title "doomed" :close 'kill)))
+      (childframe-wm-close controller id)
+      (should-not (buffer-live-p doomed)))
+    (let* ((kept (cfw-tests--buffer))
+           (id (childframe-wm-open controller :buffer kept :title "kept" :close 'stop)))
+      (childframe-wm-close controller id)
+      (should (buffer-live-p kept))
+      (kill-buffer kept))))
+
+(ert-deftest childframe-wm-dismiss-closes-after-its-delay ()
+  "A numeric dismiss policy closes the window on its own."
+  (let* ((controller (cfw-tests--controller))
+         (buffer (cfw-tests--buffer))
+         (id (childframe-wm-open controller :buffer buffer :title "brief" :dismiss 0.05)))
+    (should (childframe-wm-window controller id))
+    (sleep-for 0.3)
+    (should-not (childframe-wm-window controller id))
+    (kill-buffer buffer)))
+
+(ert-deftest childframe-wm-session-round-trips ()
+  "A saved session reopens the same windows with their geometry."
+  (let* ((controller (cfw-tests--controller))
+         (buffer (cfw-tests--buffer))
+         (file (make-temp-file "cfw-session" nil ".el"))
+         (id (childframe-wm-open controller :buffer buffer :title "kept"
+                                 :intent '(rect 15 25 350 250))))
+    (unwind-protect
+        (progn
+          (childframe-wm-save-session controller file)
+          (let* ((saved (with-temp-buffer
+                          (insert-file-contents file)
+                          (read (current-buffer))))
+                 (entry (car (plist-get saved :windows))))
+            (should (equal "kept" (plist-get entry :title)))
+            (should (equal '(15 25 350 250) (plist-get entry :rect)))
+            (should (eq 'main (plist-get entry :workspace)))))
+      (childframe-wm-close controller id)
+      (delete-file file)
+      (kill-buffer buffer))))
+
+(ert-deftest childframe-wm-dock-mode-edits-the-tab-bar ()
+  "The dock mode adds its formatter to the tab bar and takes it away again."
+  (unwind-protect
+      (progn
+        (childframe-wm-dock-mode 1)
+        (should (memq 'childframe-wm-dock-tabs tab-bar-format))
+        (childframe-wm-dock-mode -1)
+        (should-not (memq 'childframe-wm-dock-tabs tab-bar-format)))
+    (childframe-wm-dock-mode -1)))
+
 (provide 'childframe-wm-tests)
 ;;; childframe-wm-tests.el ends here

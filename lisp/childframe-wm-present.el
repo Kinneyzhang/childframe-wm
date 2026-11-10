@@ -5,7 +5,7 @@
 ;;; Commentary:
 
 ;; Internal: the controller talks to a presenter through the verbs open, close,
-;; hide, show and raise, and receives two reports, geometry-changed and
+;; hide, show, move, resize and raise, and receives two reports, geometry-changed and
 ;; activate.  `frames' draws a real child frame; `null' records the verbs so
 ;; that the model can be tested in batch.
 
@@ -18,6 +18,8 @@
 (declare-function childframe-wm-surface-open "childframe-wm-surface" (window controller))
 (declare-function childframe-wm-surface-hide "childframe-wm-surface" (frame))
 (declare-function childframe-wm-surface-show "childframe-wm-surface" (frame))
+(declare-function childframe-wm-surface-move "childframe-wm-surface" (frame rect))
+(declare-function childframe-wm-surface-resize "childframe-wm-surface" (frame rect))
 (declare-function childframe-wm-surface-close "childframe-wm-surface" (frame))
 
 (defun cfw-present-resolve (presenter)
@@ -75,6 +77,18 @@ PRESENTER is `frames', `null', or an object returned by
   (if (eq presenter 'frames)
       (childframe-wm-surface-show handle)
     (cfw--null-record presenter 'show (list :id (plist-get handle :handle)))))
+
+(defun cfw-present-move (presenter handle rect)
+  "Move HANDLE to RECT through PRESENTER."
+  (if (eq presenter 'frames)
+      (childframe-wm-surface-move handle rect)
+    (cfw--null-record presenter 'move (list :id (plist-get handle :handle)))))
+
+(defun cfw-present-resize (presenter handle rect)
+  "Resize HANDLE to RECT through PRESENTER."
+  (if (eq presenter 'frames)
+      (childframe-wm-surface-resize handle rect)
+    (cfw--null-record presenter 'resize (list :id (plist-get handle :handle)))))
 
 (provide 'childframe-wm-present)
 ;;; childframe-wm-present.el ends here

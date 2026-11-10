@@ -81,6 +81,36 @@
    "name": "childframe-wm-focus-restores-a-minimized-window",
    "file": "tests/childframe-wm-tests.el",
    "purpose": "Focusing a minimized window shows it again."
+  },
+  {
+   "name": "childframe-wm-workspace-switch-hides-the-others",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Switching a workspace makes its own windows visible and hides the rest."
+  },
+  {
+   "name": "childframe-wm-geometry-moves-resizes-and-maximizes",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Move, resize and maximize keep the record in step with the window."
+  },
+  {
+   "name": "childframe-wm-close-policies-release-the-content",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Bury keeps the buffer, kill removes it and stop leaves it alone."
+  },
+  {
+   "name": "childframe-wm-dismiss-closes-after-its-delay",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "A numeric dismiss policy closes the window on its own."
+  },
+  {
+   "name": "childframe-wm-session-round-trips",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "A saved session records the same windows with their geometry."
+  },
+  {
+   "name": "childframe-wm-dock-mode-edits-the-tab-bar",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "The dock mode adds its formatter to the tab bar and takes it away again."
   }
  ]
 }

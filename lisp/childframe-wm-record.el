@@ -15,11 +15,11 @@
 (define-error 'childframe-wm-error "childframe-wm error")
 
 (defconst cfw--close-policies '(bury kill stop))
-(defconst cfw--default-rect '(20 40 90 24))
+(defconst cfw--default-rect '(60 80 640 400))
 (defconst cfw--default-title "window")
 
 (cl-defstruct (cfw--window (:constructor cfw--window-create))
-  id title host keys close dismiss dedicated workspace intent rect saved state frame)
+  id title host keys close dismiss dedicated workspace intent rect saved state frame timer)
 
 (cl-defun cfw--make-window (id spaces active &key title buffer intent close dismiss dedicated workspace)
   "Validate the arguments for window ID and return its record.
@@ -63,12 +63,17 @@ the controller already owns."
     ('nil (copy-sequence cfw--default-rect))
     (_ (signal 'childframe-wm-error (list "unsupported intent" intent)))))
 
-(defun cfw--public-window (window)
-  "Return detached public state for WINDOW."
+(defun cfw--public-window (window &optional active)
+  "Return detached public state for WINDOW.
+ACTIVE is the controller's workspace; the window is visible only when it is not
+minimized and sits in that workspace."
   (list :id (cfw--window-id window)
         :title (cfw--window-title window)
         :workspace (cfw--window-workspace window)
         :rect (copy-sequence (cfw--window-rect window))
+        :maximized (and (cfw--window-saved window) t)
+        :visible (and (eq (cfw--window-state window) 'normal)
+                      (or (null active) (eq (cfw--window-workspace window) active)))
         :state (cfw--window-state window)
         :close (cfw--window-close window)
         :dismiss (cfw--window-dismiss window)

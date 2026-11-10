@@ -20,6 +20,7 @@
 (require 'childframe-wm-title)
 
 (declare-function childframe-wm-close "childframe-wm" (controller id))
+(declare-function cfw--window-record "childframe-wm" (controller id))
 (declare-function childframe-wm-minimize "childframe-wm" (controller id))
 
 (defconst cfw-surface--surface-lift 4)
@@ -84,15 +85,35 @@ buttons on the right with a left-aligned title.  Nil draws no title bar.")
       (select-frame (frame-parent frame)))
     (delete-frame frame)))
 
+(defun childframe-wm-surface-move (frame rect)
+  "Move FRAME to the position of RECT."
+  (when (frame-live-p frame)
+    (set-frame-parameter frame 'cfw-syncing t)
+    (unwind-protect
+        (progn
+          (set-frame-position frame (nth 0 rect) (nth 1 rect))
+          (set-frame-size frame (nth 2 rect) (nth 3 rect) t))
+      (set-frame-parameter frame 'cfw-syncing nil))))
+
+(defun childframe-wm-surface-resize (frame rect)
+  "Resize FRAME to RECT."
+  (childframe-wm-surface-move frame rect))
+
 (defun childframe-wm-surface-hide (frame)
   "Take FRAME off the display without deleting it."
   (when (frame-live-p frame)
     (make-frame-invisible frame)))
 
 (defun childframe-wm-surface-show (frame)
-  "Put a hidden FRAME back on the display."
+  "Put a hidden FRAME back on the display at the rect its record holds.
+A hidden child frame loses its geometry, so the record is the truth here."
   (when (frame-live-p frame)
     (make-frame-visible frame)
+    (let ((controller (frame-parameter frame 'cfw-controller))
+          (id (frame-parameter frame 'cfw-window-id)))
+      (let ((window (and controller id (cfw--window-record controller id))))
+        (when window
+          (childframe-wm-surface-move frame (cfw--window-rect window)))))
     (raise-frame frame)))
 
 (defun childframe-wm-surface-raise (frame)
@@ -144,6 +165,51 @@ width instead."
 
 (add-hook 'window-size-change-functions #'cfw-surface--after-size-change)
 (add-function :after after-focus-change-function #'cfw-surface--after-focus-change)
+
+;;;; Geometry the user changed by hand
+
+(defun cfw-surface--frame-rect (frame)
+  "Return FRAME's current rectangle as (X Y W H)."
+  (list (car (frame-position frame))
+        (cdr (frame-position frame))
+        (frame-pixel-width frame)
+        (frame-pixel-height frame)))
+
+(defun cfw-surface--sync-geometry (&rest _)
+  "Write a frame the user moved or resized back into its record.
+Dragging the title bar and the resize border changes the frame directly, so the
+model has to read it back or the next geometry command would use a stale rect."
+  (dolist (frame (cfw-surface--frames))
+    (let ((controller (frame-parameter frame 'cfw-controller))
+          (id (frame-parameter frame 'cfw-window-id)))
+      (when (and controller id
+                 (frame-visible-p frame)
+                 (not (frame-parameter frame 'cfw-syncing)))
+        (let* ((window (cfw--window-record controller id))
+               (rect (cfw-surface--frame-rect frame)))
+          (when (and window
+                     (not (equal rect (cfw--window-rect window)))
+                     (not (frame-parameter frame 'cfw-hover-pending)))
+            (setf (cfw--window-rect window) rect)))))))
+
+(add-hook 'move-frame-functions #'cfw-surface--sync-geometry)
+(add-hook 'window-size-change-functions #'cfw-surface--sync-geometry)
+
+;;;; Dismiss when the window loses the keyboard
+
+(defun cfw-surface--focus-lost (&rest _)
+  "Close the windows whose DISMISS policy is `t' once they lose the focus."
+  (dolist (frame (cfw-surface--frames))
+    (let ((controller (frame-parameter frame 'cfw-controller))
+          (id (frame-parameter frame 'cfw-window-id)))
+      (when (and controller id
+                 (not (frame-focus-state frame))
+                 (frame-parameter frame 'cfw-drawn-focus))
+        (let ((window (cfw--window-record controller id)))
+          (when (and window (eq (cfw--window-dismiss window) t))
+            (childframe-wm-close controller id)))))))
+
+(add-function :after after-focus-change-function #'cfw-surface--focus-lost)
 
 (defun cfw-surface--after-focus-change (&rest _)
   "Repaint a title row whose focus state changed."

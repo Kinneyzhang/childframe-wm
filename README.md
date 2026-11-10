@@ -26,6 +26,44 @@ exercise the model in batch.
 (childframe-wm-focus wm (car (plist-get (childframe-wm-state wm) :stack)))
 ```
 
+## Commands
+
+`childframe-wm-mode` installs the `C-c w` prefix and `childframe-wm-dock-mode`
+puts one chip per window on the right of the tab bar.
+
+| Key | Command | What it does |
+| --- | --- | --- |
+| `C-c w f` | `childframe-wm-open-file` | open a file in a window |
+| `C-c w b` | `childframe-wm-open-buffer` | open a buffer in a window |
+| `C-c w n` | `childframe-wm-cycle` | focus the next window, restoring it if minimized |
+| `C-c w c` | `childframe-wm-close-focused` | close the focused window |
+| `C-c w m` | `childframe-wm-minimize-focused` | hide it, keeping the record |
+| `C-c w r` | `childframe-wm-restore-window` | pick a minimized window and show it |
+| `C-c w M` | `childframe-wm-toggle-maximize-focused` | fill the frame, or go back |
+| `C-c w s` | `childframe-wm-switch-workspace-interactively` | switch workspace |
+| `C-c w <arrow>` | `childframe-wm-nudge` | move the window by 10px, repeatable |
+| `C-c w S-<arrow>` | `childframe-wm-nudge` | resize it, repeatable |
+
+Dragging the title bar moves a window and dragging its edge resizes it; the new
+geometry is written back into the record, so the next command starts from where
+the window really is.
+
+## Dock, workspaces and sessions
+
+The dock shows the windows of the active workspace. A click focuses a window and
+brings it back when it is minimized, the middle button closes it. The real tabs
+are drawn first, so the chips take only the space that is left and are dropped
+from the oldest one in a narrow frame.
+
+A window belongs to one workspace (`:workspace` at open time). Switching a
+workspace hides the windows of the others and focuses the newest one of the new
+workspace.
+
+`childframe-wm-save-session` writes the open windows, their geometry and their
+workspace to `childframe-wm-session-file`; the default controller does that on
+exit, and `M-x childframe-wm-restore-session` reopens them. A buffer comes back
+from its file; a buffer with no file only comes back within the same session.
+
 ## Chrome
 
 A window draws one header line as its title bar and nothing else, so the buffer
