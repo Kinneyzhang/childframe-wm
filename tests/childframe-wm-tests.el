@@ -132,5 +132,35 @@
                      (plist-get (childframe-wm-window controller id) :rect))))
     (kill-buffer buffer)))
 
+(ert-deftest childframe-wm-open-buffer-uses-the-default-controller ()
+  "The interactive entry creates a default controller and titles from the buffer."
+  (let ((childframe-wm-default-controller (cfw-tests--controller))
+        (buffer (cfw-tests--buffer "*cfw-interactive*")))
+    (let* ((id (childframe-wm-open-buffer buffer))
+           (state (childframe-wm-window childframe-wm-default-controller id)))
+      (should (symbolp id))
+      (should (equal "*cfw-interactive*" (plist-get state :title)))
+      (should (eq id (plist-get (childframe-wm-state childframe-wm-default-controller)
+                                :focused))))
+    (kill-buffer buffer)))
+
+(ert-deftest childframe-wm-cycle-and-close-use-the-stack ()
+  "Cycle walks the stack and close-focused removes the newest window."
+  (let ((childframe-wm-default-controller (cfw-tests--controller))
+        (first-buffer (cfw-tests--buffer))
+        (second-buffer (cfw-tests--buffer)))
+    (let ((first (childframe-wm-open-buffer first-buffer))
+          (second (childframe-wm-open-buffer second-buffer)))
+      (should (eq second (plist-get (childframe-wm-state childframe-wm-default-controller)
+                                    :focused)))
+      (should (eq first (childframe-wm-cycle)))
+      (should (eq first (plist-get (childframe-wm-state childframe-wm-default-controller)
+                                   :focused)))
+      (should (childframe-wm-close-focused))
+      (should (null (childframe-wm-window childframe-wm-default-controller first)))
+      (should (childframe-wm-window childframe-wm-default-controller second)))
+    (kill-buffer first-buffer)
+    (kill-buffer second-buffer)))
+
 (provide 'childframe-wm-tests)
 ;;; childframe-wm-tests.el ends here

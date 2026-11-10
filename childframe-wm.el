@@ -68,6 +68,38 @@
 ;; Return a detached plist describing the controller: its workspaces, the
 ;; active one, the window ids in stacking order and the focused id.
 ;;
+;; Variable: childframe-wm-default-controller
+;; The controller the interactive commands use.  Nil means they create one on
+;; first use, with a single `main' workspace and the `frames' presenter.
+;;
+;; Function: childframe-wm-open-buffer (buffer)
+;;;###autoload (autoload 'childframe-wm-open-buffer "childframe-wm" t)
+;; Interactive: show BUFFER in a new window of the default controller and focus
+;; it.  Prompts for a buffer.  Returns the window id.
+;;
+;; Function: childframe-wm-open-file (file)
+;;;###autoload (autoload 'childframe-wm-open-file "childframe-wm" t)
+;; Interactive: visit FILE and show it in a new window.  Returns the window id.
+;;
+;; Function: childframe-wm-cycle (&optional n)
+;;;###autoload (autoload 'childframe-wm-cycle "childframe-wm" t)
+;; Interactive: focus the next window in the stack, N times.  With no window
+;; open it does nothing.  Returns the focused id.
+;;
+;; Function: childframe-wm-close-focused ()
+;;;###autoload (autoload 'childframe-wm-close-focused "childframe-wm" t)
+;; Interactive: close the focused window of the default controller.  Returns
+;; non-nil when it closed one.
+;;
+;; Variable: childframe-wm-mode-map
+;; Key map of `childframe-wm-mode', with the prefix `C-c w'.
+;;
+;; Function: childframe-wm-mode (&optional arg)
+;;;###autoload (autoload 'childframe-wm-mode "childframe-wm" nil t)
+;; Global minor mode that installs `childframe-wm-mode-map'.  Its prefix `C-c w'
+;; carries `f' open a file, `b' open a buffer, `n' the next window and `c' close
+;; the focused one.
+;;
 ;; Variable: childframe-wm-title-style
 ;; Which title-bar layout to draw: `auto' (default) derives it from the window
 ;; system, `ns' puts round controls on the left with a centred title, `w32' puts
@@ -218,6 +250,83 @@
   (let ((next (cl-find-if (lambda (id) (gethash id (cfw--controller-windows controller)))
                           (cfw--controller-history controller))))
     (when next (childframe-wm-focus controller next))))
+
+;;;; Interactive entry
+
+(defvar childframe-wm-default-controller nil
+  "The controller the interactive commands use.
+Nil means they create one on first use, with a single `main' workspace and the
+`frames' presenter.")
+
+(defconst childframe-wm--cascade-step 24
+  "Offset in pixels between two windows opened by the interactive commands.")
+
+(defun childframe-wm-controller ()
+  "Return the default controller, creating it on first use."
+  (or childframe-wm-default-controller
+      (setq childframe-wm-default-controller (childframe-wm-create))))
+
+(defun cfw--next-rect (controller)
+  "Return a cascaded rectangle for the next window of CONTROLLER."
+  (let* ((count (length (cfw--controller-stack controller)))
+         (offset (* childframe-wm--cascade-step (mod count 8))))
+    (list 'rect (+ 40 offset) (+ 60 offset) 640 360)))
+
+(defun childframe-wm-open-buffer (buffer)
+  "Show BUFFER in a new window of the default controller and focus it."
+  (interactive "bBuffer: ")
+  (let* ((controller (childframe-wm-controller))
+         (id (childframe-wm-open controller
+                                 :buffer buffer
+                                 :title (buffer-name buffer)
+                                 :intent (cfw--next-rect controller))))
+    (childframe-wm-focus controller id)
+    id))
+
+(defun childframe-wm-open-file (file)
+  "Visit FILE and show it in a new window of the default controller."
+  (interactive "fFile: ")
+  (childframe-wm-open-buffer (find-file-noselect file)))
+
+(defun childframe-wm-cycle (&optional n)
+  "Focus the next window in the stack, N times."
+  (interactive "p")
+  (let* ((controller (childframe-wm-controller))
+         (stack (cfw--controller-stack controller)))
+    (when stack
+      (let* ((steps (or n 1))
+             (id (nth (mod steps (length stack)) stack)))
+        (childframe-wm-focus controller id)
+        id))))
+
+(defun childframe-wm-close-focused ()
+  "Close the focused window of the default controller."
+  (interactive)
+  (let* ((controller (childframe-wm-controller))
+         (id (car (cfw--controller-stack controller))))
+    (and id (childframe-wm-close controller id))))
+
+(defvar-keymap childframe-wm-command-map
+  :doc "Prefix map of `childframe-wm-mode'."
+  "f" #'childframe-wm-open-file
+  "b" #'childframe-wm-open-buffer
+  "n" #'childframe-wm-cycle
+  "c" #'childframe-wm-close-focused)
+
+(defvar-keymap childframe-wm-mode-map
+  :doc "Key map of `childframe-wm-mode'."
+  "C-c w" childframe-wm-command-map)
+
+(defgroup childframe-wm nil
+  "Floating windows in child frames."
+  :group 'frames
+  :prefix "childframe-wm-")
+
+(define-minor-mode childframe-wm-mode
+  "Install the floating-window key map."
+  :global t
+  :group 'childframe-wm
+  :keymap childframe-wm-mode-map)
 
 (provide 'childframe-wm)
 ;;; childframe-wm.el ends here

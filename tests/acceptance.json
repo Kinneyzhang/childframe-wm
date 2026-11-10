@@ -61,6 +61,16 @@
    "name": "childframe-wm-state-is-detached",
    "file": "tests/childframe-wm-tests.el",
    "purpose": "Callers can retain the returned state without changing the controller."
+  },
+  {
+   "name": "childframe-wm-open-buffer-uses-the-default-controller",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "The interactive entry creates a default controller and titles the window from the buffer."
+  },
+  {
+   "name": "childframe-wm-cycle-and-close-use-the-stack",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Cycle walks the stack and close-focused removes the newest window."
   }
  ]
 }
