@@ -22,13 +22,13 @@
 (declare-function childframe-wm-surface-resize "childframe-wm-surface" (frame rect))
 (declare-function childframe-wm-surface-close "childframe-wm-surface" (frame))
 
-(defun cfw-present-resolve (presenter)
+(defun cfwm-present-resolve (presenter)
   "Return the presenter implementation for PRESENTER.
 PRESENTER is `frames', `null', or an object returned by
-`cfw-present-null'.  Signals `childframe-wm-error' for anything else."
+`cfwm-present-null'.  Signals `childframe-wm-error' for anything else."
   (cond
    ((consp presenter) presenter)
-   ((eq presenter 'null) (cfw-present-null))
+   ((eq presenter 'null) (cfwm-present-null))
    ((eq presenter 'frames) 'frames)
    ((null presenter)
     (signal 'childframe-wm-error (list "a presenter is required" nil)))
@@ -36,59 +36,59 @@ PRESENTER is `frames', `null', or an object returned by
 
 ;;;; Null presenter
 
-(defun cfw-present-null ()
+(defun cfwm-present-null ()
   "Return a presenter that records calls instead of drawing a frame."
   (list :kind 'null :log (list nil)))
 
-(defun cfw--null-record (presenter verb window)
+(defun cfwm--null-record (presenter verb window)
   "Record VERB on WINDOW in the null PRESENTER."
   (let ((cell (plist-get presenter :log)))
     (setcar cell (cons (list verb (plist-get window :id)) (car cell)))))
 
 ;;;; Verbs
 
-(defun cfw-present-open (presenter window controller)
+(defun cfwm-present-open (presenter window controller)
   "Open WINDOW for CONTROLLER through PRESENTER and return its handle."
   (if (eq presenter 'frames)
       (childframe-wm-surface-open window controller)
-    (cfw--null-record presenter 'open (list :id (cfw--window-id window)))
-    (list :handle (cfw--window-id window))))
+    (cfwm--null-record presenter 'open (list :id (cfwm--window-id window)))
+    (list :handle (cfwm--window-id window))))
 
-(defun cfw-present-close (presenter handle)
+(defun cfwm-present-close (presenter handle)
   "Close HANDLE through PRESENTER."
   (if (eq presenter 'frames)
       (childframe-wm-surface-close handle)
-    (cfw--null-record presenter 'close (list :id (plist-get handle :handle)))))
+    (cfwm--null-record presenter 'close (list :id (plist-get handle :handle)))))
 
-(defun cfw-present-raise (presenter handle)
+(defun cfwm-present-raise (presenter handle)
   "Raise HANDLE through PRESENTER."
   (if (eq presenter 'frames)
       (childframe-wm-surface-raise handle)
-    (cfw--null-record presenter 'raise (list :id (plist-get handle :handle)))))
+    (cfwm--null-record presenter 'raise (list :id (plist-get handle :handle)))))
 
-(defun cfw-present-hide (presenter handle)
+(defun cfwm-present-hide (presenter handle)
   "Hide HANDLE through PRESENTER."
   (if (eq presenter 'frames)
       (childframe-wm-surface-hide handle)
-    (cfw--null-record presenter 'hide (list :id (plist-get handle :handle)))))
+    (cfwm--null-record presenter 'hide (list :id (plist-get handle :handle)))))
 
-(defun cfw-present-show (presenter handle)
+(defun cfwm-present-show (presenter handle)
   "Show HANDLE again through PRESENTER."
   (if (eq presenter 'frames)
       (childframe-wm-surface-show handle)
-    (cfw--null-record presenter 'show (list :id (plist-get handle :handle)))))
+    (cfwm--null-record presenter 'show (list :id (plist-get handle :handle)))))
 
-(defun cfw-present-move (presenter handle rect)
+(defun cfwm-present-move (presenter handle rect)
   "Move HANDLE to RECT through PRESENTER."
   (if (eq presenter 'frames)
       (childframe-wm-surface-move handle rect)
-    (cfw--null-record presenter 'move (list :id (plist-get handle :handle)))))
+    (cfwm--null-record presenter 'move (list :id (plist-get handle :handle)))))
 
-(defun cfw-present-resize (presenter handle rect)
+(defun cfwm-present-resize (presenter handle rect)
   "Resize HANDLE to RECT through PRESENTER."
   (if (eq presenter 'frames)
       (childframe-wm-surface-resize handle rect)
-    (cfw--null-record presenter 'resize (list :id (plist-get handle :handle)))))
+    (cfwm--null-record presenter 'resize (list :id (plist-get handle :handle)))))
 
 (provide 'childframe-wm-present)
 ;;; childframe-wm-present.el ends here

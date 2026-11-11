@@ -24,23 +24,23 @@
 
 (declare-function childframe-wm-restore "childframe-wm" (controller id))
 (declare-function childframe-wm-close "childframe-wm" (controller id))
-(declare-function cfw--stable-windows "childframe-wm" (controller))
-(declare-function cfw--focused "childframe-wm" (controller))
-(declare-function cfw--window-id "childframe-wm-record" (window))
-(declare-function cfw--window-title "childframe-wm-record" (window))
-(declare-function cfw--window-state "childframe-wm-record" (window))
+(declare-function cfwm--stable-windows "childframe-wm" (controller))
+(declare-function cfwm--focused "childframe-wm" (controller))
+(declare-function cfwm--window-id "childframe-wm-record" (window))
+(declare-function cfwm--window-title "childframe-wm-record" (window))
+(declare-function cfwm--window-state "childframe-wm-record" (window))
 
-(defface cfw-dock-entry
+(defface cfwm-dock-entry
   '((t :inherit tab-bar-tab-inactive))
   "A window that is open but does not have the keyboard."
   :group 'childframe-wm)
 
-(defface cfw-dock-entry-focused
+(defface cfwm-dock-entry-focused
   '((t :inherit tab-bar-tab))
   "The window that has the keyboard."
   :group 'childframe-wm)
 
-(defface cfw-dock-entry-minimized
+(defface cfwm-dock-entry-minimized
   '((t :inherit (tab-bar-tab-inactive shadow)))
   "A window that is minimized: still there, out of the way."
   :group 'childframe-wm)
@@ -55,19 +55,19 @@
   "Cells kept free for every real tab.  A tab name is user text, so the dock
 never measures it; it just leaves room and gives up its own buttons first.")
 
-(defun cfw-dock-labels ()
+(defun cfwm-dock-labels ()
   "Return the dock's button labels as one string, without text properties.
 Empty when no window is open."
-  (let ((entries (cfw-dock-tabs)))
+  (let ((entries (cfwm-dock-tabs)))
     (mapconcat (lambda (entry)
                  (if (eq (nth 1 entry) 'menu-item) (nth 2 entry) ""))
                entries "")))
 
 (defun childframe-wm-dock-tabs ()
   "Return the dock's `tab-bar-format' entries for the selected frame."
-  (cfw-dock-tabs))
+  (cfwm-dock-tabs))
 
-(defun cfw-dock-tabs ()
+(defun cfwm-dock-tabs ()
   "Return the dock of the selected frame's tab bar as `tab-bar-format' entries.
 Empty when no window is open, so the tab bar looks exactly as it did before."
   (let ((controller (and (boundp 'childframe-wm-default-controller)
@@ -77,78 +77,78 @@ Empty when no window is open, so the tab bar looks exactly as it did before."
              ;; Stable order: a button must not move when the focus moves.
              (windows (seq-filter
                        (lambda (window)
-                         (eq (cfw--window-workspace window)
-                             (cfw--controller-active controller)))
-                       (cfw--stable-windows controller)))
+                         (eq (cfwm--window-workspace window)
+                             (cfwm--controller-active controller)))
+                       (cfwm--stable-windows controller)))
              (budget (- (frame-pixel-width frame)
-                        (cfw-dock--reserved-width frame)))
+                        (cfwm-dock--reserved-width frame)))
              (entries nil)
              (used 0))
         (dolist (window windows)
-          (let* ((entry (cfw-dock--entry controller window))
+          (let* ((entry (cfwm-dock--entry controller window))
                  (width (string-pixel-width (nth 2 entry))))
             (when (<= (+ used width) budget)
               (push entry entries)
               (setq used (+ used width)))))
         (when entries
-          (cons (cfw-dock--separator) (nreverse entries)))))))
+          (cons (cfwm-dock--separator) (nreverse entries)))))))
 
-(defun cfw-dock--reserved-width (frame)
+(defun cfwm-dock--reserved-width (frame)
   "Return the pixels the real tabs and the add button need on FRAME."
   (* (frame-char-width frame)
      (+ childframe-wm-dock--add-tab-width
         (* childframe-wm-dock--tab-cells (length (tab-bar-tabs))))))
 
-(defun cfw-dock--separator ()
+(defun cfwm-dock--separator ()
   "Return the entry that separates the tabs from the buttons."
-  (list 'cfw-dock-separator 'menu-item
+  (list 'cfwm-dock-separator 'menu-item
         (propertize (tab-bar-separator) 'face 'tab-bar-separator)
         'ignore))
 
-(defun cfw-dock--entry (controller window)
+(defun cfwm-dock--entry (controller window)
   "Return the tab-bar button for WINDOW of CONTROLLER."
-  (let* ((id (cfw--window-id window))
-         (title (cfw--window-title window))
-         (focused (eq id (cfw--focused controller)))
-         (minimized (eq (cfw--window-state window) 'minimized))
+  (let* ((id (cfwm--window-id window))
+         (title (cfwm--window-title window))
+         (focused (eq id (cfwm--focused controller)))
+         (minimized (eq (cfwm--window-state window) 'minimized))
          (label (truncate-string-to-width
                  title childframe-wm-dock--title-width nil nil "…")))
-    (list (intern (format "cfw-dock-%s" id))
+    (list (intern (format "cfwm-dock-%s" id))
           'menu-item
           (propertize (format " %s %s " (if minimized "◦" "•") label)
-                      'face (cond (minimized 'cfw-dock-entry-minimized)
-                                  (focused 'cfw-dock-entry-focused)
-                                  (t 'cfw-dock-entry))
-                      'cfw-controller controller
-                      'cfw-window-id id)
+                      'face (cond (minimized 'cfwm-dock-entry-minimized)
+                                  (focused 'cfwm-dock-entry-focused)
+                                  (t 'cfwm-dock-entry))
+                      'cfwm-controller controller
+                      'cfwm-window-id id)
           #'childframe-wm-dock-activate
           :help (format "%s（%s，单击%s，中键关闭）"
                         title
-                        (pcase (cfw--window-state window)
+                        (pcase (cfwm--window-state window)
                           ('minimized "已最小化")
                           (_ "打开"))
                         (if minimized "恢复" "聚焦")))))
 
-(defun cfw--dock-target ()
+(defun cfwm--dock-target ()
   "Return (CONTROLLER . ID) for the button under the click, or nil."
   (let* ((posn (event-start last-command-event))
          (string (car (posn-string posn)))
          (index (cdr (posn-string posn))))
     (when (stringp string)
-      (cons (get-text-property index 'cfw-controller string)
-            (get-text-property index 'cfw-window-id string)))))
+      (cons (get-text-property index 'cfwm-controller string)
+            (get-text-property index 'cfwm-window-id string)))))
 
 (defun childframe-wm-dock-activate ()
   "Focus the window whose button was clicked, restoring it when minimized."
   (interactive)
-  (let ((target (cfw--dock-target)))
+  (let ((target (cfwm--dock-target)))
     (when (cdr target)
       (childframe-wm-restore (car target) (cdr target)))))
 
 (defun childframe-wm-dock-close ()
   "Close the window whose button was clicked."
   (interactive)
-  (let ((target (cfw--dock-target)))
+  (let ((target (cfwm--dock-target)))
     (when (cdr target)
       (childframe-wm-close (car target) (cdr target)))))
 
@@ -156,7 +156,7 @@ Empty when no window is open, so the tab bar looks exactly as it did before."
   "Return non-nil when the dock is part of `tab-bar-format'."
   (memq 'childframe-wm-dock-tabs tab-bar-format))
 
-(defvar cfw-dock--owns-tab-bar nil
+(defvar cfwm-dock--owns-tab-bar nil
   "Non-nil when the dock turned the tab bar on and should turn it off again.")
 
 (defun childframe-wm-dock-enable ()
@@ -166,7 +166,7 @@ turns the tab bar on, and turning the dock off turns it off again when the dock
 was the one that turned it on."
   (require 'tab-bar)
   (unless (bound-and-true-p tab-bar-mode)
-    (setq cfw-dock--owns-tab-bar t)
+    (setq cfwm-dock--owns-tab-bar t)
     (tab-bar-mode 1))
   ;; The buttons belong to the right edge: without the alignment entry they
   ;; would be appended after the add button and clipped off a full tab bar.
@@ -180,8 +180,8 @@ was the one that turned it on."
   "Take the dock out of the tab bar and redraw it."
   (setq tab-bar-format (remove 'childframe-wm-dock-tabs
                                (remove 'tab-bar-format-align-right tab-bar-format)))
-  (when cfw-dock--owns-tab-bar
-    (setq cfw-dock--owns-tab-bar nil)
+  (when cfwm-dock--owns-tab-bar
+    (setq cfwm-dock--owns-tab-bar nil)
     (tab-bar-mode -1))
   (force-mode-line-update t))
 

@@ -263,7 +263,7 @@
 
 ;;;; Controller
 
-(cl-defstruct (cfw--controller (:constructor cfw--controller-create))
+(cl-defstruct (cfwm--controller (:constructor cfwm--controller-create))
   name workspaces active presenter windows stack history parent layout serial)
 
 (cl-defun childframe-wm-create (&key name (workspaces '(main)) (presenter 'frames))
@@ -272,18 +272,18 @@
     (unless (and (listp spaces) spaces (cl-every #'symbolp spaces)
                  (= (length spaces) (length (delete-dups (copy-sequence spaces)))))
       (signal 'childframe-wm-error (list "workspaces must be a nonempty list of unique symbols" spaces)))
-    (cfw--controller-create
+    (cfwm--controller-create
      :name (or name "*childframe-wm*")
      :workspaces spaces
      :active (car spaces)
-     :presenter (cfw-present-resolve presenter)
+     :presenter (cfwm-present-resolve presenter)
      :windows (make-hash-table :test #'eq)
      :stack nil
      :history nil
      ;; The frame a window floats over.  Fixed at creation and always the top
      ;; level one: a child frame, possibly a stale one, would make the next
      ;; window its child and shrink everything that is measured against it.
-     :parent (cfw--top-frame (selected-frame))
+     :parent (cfwm--top-frame (selected-frame))
      :layout 'floating
      :serial 0)))
 
@@ -291,214 +291,214 @@
   "Return detached public state for every window, newest first."
   (delq nil
         (mapcar (lambda (id)
-                  (cfw--public-window
-                   (gethash id (cfw--controller-windows controller))
-                   (cfw--controller-active controller)))
-                (cfw--controller-stack controller))))
+                  (cfwm--public-window
+                   (gethash id (cfwm--controller-windows controller))
+                   (cfwm--controller-active controller)))
+                (cfwm--controller-stack controller))))
 
 (defun childframe-wm-state (controller)
   "Return a detached description of CONTROLLER."
-  (list :name (cfw--controller-name controller)
-        :workspaces (copy-sequence (cfw--controller-workspaces controller))
-        :active (cfw--controller-active controller)
-        :stack (copy-sequence (cfw--controller-stack controller))
-        :layout (cfw--controller-layout controller)
-        :focused (cfw--focused controller)))
+  (list :name (cfwm--controller-name controller)
+        :workspaces (copy-sequence (cfwm--controller-workspaces controller))
+        :active (cfwm--controller-active controller)
+        :stack (copy-sequence (cfwm--controller-stack controller))
+        :layout (cfwm--controller-layout controller)
+        :focused (cfwm--focused controller)))
 
-(defun cfw--stable-windows (controller)
+(defun cfwm--stable-windows (controller)
   "Return CONTROLLER's windows in the order they were opened.
 A taskbar must not reorder itself when the focus moves: a button that jumps
 under the pointer is a button the user misses."
-  (sort (copy-sequence (cfw--controller-window-list controller))
-        (lambda (a b) (< (cfw--window-order a) (cfw--window-order b)))))
+  (sort (copy-sequence (cfwm--controller-window-list controller))
+        (lambda (a b) (< (cfwm--window-order a) (cfwm--window-order b)))))
 
 ;;;; Windows
 
 (cl-defun childframe-wm-open (controller &key title buffer intent close dismiss dedicated workspace (keys t) fit)
   "Open BUFFER as a floating window and return its id."
-  (let* ((id (cfw--fresh-id controller))
+  (let* ((id (cfwm--fresh-id controller))
          (controller (prog1 controller
-                       (setf (cfw--controller-serial controller)
-                             (1+ (cfw--controller-serial controller)))))
-         (window (cfw--make-window id
-                                   (cfw--controller-workspaces controller)
-                                   (cfw--controller-active controller)
-                                   (cfw--controller-serial controller)
+                       (setf (cfwm--controller-serial controller)
+                             (1+ (cfwm--controller-serial controller)))))
+         (window (cfwm--make-window id
+                                   (cfwm--controller-workspaces controller)
+                                   (cfwm--controller-active controller)
+                                   (cfwm--controller-serial controller)
                                    :title title :buffer buffer :intent intent
                                    :close close :dismiss dismiss :dedicated dedicated
                                    :workspace workspace :keys keys :fit fit)))
-    (puthash id window (cfw--controller-windows controller))
-    (setf (cfw--controller-stack controller)
-          (cons id (cfw--controller-stack controller)))
-    (setf (cfw--controller-history controller)
-          (cons id (cfw--controller-history controller)))
-    (setf (cfw--controller-active controller) (cfw--window-workspace window))
+    (puthash id window (cfwm--controller-windows controller))
+    (setf (cfwm--controller-stack controller)
+          (cons id (cfwm--controller-stack controller)))
+    (setf (cfwm--controller-history controller)
+          (cons id (cfwm--controller-history controller)))
+    (setf (cfwm--controller-active controller) (cfwm--window-workspace window))
     (condition-case err
-        (setf (cfw--window-frame window)
-              (cfw-present-open (cfw--controller-presenter controller)
+        (setf (cfwm--window-frame window)
+              (cfwm-present-open (cfwm--controller-presenter controller)
                                 window controller))
       (error
-       (cfw--disarm-dismiss window)
-       (remhash id (cfw--controller-windows controller))
-       (setf (cfw--controller-stack controller)
-             (delq id (cfw--controller-stack controller)))
-       (setf (cfw--controller-history controller)
-             (delq id (cfw--controller-history controller)))
+       (cfwm--disarm-dismiss window)
+       (remhash id (cfwm--controller-windows controller))
+       (setf (cfwm--controller-stack controller)
+             (delq id (cfwm--controller-stack controller)))
+       (setf (cfwm--controller-history controller)
+             (delq id (cfwm--controller-history controller)))
        (signal (car err) (cdr err))))
-    (when (cfw--window-fit window)
+    (when (cfwm--window-fit window)
       (childframe-wm-fit controller id))
     (childframe-wm-retile controller)
-    (cfw--arm-dismiss controller window)
-    (cfw--announce-focus controller)
-    (cfw--refresh-dock)
+    (cfwm--arm-dismiss controller window)
+    (cfwm--announce-focus controller)
+    (cfwm--refresh-dock)
     id))
 
 (defun childframe-wm-window (controller id)
   "Return detached public state for window ID, or nil."
-  (let ((window (cfw--window-record controller id)))
-    (and window (cfw--public-window window (cfw--controller-active controller)))))
+  (let ((window (cfwm--window-record controller id)))
+    (and window (cfwm--public-window window (cfwm--controller-active controller)))))
 
-(defun cfw--window-record (controller id)
+(defun cfwm--window-record (controller id)
   "Return CONTROLLER's internal record for ID, or nil."
-  (gethash id (cfw--controller-windows controller)))
+  (gethash id (cfwm--controller-windows controller)))
 
 (defun childframe-wm-close (controller id)
   "Close window ID in CONTROLLER.  Return non-nil when it existed."
-  (let ((window (gethash id (cfw--controller-windows controller))))
+  (let ((window (gethash id (cfwm--controller-windows controller))))
     (when window
-      (let ((presenter (cfw--controller-presenter controller))
-            (frame (cfw--window-frame window)))
-        (remhash id (cfw--controller-windows controller))
-        (setf (cfw--controller-stack controller)
-              (delq id (cfw--controller-stack controller)))
-        (setf (cfw--controller-history controller)
-              (delq id (cfw--controller-history controller)))
-        (cfw--disarm-dismiss window)
-        (when frame (cfw-present-close presenter frame))
-        (cfw--release-content window)
-        (cfw--restore-focus controller)
+      (let ((presenter (cfwm--controller-presenter controller))
+            (frame (cfwm--window-frame window)))
+        (remhash id (cfwm--controller-windows controller))
+        (setf (cfwm--controller-stack controller)
+              (delq id (cfwm--controller-stack controller)))
+        (setf (cfwm--controller-history controller)
+              (delq id (cfwm--controller-history controller)))
+        (cfwm--disarm-dismiss window)
+        (when frame (cfwm-present-close presenter frame))
+        (cfwm--release-content window)
+        (cfwm--restore-focus controller)
         (childframe-wm-retile controller)
-        (cfw--refresh-dock)
+        (cfwm--refresh-dock)
         t))))
 
 (defun childframe-wm-minimize (controller id)
   "Hide window ID in CONTROLLER and move the focus to the next live window.
 Return non-nil when ID existed."
-  (let ((window (cfw--window-record controller id)))
+  (let ((window (cfwm--window-record controller id)))
     (when window
-      (unless (eq (cfw--window-state window) 'minimized)
-        (setf (cfw--window-state window) 'minimized)
-        (let ((frame (cfw--window-frame window)))
+      (unless (eq (cfwm--window-state window) 'minimized)
+        (setf (cfwm--window-state window) 'minimized)
+        (let ((frame (cfwm--window-frame window)))
           (when frame
-            (cfw-present-hide (cfw--controller-presenter controller) frame))))
+            (cfwm-present-hide (cfwm--controller-presenter controller) frame))))
       ;; A minimized window keeps its record and its place in the stack: only
       ;; closing removes it, so it can always be restored.
-      (when (eq id (cfw--next-live-window controller))
-        (let ((next (cfw--next-live-window controller)))
+      (when (eq id (cfwm--next-live-window controller))
+        (let ((next (cfwm--next-live-window controller)))
           (when next (childframe-wm-focus controller next))))
-      (cfw--announce-focus controller)
-      (cfw--refresh-dock)
+      (cfwm--announce-focus controller)
+      (cfwm--refresh-dock)
       id)))
 
 (defun childframe-wm-restore (controller id)
   "Show a minimized window ID again and focus it.  Return non-nil when it existed."
-  (let ((window (cfw--window-record controller id)))
+  (let ((window (cfwm--window-record controller id)))
     (when window
-      (let ((was-minimized (eq (cfw--window-state window) 'minimized))
-            (frame (cfw--window-frame window)))
-        (setf (cfw--window-state window) 'normal)
+      (let ((was-minimized (eq (cfwm--window-state window) 'minimized))
+            (frame (cfwm--window-frame window)))
+        (setf (cfwm--window-state window) 'normal)
         (when (and was-minimized frame)
-          (cfw-present-show (cfw--controller-presenter controller) frame)))
+          (cfwm-present-show (cfwm--controller-presenter controller) frame)))
       (childframe-wm-focus controller id)
-      (cfw--refresh-dock)
+      (cfwm--refresh-dock)
       id)))
 
 (defun childframe-wm-switch-workspace (controller workspace)
   "Make WORKSPACE active, hide the windows of the other ones and focus the newest.
 Return WORKSPACE.  Signals `childframe-wm-error' for an unknown workspace."
-  (unless (memq workspace (cfw--controller-workspaces controller))
+  (unless (memq workspace (cfwm--controller-workspaces controller))
     (signal 'childframe-wm-error (list "unknown workspace" workspace)))
-  (setf (cfw--controller-active controller) workspace)
-  (dolist (window (cfw--controller-window-list controller))
-    (let ((frame (cfw--window-frame window)))
+  (setf (cfwm--controller-active controller) workspace)
+  (dolist (window (cfwm--controller-window-list controller))
+    (let ((frame (cfwm--window-frame window)))
       (when frame
-        (if (and (eq (cfw--window-workspace window) workspace)
-                 (not (eq (cfw--window-state window) 'minimized)))
-            (cfw-present-show (cfw--controller-presenter controller) frame)
-          (cfw-present-hide (cfw--controller-presenter controller) frame)))))
-  (let ((next (cfw--focused controller)))
+        (if (and (eq (cfwm--window-workspace window) workspace)
+                 (not (eq (cfwm--window-state window) 'minimized)))
+            (cfwm-present-show (cfwm--controller-presenter controller) frame)
+          (cfwm-present-hide (cfwm--controller-presenter controller) frame)))))
+  (let ((next (cfwm--focused controller)))
     (when next (childframe-wm-focus controller next)))
   (childframe-wm-retile controller)
-  (cfw--refresh-dock)
+  (cfwm--refresh-dock)
   workspace)
 
-(defun cfw--controller-window-list (controller)
+(defun cfwm--controller-window-list (controller)
   "Return CONTROLLER's records, newest first."
-  (delq nil (mapcar (lambda (id) (gethash id (cfw--controller-windows controller)))
-                    (cfw--controller-stack controller))))
+  (delq nil (mapcar (lambda (id) (gethash id (cfwm--controller-windows controller)))
+                    (cfwm--controller-stack controller))))
 
 (defun childframe-wm-move (controller id dx dy)
   "Move window ID in CONTROLLER by DX and DY pixels.  Return its new rect."
-  (let ((window (cfw--window-record controller id)))
+  (let ((window (cfwm--window-record controller id)))
     (unless window
       (signal 'childframe-wm-error (list "unknown window" id)))
-    (let* ((rect (cfw--window-rect window))
-           (area (cfw--usable-area controller))
+    (let* ((rect (cfwm--window-rect window))
+           (area (cfwm--usable-area controller))
            (moved (list (max (nth 0 area) (+ (nth 0 rect) dx))
                         (max (nth 1 area) (+ (nth 1 rect) dy))
                         (nth 2 rect) (nth 3 rect))))
-      (setf (cfw--window-saved window) nil)
-      (setf (cfw--window-rect window) moved)
-      (let ((frame (cfw--window-frame window)))
+      (setf (cfwm--window-saved window) nil)
+      (setf (cfwm--window-rect window) moved)
+      (let ((frame (cfwm--window-frame window)))
         (when frame
-          (cfw-present-move (cfw--controller-presenter controller) frame moved)))
+          (cfwm-present-move (cfwm--controller-presenter controller) frame moved)))
       moved)))
 
 (defun childframe-wm-resize (controller id dw dh)
   "Grow window ID in CONTROLLER by DW and DH pixels.  Return its new rect."
-  (let ((window (cfw--window-record controller id)))
+  (let ((window (cfwm--window-record controller id)))
     (unless window
       (signal 'childframe-wm-error (list "unknown window" id)))
-    (let* ((rect (cfw--window-rect window))
-           (parent (cfw--parent-frame controller id))
+    (let* ((rect (cfwm--window-rect window))
+           (parent (cfwm--parent-frame controller id))
            (min-width (* 12 (frame-char-width parent)))
            (min-height (* 5 (frame-char-height parent)))
            (sized (list (nth 0 rect) (nth 1 rect)
                         (max min-width (+ (nth 2 rect) dw))
                         (max min-height (+ (nth 3 rect) dh)))))
-      (setf (cfw--window-saved window) nil)
-      (setf (cfw--window-rect window) sized)
-      (let ((frame (cfw--window-frame window)))
+      (setf (cfwm--window-saved window) nil)
+      (setf (cfwm--window-rect window) sized)
+      (let ((frame (cfwm--window-frame window)))
         (when frame
-          (cfw-present-resize (cfw--controller-presenter controller) frame sized)))
+          (cfwm-present-resize (cfwm--controller-presenter controller) frame sized)))
       sized)))
 
 (defun childframe-wm-maximize (controller id)
   "Fill the parent frame with window ID and remember the previous rect."
-  (let ((window (cfw--window-record controller id)))
+  (let ((window (cfwm--window-record controller id)))
     (unless window
       (signal 'childframe-wm-error (list "unknown window" id)))
-    (unless (cfw--window-saved window)
-      (let* ((full (cfw--usable-area controller)))
-        (setf (cfw--window-saved window) (copy-sequence (cfw--window-rect window)))
-        (setf (cfw--window-rect window) full)
-        (let ((frame (cfw--window-frame window)))
+    (unless (cfwm--window-saved window)
+      (let* ((full (cfwm--usable-area controller)))
+        (setf (cfwm--window-saved window) (copy-sequence (cfwm--window-rect window)))
+        (setf (cfwm--window-rect window) full)
+        (let ((frame (cfwm--window-frame window)))
           (when frame
-            (cfw-present-move (cfw--controller-presenter controller) frame full)))))
+            (cfwm-present-move (cfwm--controller-presenter controller) frame full)))))
     (childframe-wm-focus controller id)))
 
 (defun childframe-wm-unmaximize (controller id)
   "Return window ID to the rect it had before it was maximized."
-  (let ((window (cfw--window-record controller id)))
+  (let ((window (cfwm--window-record controller id)))
     (unless window
       (signal 'childframe-wm-error (list "unknown window" id)))
-    (when (cfw--window-saved window)
-      (let ((saved (cfw--window-saved window)))
-        (setf (cfw--window-rect window) saved)
-        (setf (cfw--window-saved window) nil)
-        (let ((frame (cfw--window-frame window)))
+    (when (cfwm--window-saved window)
+      (let ((saved (cfwm--window-saved window)))
+        (setf (cfwm--window-rect window) saved)
+        (setf (cfwm--window-saved window) nil)
+        (let ((frame (cfwm--window-frame window)))
           (when frame
-            (cfw-present-move (cfw--controller-presenter controller) frame saved)))
+            (cfwm-present-move (cfwm--controller-presenter controller) frame saved)))
         (childframe-wm-focus controller id)
         saved))))
 
@@ -507,13 +507,13 @@ Return WORKSPACE.  Signals `childframe-wm-error' for an unknown workspace."
 Return the new rect.  Useful after the buffer grew, or for a window opened with
 `:fit' non-nil.  The width follows the longest line and the height the number of
 lines, bounded by the parent frame and by a usable minimum."
-  (let ((window (cfw--window-record controller id)))
+  (let ((window (cfwm--window-record controller id)))
     (unless window
       (signal 'childframe-wm-error (list "unknown window" id)))
-    (let* ((frame (cfw--window-frame window))
-           (parent (cfw--parent-frame controller id))
-           (rect (cfw--window-rect window))
-           (buffer (plist-get (cfw--window-host window) :buffer)))
+    (let* ((frame (cfwm--window-frame window))
+           (parent (cfwm--parent-frame controller id))
+           (rect (cfwm--window-rect window))
+           (buffer (plist-get (cfwm--window-host window) :buffer)))
       (if (not (buffer-live-p buffer))
           rect
         (let* ((char-width (frame-char-width parent))
@@ -543,21 +543,21 @@ lines, bounded by the parent frame and by a usable minimum."
                                  (+ (* text-lines line-height) header
                                     (* 2 line-height)))))
                (sized (list (nth 0 rect) (nth 1 rect) width height)))
-          (setf (cfw--window-rect window) sized)
+          (setf (cfwm--window-rect window) sized)
           (when (framep frame)
-            (cfw-present-resize (cfw--controller-presenter controller) frame sized))
+            (cfwm-present-resize (cfwm--controller-presenter controller) frame sized))
           sized)))))
 
 (defun childframe-wm-toggle-maximize (controller id)
   "Maximize window ID, or return it to its previous rect when it is maximized."
-  (let ((window (cfw--window-record controller id)))
+  (let ((window (cfwm--window-record controller id)))
     (unless window
       (signal 'childframe-wm-error (list "unknown window" id)))
-    (if (cfw--window-saved window)
+    (if (cfwm--window-saved window)
         (childframe-wm-unmaximize controller id)
       (childframe-wm-maximize controller id))))
 
-(defun cfw--top-frame (&optional frame)
+(defun cfwm--top-frame (&optional frame)
   "Return the top level frame above FRAME."
   (let ((frame (or frame (selected-frame))))
     (while (and (frame-live-p frame) (frame-parent frame))
@@ -568,10 +568,10 @@ lines, bounded by the parent frame and by a usable minimum."
                       (frame-list))
           (selected-frame)))))
 
-(defun cfw--parent-frame (controller id)
+(defun cfwm--parent-frame (controller id)
   "Return the frame window ID floats over."
   (ignore id)
-  (or (cfw--controller-parent controller)
+  (or (cfwm--controller-parent controller)
       (selected-frame)))
 
 
@@ -602,12 +602,12 @@ columns."
   :type 'integer
   :group 'childframe-wm)
 
-(defun cfw--usable-area (controller)
+(defun cfwm--usable-area (controller)
   "Return the rectangle child frames may cover on CONTROLLER's parent.
 Positions are relative to the frame's inner origin, and the tab bar, the menu
 bar and the mode line are inside the frame: taking the parent's root window
 edges is what keeps a maximized or tiled window off the taskbar."
-  (let* ((parent (cfw--parent-frame controller nil))
+  (let* ((parent (cfwm--parent-frame controller nil))
          (root (frame-root-window parent))
          (edges (window-pixel-edges root)))
     (list (nth 0 edges)
@@ -615,11 +615,11 @@ edges is what keeps a maximized or tiled window off the taskbar."
           (- (nth 2 edges) (nth 0 edges))
           (- (nth 3 edges) (nth 1 edges)))))
 
-(defun cfw--tile-area (controller)
+(defun cfwm--tile-area (controller)
   "Return the rectangle the tiles may use on CONTROLLER's parent frame."
-  (cfw--usable-area controller))
+  (cfwm--usable-area controller))
 
-(defun cfw--split-area (area count style)
+(defun cfwm--split-area (area count style)
   "Split AREA into COUNT rectangles using STYLE."
   (let* ((x (nth 0 area))
          (y (nth 1 area))
@@ -663,43 +663,43 @@ edges is what keeps a maximized or tiled window off the taskbar."
                                        (- h (* i stack-h)))
                                cell)))))))))
 
-(defun cfw--tile-rects (controller windows)
+(defun cfwm--tile-rects (controller windows)
   "Return (ID . RECT) for WINDOWS of CONTROLLER under its layout."
-  (let* ((area (cfw--tile-area controller))
+  (let* ((area (cfwm--tile-area controller))
          (gap childframe-wm-tile-gap)
-         (cells (cfw--split-area area (length windows) childframe-wm-tile-style)))
+         (cells (cfwm--split-area area (length windows) childframe-wm-tile-style)))
     (cl-loop for window in windows
              for cell in cells
-             collect (cons (cfw--window-id window)
+             collect (cons (cfwm--window-id window)
                            (list (+ (nth 0 cell) gap)
                                  (+ (nth 1 cell) gap)
                                  (max 120 (- (nth 2 cell) (* 2 gap)))
                                  (max 80 (- (nth 3 cell) (* 2 gap))))))))
 
-(defun cfw--visible-windows (controller)
+(defun cfwm--visible-windows (controller)
   "Return the windows of CONTROLLER that are visible in the active workspace."
   (seq-filter (lambda (window)
-                (and (not (eq (cfw--window-state window) 'minimized))
-                     (eq (cfw--window-workspace window)
-                         (cfw--controller-active controller))))
-              (cfw--stable-windows controller)))
+                (and (not (eq (cfwm--window-state window) 'minimized))
+                     (eq (cfwm--window-workspace window)
+                         (cfwm--controller-active controller))))
+              (cfwm--stable-windows controller)))
 
 (defun childframe-wm-retile (controller)
   "Recompute the geometry of CONTROLLER's windows under its layout.
 Does nothing while the layout is `floating'.  Returns the number of windows it
 placed."
-  (when (eq (cfw--controller-layout controller) 'tile)
-    (let ((rects (cfw--tile-rects controller (cfw--visible-windows controller))))
+  (when (eq (cfwm--controller-layout controller) 'tile)
+    (let ((rects (cfwm--tile-rects controller (cfwm--visible-windows controller))))
       (dolist (cell rects)
         (let* ((id (car cell))
                (rect (cdr cell))
-               (window (cfw--window-record controller id)))
+               (window (cfwm--window-record controller id)))
           (when window
-            (setf (cfw--window-rect window) rect)
-            (setf (cfw--window-saved window) nil)
-            (let ((frame (cfw--window-frame window)))
+            (setf (cfwm--window-rect window) rect)
+            (setf (cfwm--window-saved window) nil)
+            (let ((frame (cfwm--window-frame window)))
               (when (framep frame)
-                (cfw-present-move (cfw--controller-presenter controller)
+                (cfwm-present-move (cfwm--controller-presenter controller)
                                   frame rect))))))
       (length rects))))
 
@@ -710,16 +710,16 @@ back to `floating' leaves them where the tiling put them, so the user can carry
 on from there."
   (unless (memq layout '(floating tile))
     (signal 'childframe-wm-error (list "unknown layout" layout)))
-  (setf (cfw--controller-layout controller) layout)
+  (setf (cfwm--controller-layout controller) layout)
   (childframe-wm-retile controller)
-  (cfw--refresh-dock)
+  (cfwm--refresh-dock)
   layout)
 
 (defun childframe-wm-toggle-layout ()
   "Switch the default controller between `floating' and `tile'."
   (interactive)
   (let* ((controller (childframe-wm-controller))
-         (next (if (eq (cfw--controller-layout controller) 'tile) 'floating 'tile)))
+         (next (if (eq (cfwm--controller-layout controller) 'tile) 'floating 'tile)))
     (childframe-wm-set-layout controller next)
     (message "%s" (if (eq next 'tile) "平铺布局" "浮动布局"))
     next))
@@ -728,12 +728,12 @@ on from there."
   "Make window ID the first one the `master' style places.
 Tiling order is the order the windows were opened, so this is how a window is
 brought forward without dragging it.  Returns ID."
-  (let ((window (cfw--window-record controller id)))
+  (let ((window (cfwm--window-record controller id)))
     (unless window
       (signal 'childframe-wm-error (list "unknown window" id)))
-    (let ((first (cl-loop for other in (cfw--controller-window-list controller)
-                          minimize (cfw--window-order other))))
-      (setf (cfw--window-order window) (1- first)))
+    (let ((first (cl-loop for other in (cfwm--controller-window-list controller)
+                          minimize (cfwm--window-order other))))
+      (setf (cfwm--window-order window) (1- first)))
     (childframe-wm-retile controller)
     id))
 
@@ -741,7 +741,7 @@ brought forward without dragging it.  Returns ID."
   "Bring the focused window of the default controller to the master slot."
   (interactive)
   (let* ((controller (childframe-wm-controller))
-         (id (cfw--focused controller)))
+         (id (cfwm--focused controller)))
     (and id (childframe-wm-swap-master controller id))))
 
 (defun childframe-wm-set-tile-style (style)
@@ -752,41 +752,41 @@ brought forward without dragging it.  Returns ID."
   (childframe-wm-retile (childframe-wm-controller))
   style)
 
-(defun cfw--focused (controller)
+(defun cfwm--focused (controller)
   "Return the newest window of CONTROLLER that is not minimized, or nil."
-  (cfw--next-live-window controller))
+  (cfwm--next-live-window controller))
 
-(defun cfw--next-live-window (controller)
+(defun cfwm--next-live-window (controller)
   "Return the newest visible window of CONTROLLER, or nil.
 A window is visible when it is not minimized and sits in the active workspace."
   (cl-find-if (lambda (id)
-                (let ((window (gethash id (cfw--controller-windows controller))))
+                (let ((window (gethash id (cfwm--controller-windows controller))))
                   (and window
-                       (not (eq (cfw--window-state window) 'minimized))
-                       (eq (cfw--window-workspace window)
-                           (cfw--controller-active controller)))))
-              (cfw--controller-stack controller)))
+                       (not (eq (cfwm--window-state window) 'minimized))
+                       (eq (cfwm--window-workspace window)
+                           (cfwm--controller-active controller)))))
+              (cfwm--controller-stack controller)))
 
 (defun childframe-wm-focus (controller id)
   "Raise and select window ID in CONTROLLER."
-  (let ((window (cfw--window-record controller id)))
+  (let ((window (cfwm--window-record controller id)))
     (unless window
       (signal 'childframe-wm-error (list "unknown window" id)))
     ;; Focusing a hidden window means bring it back; the user asked for it.
-    (when (eq (cfw--window-state window) 'minimized)
-      (setf (cfw--window-state window) 'normal)
-      (let ((frame (cfw--window-frame window)))
+    (when (eq (cfwm--window-state window) 'minimized)
+      (setf (cfwm--window-state window) 'normal)
+      (let ((frame (cfwm--window-frame window)))
         (when frame
-          (cfw-present-show (cfw--controller-presenter controller) frame))))
-    (setf (cfw--controller-stack controller)
-          (cons id (delq id (cfw--controller-stack controller))))
-    (setf (cfw--controller-history controller)
-          (cons id (delq id (cfw--controller-history controller))))
-    (setf (cfw--controller-active controller) (cfw--window-workspace window))
-    (let ((frame (cfw--window-frame window)))
+          (cfwm-present-show (cfwm--controller-presenter controller) frame))))
+    (setf (cfwm--controller-stack controller)
+          (cons id (delq id (cfwm--controller-stack controller))))
+    (setf (cfwm--controller-history controller)
+          (cons id (delq id (cfwm--controller-history controller))))
+    (setf (cfwm--controller-active controller) (cfwm--window-workspace window))
+    (let ((frame (cfwm--window-frame window)))
       (when frame
-        (cfw-present-raise (cfw--controller-presenter controller) frame)))
-    (cfw--announce-focus controller)
+        (cfwm-present-raise (cfwm--controller-presenter controller) frame)))
+    (cfwm--announce-focus controller)
     id))
 
 ;;;; Internals
@@ -802,23 +802,23 @@ A window is visible when it is not minimized and sits in the active workspace."
   :type 'file
   :group 'childframe-wm)
 
-(defun cfw--refresh-dock ()
+(defun cfwm--refresh-dock ()
   "Repaint the tab bar when the dock is showing, so the chips follow the model."
   (when (and (fboundp 'childframe-wm-dock-enabled-p)
              (childframe-wm-dock-enabled-p))
     (force-mode-line-update t)))
 
-(defun cfw--announce-focus (controller)
+(defun cfwm--announce-focus (controller)
   "Echo the focused window's mode line for CONTROLLER.
 A child frame has no mode line, so the echo area carries the state of the window
 that has the keyboard."
   (when childframe-wm-status-line
-    (let* ((id (cfw--focused controller))
-           (window (and id (cfw--window-record controller id)))
-           (buffer (and window (plist-get (cfw--window-host window) :buffer))))
+    (let* ((id (cfwm--focused controller))
+           (window (and id (cfwm--window-record controller id)))
+           (buffer (and window (plist-get (cfwm--window-host window) :buffer))))
       (when (buffer-live-p buffer)
         (let* ((line (with-current-buffer buffer (format-mode-line mode-line-format)))
-               (text (concat (cfw--window-title window)
+               (text (concat (cfwm--window-title window)
                              (if (string-empty-p line) "" (concat "  " line)))))
           (message "%s" (truncate-string-to-width
                          text (frame-width (selected-frame)) nil nil "…")))))))
@@ -828,20 +828,20 @@ that has the keyboard."
 (defun childframe-wm-session (controller)
   "Return a saved form of CONTROLLER's windows."
   (list :version 1
-        :active (cfw--controller-active controller)
-        :workspaces (copy-sequence (cfw--controller-workspaces controller))
+        :active (cfwm--controller-active controller)
+        :workspaces (copy-sequence (cfwm--controller-workspaces controller))
         :windows (mapcar
                   (lambda (window)
-                    (let ((buffer (plist-get (cfw--window-host window) :buffer)))
-                      (list :title (cfw--window-title window)
-                            :workspace (cfw--window-workspace window)
-                            :rect (copy-sequence (cfw--window-rect window))
-                            :minimized (eq (cfw--window-state window) 'minimized)
+                    (let ((buffer (plist-get (cfwm--window-host window) :buffer)))
+                      (list :title (cfwm--window-title window)
+                            :workspace (cfwm--window-workspace window)
+                            :rect (copy-sequence (cfwm--window-rect window))
+                            :minimized (eq (cfwm--window-state window) 'minimized)
                             :file (and (buffer-live-p buffer)
                                        (buffer-file-name buffer))
                             :buffer (and (buffer-live-p buffer)
                                          (buffer-name buffer)))))
-                  (cfw--controller-window-list controller))))
+                  (cfwm--controller-window-list controller))))
 
 (defun childframe-wm-save-session (controller &optional file)
   "Write CONTROLLER's windows to FILE."
@@ -884,60 +884,60 @@ Return the number of windows reopened."
                 (setq count (1+ count))))))
         count))))
 
-(defun cfw--save-default-session ()
+(defun cfwm--save-default-session ()
   "Save the default controller's windows when Emacs exits."
   (when (and (boundp 'childframe-wm-default-controller)
              childframe-wm-default-controller
-             (cfw--controller-window-list childframe-wm-default-controller))
+             (cfwm--controller-window-list childframe-wm-default-controller))
     (ignore-errors
       (childframe-wm-save-session childframe-wm-default-controller))))
 
-(add-hook 'kill-emacs-hook #'cfw--save-default-session)
+(add-hook 'kill-emacs-hook #'cfwm--save-default-session)
 
-(defun cfw--fresh-id (controller)
+(defun cfwm--fresh-id (controller)
   "Return an unused window id for CONTROLLER."
   (let ((n 0) id)
     (while (progn (setq n (1+ n)
                         id (intern (format "w%d" n)))
-                  (gethash id (cfw--controller-windows controller))))
+                  (gethash id (cfwm--controller-windows controller))))
     id))
 
-(defun cfw--release-content (window)
+(defun cfwm--release-content (window)
   "Apply WINDOW's close policy to its content."
-  (let ((buffer (plist-get (cfw--window-host window) :buffer)))
-    (pcase (cfw--window-close window)
+  (let ((buffer (plist-get (cfwm--window-host window) :buffer)))
+    (pcase (cfwm--window-close window)
       ('kill (when (buffer-live-p buffer) (kill-buffer buffer)))
       ('bury (when (buffer-live-p buffer) (bury-buffer buffer)))
       (_ nil))))
 
-(defun cfw--arm-dismiss (controller window)
+(defun cfwm--arm-dismiss (controller window)
   "Close WINDOW after its DISMISS delay, when DISMISS is a number of seconds."
-  (let ((delay (cfw--window-dismiss window)))
+  (let ((delay (cfwm--window-dismiss window)))
     (when (numberp delay)
-      (setf (cfw--window-timer window)
+      (setf (cfwm--window-timer window)
             (run-with-timer delay nil
                             (lambda (controller id)
-                              (when (gethash id (cfw--controller-windows controller))
+                              (when (gethash id (cfwm--controller-windows controller))
                                 (childframe-wm-close controller id)))
-                            controller (cfw--window-id window))))))
+                            controller (cfwm--window-id window))))))
 
-(defun cfw--disarm-dismiss (window)
+(defun cfwm--disarm-dismiss (window)
   "Cancel the pending DISMISS timer of WINDOW."
-  (let ((timer (cfw--window-timer window)))
+  (let ((timer (cfwm--window-timer window)))
     (when (timerp timer) (cancel-timer timer))
-    (setf (cfw--window-timer window) nil)))
+    (setf (cfwm--window-timer window) nil)))
 
-(defun cfw--restore-focus (controller)
+(defun cfwm--restore-focus (controller)
   "Focus the newest live window in CONTROLLER, if any."
   (let ((next (cl-find-if
                (lambda (id)
-                 (let ((window (gethash id (cfw--controller-windows controller))))
-                   (and window (not (eq (cfw--window-state window) 'minimized)))))
-               (cfw--controller-history controller))))
+                 (let ((window (gethash id (cfwm--controller-windows controller))))
+                   (and window (not (eq (cfwm--window-state window) 'minimized)))))
+               (cfwm--controller-history controller))))
     (when next (childframe-wm-focus controller next))))
 
-(declare-function cfw-dock-tabs "childframe-wm-dock" ())
-(declare-function cfw-dock-labels "childframe-wm-dock" ())
+(declare-function cfwm-dock-tabs "childframe-wm-dock" ())
+(declare-function cfwm-dock-labels "childframe-wm-dock" ())
 (declare-function childframe-wm-dock-enabled-p "childframe-wm-dock" ())
 (declare-function childframe-wm-dock-enable "childframe-wm-dock" ())
 (declare-function childframe-wm-dock-disable "childframe-wm-dock" ())
@@ -957,10 +957,10 @@ Nil means they create one on first use, with a single `main' workspace and the
   (or childframe-wm-default-controller
       (setq childframe-wm-default-controller (childframe-wm-create))))
 
-(defun cfw--next-rect (controller)
+(defun cfwm--next-rect (controller)
   "Return a cascaded rectangle for the next window of CONTROLLER."
-  (let* ((count (length (cfw--controller-stack controller)))
-         (area (cfw--usable-area controller))
+  (let* ((count (length (cfwm--controller-stack controller)))
+         (area (cfwm--usable-area controller))
          (offset (* childframe-wm--cascade-step (mod count 8))))
     (list 'rect (+ (nth 0 area) 40 (- offset))
           (+ (nth 1 area) 40 offset) 640 360)))
@@ -972,7 +972,7 @@ Nil means they create one on first use, with a single `main' workspace and the
          (id (childframe-wm-open controller
                                  :buffer buffer
                                  :title (buffer-name buffer)
-                                 :intent (cfw--next-rect controller))))
+                                 :intent (cfwm--next-rect controller))))
     (childframe-wm-focus controller id)
     id))
 
@@ -985,7 +985,7 @@ Nil means they create one on first use, with a single `main' workspace and the
   "Focus the next window in the stack, N times."
   (interactive "p")
   (let* ((controller (childframe-wm-controller))
-         (stack (cfw--controller-stack controller)))
+         (stack (cfwm--controller-stack controller)))
     (when stack
       (let* ((steps (or n 1))
              (id (nth (mod steps (length stack)) stack)))
@@ -996,7 +996,7 @@ Nil means they create one on first use, with a single `main' workspace and the
   "Minimize the focused window of the default controller."
   (interactive)
   (let* ((controller (childframe-wm-controller))
-         (id (cfw--focused controller)))
+         (id (cfwm--focused controller)))
     (and id (childframe-wm-minimize controller id))))
 
 (defun childframe-wm-restore-window ()
@@ -1005,16 +1005,16 @@ Nil means they create one on first use, with a single `main' workspace and the
   (let* ((controller (childframe-wm-controller))
          (minimized (cl-remove-if-not
                      (lambda (id)
-                       (let ((window (cfw--window-record controller id)))
-                         (and window (eq (cfw--window-state window) 'minimized))))
-                     (cfw--controller-stack controller))))
+                       (let ((window (cfwm--window-record controller id)))
+                         (and window (eq (cfwm--window-state window) 'minimized))))
+                     (cfwm--controller-stack controller))))
     (unless minimized
       (user-error "没有最小化的浮窗"))
     (let ((id (if (cdr minimized)
                   (intern (completing-read "Restore: "
                                            (mapcar (lambda (window)
-                                                     (symbol-name (cfw--window-id window)))
-                                                   (mapcar (lambda (w) (cfw--window-record controller w))
+                                                     (symbol-name (cfwm--window-id window)))
+                                                   (mapcar (lambda (w) (cfwm--window-record controller w))
                                                            minimized))))
                 (car minimized))))
       (childframe-wm-restore controller id))))
@@ -1023,32 +1023,32 @@ Nil means they create one on first use, with a single `main' workspace and the
   "Prompt for a workspace of the default controller and switch to it."
   (interactive)
   (let* ((controller (childframe-wm-controller))
-         (workspaces (cfw--controller-workspaces controller))
+         (workspaces (cfwm--controller-workspaces controller))
          (name (completing-read "Workspace: " (mapcar #'symbol-name workspaces)
                                 nil t nil nil
-                                (symbol-name (cfw--controller-active controller)))))
+                                (symbol-name (cfwm--controller-active controller)))))
     (childframe-wm-switch-workspace controller (intern name))))
 
 (defun childframe-wm-toggle-maximize-focused ()
   "Maximize the focused window, or give it back its previous size."
   (interactive)
   (let* ((controller (childframe-wm-controller))
-         (id (cfw--focused controller)))
+         (id (cfwm--focused controller)))
     (and id (childframe-wm-toggle-maximize controller id))))
 
 (defun childframe-wm-move-focused (dx dy)
   "Move the focused window of the default controller by DX and DY pixels."
   (let* ((controller (childframe-wm-controller))
-         (id (cfw--focused controller)))
+         (id (cfwm--focused controller)))
     (and id (childframe-wm-move controller id dx dy))))
 
 (defun childframe-wm-resize-focused (dw dh)
   "Resize the focused window of the default controller by DW and DH pixels."
   (let* ((controller (childframe-wm-controller))
-         (id (cfw--focused controller)))
+         (id (cfwm--focused controller)))
     (and id (childframe-wm-resize controller id dw dh))))
 
-(declare-function cfw--window-fit "childframe-wm-record" (window))
+(declare-function cfwm--window-fit "childframe-wm-record" (window))
 
 (defvar childframe-wm-command-map)
 
@@ -1074,7 +1074,7 @@ The prefix stays armed afterwards, so the arrows can be held down."
   "Close the focused window of the default controller."
   (interactive)
   (let* ((controller (childframe-wm-controller))
-         (id (cfw--focused controller)))
+         (id (cfwm--focused controller)))
     (and id (childframe-wm-close controller id))))
 
 (defvar-keymap childframe-wm-command-map
@@ -1110,12 +1110,12 @@ The prefix stays armed afterwards, so the arrows can be held down."
 (defun childframe-wm-dock-labels ()
   "Return the dock's button labels as one string, without text properties."
   (require 'childframe-wm-dock)
-  (cfw-dock-labels))
+  (cfwm-dock-labels))
 
 (defun childframe-wm-dock-tabs ()
   "Return the dock of the selected frame's tab bar as a string."
   (require 'childframe-wm-dock)
-  (cfw-dock-tabs))
+  (cfwm-dock-tabs))
 
 (define-minor-mode childframe-wm-dock-mode
   "Show the windows of the active workspace in the tab bar."
