@@ -134,14 +134,18 @@ was the one that turned it on."
   (unless (bound-and-true-p tab-bar-mode)
     (setq cfw-dock--owns-tab-bar t)
     (tab-bar-mode 1))
+  ;; The chips belong to the right edge: without the alignment entry they would
+  ;; be appended after the add button and clipped off a full tab bar.
   (setq tab-bar-format
-        (append (remove 'childframe-wm-dock-tabs tab-bar-format)
-                '(childframe-wm-dock-tabs)))
+        (append (remove 'childframe-wm-dock-tabs
+                        (remove 'tab-bar-format-align-right tab-bar-format))
+                '(tab-bar-format-align-right childframe-wm-dock-tabs)))
   (force-mode-line-update t))
 
 (defun childframe-wm-dock-disable ()
   "Take the dock out of the tab bar and redraw it."
-  (setq tab-bar-format (remove 'childframe-wm-dock-tabs tab-bar-format))
+  (setq tab-bar-format (remove 'childframe-wm-dock-tabs
+                               (remove 'tab-bar-format-align-right tab-bar-format)))
   (when cfw-dock--owns-tab-bar
     (setq cfw-dock--owns-tab-bar nil)
     (tab-bar-mode -1))

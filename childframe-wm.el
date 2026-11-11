@@ -173,10 +173,6 @@
 ;; back from its file; a buffer without a file comes back only while it is still
 ;; alive in the session.
 ;;
-;; Variable: childframe-wm-dot-scale
-;; Diameter of a round title-bar control as a fraction of the row's line height
-;; (default 0.62).  Raise it for heavier dots, lower it for lighter ones.
-;;
 ;; Variable: childframe-wm-status-line
 ;; Non-nil (the default) echoes the focused window's mode line in the echo area
 ;; when the focus moves, because a child frame has no mode line of its own.

@@ -111,84 +111,16 @@ does not move the row."
   "Return the pixel width of the painted TITLE."
   (string-pixel-width (propertize title 'face 'bold)))
 
-(defun cfw-title--controls-pixels (zone frame)
-  "Return the pixel width of ZONE's control group on FRAME, gaps included."
-  (+ (* (length (plist-get zone :order)) (cfw-title--control-pixels frame))
+(defun cfw-title--controls-pixels (zone)
+  "Return the pixel width of ZONE's control group, gaps included."
+  (+ (* (length (plist-get zone :order)) cfw-title--control-pixels)
      (* (1- (length (plist-get zone :order)))
         (if (eq (plist-get zone :controls) 'left)
             cfw-title--gap-pixels
           0))))
 
-(defcustom childframe-wm-dot-scale 0.62
-  "Diameter of a round control as a fraction of the title row's line height.
-The dot is an image because no font carries a filled circle with a symbol
-punched into it.  Deriving the size from the line height is what makes it sit in
-the row like a control: the row's own leading stays visible above and below.
-0.62 leaves three pixels of air above and below in a sixteen pixel row."
-  :type 'float
-  :group 'childframe-wm)
-
-(defun cfw-title--control-pixels (frame)
-  "Diameter of one round control in pixels on FRAME."
-  (max 6 (round (* (frame-char-height frame) childframe-wm-dot-scale))))
-
-(defvar cfw-title--image-cache (make-hash-table :test #'equal)
-  "Round controls already rendered, keyed by their drawing arguments.")
-
-(defun cfw-title--hex6 (colour)
-  "Return COLOUR as a #RRGGBB string.
-Emacs reports 16 bits per channel on some builds, which no image library
-understands; the high byte of each channel is what it means."
-  (if (not (and (stringp colour) (> (length colour) 1) (eq (aref colour 0) ?#)))
-      "#000000"
-    (let ((hex (substring colour 1)))
-      (cond
-       ((= (length hex) 12)
-        (concat "#" (substring hex 0 2) (substring hex 4 6) (substring hex 8 10)))
-       ((= (length hex) 3)
-        (concat "#" (substring hex 0 1) (substring hex 0 1)
-                (substring hex 1 2) (substring hex 1 2)
-                (substring hex 2 3) (substring hex 2 3)))
-       (t colour)))))
-
-(defun cfw-title--svg (colour symbol punch size)
-  "Return the SVG source of one round control.
-COLOUR fills the dot, SYMBOL is `close', `minimize', `maximize' or nil, PUNCH
-paints the symbol and SIZE is the edge length in pixels."
-  (let* ((colour (cfw-title--hex6 colour))
-         (punch (cfw-title--hex6 punch))
-         (centre (/ size 2.0))
-         (arm (* size 0.22))
-         (width (max 1.0 (/ size 9.0)))
-         (x1 (- centre arm))
-         (x2 (+ centre arm))
-         (mark (pcase symbol
-                 ('close (format "M%.1f %.1f L%.1f %.1f M%.1f %.1f L%.1f %.1f"
-                                 x1 x1 x2 x2 x2 x1 x1 x2))
-                 ('maximize (format "M%.1f %.1f L%.1f %.1f M%.1f %.1f L%.1f %.1f"
-                                    x1 centre x2 centre centre x1 centre x2))
-                 ('minimize (format "M%.1f %.1f L%.1f %.1f" x1 centre x2 centre))
-                 (_ nil))))
-    (concat (format "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"%d\" height=\"%d\">" size size)
-            (format "<circle cx=\"%.1f\" cy=\"%.1f\" r=\"%.1f\" fill=\"%s\"/>"
-                    centre centre (- centre (/ width 2.0)) colour)
-            (when mark
-              (format "<path d=\"%s\" stroke=\"%s\" stroke-width=\"%.1f\" fill=\"none\" stroke-linecap=\"round\"/>" mark punch width))
-            "</svg>")))
-
-(defun cfw-title--dot-image (colour symbol punch size)
-  "Return the image of one round control, cached by its arguments."
-  (let ((key (list colour symbol punch size)))
-    (or (gethash key cfw-title--image-cache)
-        (puthash key (create-image (cfw-title--svg colour symbol punch size)
-                                   'svg t :width size :height size :ascent 'center)
-                 cfw-title--image-cache))))
-
-(defun cfw-title--dot (colour symbol punch size)
-  "Return COLOUR's dot as a control of SIZE pixels, with SYMBOL revealed.
-PUNCH is the colour the symbol is drawn in; the dot keeps its size whether or
-not the symbol is there."
-  (propertize " " 'display (cfw-title--dot-image colour symbol punch size)))
+(defconst cfw-title--control-pixels 14
+  "Width of one control cell in pixels, including its padding.")
 
 (defun cfw-title-string (title columns &optional system focus hover frame)
   "Return the title row for TITLE in COLUMNS character cells.
@@ -202,12 +134,11 @@ changes and a resize moves the title by no more than a pixel."
   (let* ((frame (or frame (selected-frame)))
          (zone (cfw-title-zone system))
          (title-px (cfw-title--title-pixels title))
-         (controls-px (cfw-title--controls-pixels zone frame))
+         (controls-px (cfw-title--controls-pixels zone))
          (total-px (* columns (frame-char-width frame)))
          (lead (frame-char-width frame)))
     (pcase (plist-get zone :controls)
-      ('left (cfw-title--macos title title-px controls-px total-px lead
-                              zone focus hover frame))
+      ('left (cfw-title--macos title title-px controls-px total-px lead zone focus hover))
       ('right (cfw-title--windows title title-px controls-px total-px lead zone))
       (_ (cfw-title--centred title title-px total-px)))))
 
@@ -219,31 +150,27 @@ changes and a resize moves the title by no more than a pixel."
   (concat (or (cfw-title--pad (max 0 (/ (- total-px title-px) 2))) "")
           (propertize title 'face 'bold)))
 
-(defun cfw-title--macos (title title-px controls-px total-px lead zone focus hover frame)
+(defun cfw-title--macos (title title-px controls-px total-px lead zone focus hover)
   "Round controls at the left and TITLE centred, the macOS layout."
   (let ((pad (max 0 (- (/ (- total-px title-px) 2) lead controls-px))))
     (concat (cfw-title--space lead)
-            (cfw-title--round-controls zone focus hover frame)
+            (cfw-title--round-controls zone focus hover)
             (or (cfw-title--pad pad) "")
             (propertize title 'face 'bold))))
 
-(defun cfw-title--round-controls (zone focus &optional hover frame)
+(defun cfw-title--round-controls (zone focus &optional hover)
   "Return the round controls for ZONE.
-FOCUS picks the painted state, HOVER reveals the symbol of each control, and
-FRAME supplies the metrics and the colour the symbols are punched in."
-  (let* ((frame (or frame (selected-frame)))
-         (size (cfw-title--control-pixels frame))
-         (punch (or (face-attribute 'header-line :background frame) "black"))
-         (gap (cfw-title--space cfw-title--gap-pixels)))
+HOVER reveals the symbol of each control."
+  (let ((gap (cfw-title--space cfw-title--gap-pixels)))
     (mapconcat (lambda (control)
                  (cfw-title--button
-                  (cfw-title--dot (if focus
-                                      (or (cdr (assq control cfw-title--round))
-                                          cfw-title--round-idle)
-                                    cfw-title--round-idle)
-                                  (and hover (cdr (assq control cfw-title--round-hover)))
-                                  punch size)
-                  nil control))
+                  (cfw-title--cell (if hover
+                                       (cdr (assq control cfw-title--round-hover))
+                                     "●")
+                                   cfw-title--control-pixels)
+                  (and focus (or (cdr (assq control cfw-title--round))
+                                 cfw-title--round-idle))
+                  control))
                (plist-get zone :order)
                gap)))
 
