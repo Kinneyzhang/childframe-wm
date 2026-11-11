@@ -4,13 +4,18 @@
 
 ;;; Commentary:
 
-;; Internal: the dock puts one chip per window of the active workspace on the
-;; right of the frame's tab bar, so a minimized window is never lost and every
-;; window is one click away.
+;; Internal: the dock is the taskbar of the window manager.  It puts one button
+;; per window of the active workspace at the right end of the frame's tab bar:
+;; a click brings a window back, whether it is behind another one or minimized.
 ;;
-;; The tab bar belongs to the user: the chips take the space that is left after
-;; the real tabs and the add button, and are dropped from the oldest one when
-;; the frame gets narrow.  A window never widens the tab bar.
+;; The tab bar belongs to the user.  The buttons take the space that is left
+;; after the real tabs and the add button, and are dropped from the oldest one
+;; when the frame gets narrow; a window never widens the tab bar.
+;;
+;; A button is a `menu-item', the same shape the tab bar uses for its own
+;; buttons.  A plain string with a keymap text property would not be clickable
+;; there: the tab bar builds a menu keymap from these entries, so only a menu
+;; item carries a real command.
 
 ;;; Code:
 
@@ -25,23 +30,49 @@
 (declare-function cfw--window-title "childframe-wm-record" (window))
 (declare-function cfw--window-state "childframe-wm-record" (window))
 
-(defconst childframe-wm-dock--separator " "
-  "Space between two chips.")
+(defface cfw-dock-entry
+  '((t :inherit tab-bar-tab-inactive))
+  "A window that is open but does not have the keyboard."
+  :group 'childframe-wm)
 
-(defconst childframe-wm-dock--title-width 14
-  "Characters of a title a chip keeps before it is truncated.")
+(defface cfw-dock-entry-focused
+  '((t :inherit tab-bar-tab))
+  "The window that has the keyboard."
+  :group 'childframe-wm)
+
+(defface cfw-dock-entry-minimized
+  '((t :inherit (tab-bar-tab-inactive shadow)))
+  "A window that is minimized: still there, out of the way."
+  :group 'childframe-wm)
+
+(defconst childframe-wm-dock--title-width 12
+  "Characters of a title a button keeps before it is truncated.")
 
 (defconst childframe-wm-dock--add-tab-width 3
   "Cells the tab bar's add button needs.")
 
+(defconst childframe-wm-dock--tab-cells 18
+  "Cells kept free for every real tab.  A tab name is user text, so the dock
+never measures it; it just leaves room and gives up its own buttons first.")
+
+(defun cfw-dock-labels ()
+  "Return the dock's button labels as one string, without text properties.
+Empty when no window is open."
+  (let ((entries (cfw-dock-tabs)))
+    (mapconcat (lambda (entry)
+                 (if (eq (nth 1 entry) 'menu-item) (nth 2 entry) ""))
+               entries "")))
+
+(defun childframe-wm-dock-tabs ()
+  "Return the dock's `tab-bar-format' entries for the selected frame."
+  (cfw-dock-tabs))
+
 (defun cfw-dock-tabs ()
-  "Return the dock of the selected frame's tab bar as a string.
-This is a `tab-bar-format' entry; it returns an empty string when no window is
-open so the tab bar looks exactly as it did before."
+  "Return the dock of the selected frame's tab bar as `tab-bar-format' entries.
+Empty when no window is open, so the tab bar looks exactly as it did before."
   (let ((controller (and (boundp 'childframe-wm-default-controller)
                          childframe-wm-default-controller)))
-    (if (null controller)
-        ""
+    (when controller
       (let* ((frame (or (frame-parent (selected-frame)) (selected-frame)))
              (windows (seq-filter
                        (lambda (window)
@@ -49,54 +80,56 @@ open so the tab bar looks exactly as it did before."
                              (cfw--controller-active controller)))
                        (cfw--controller-window-list controller)))
              (budget (- (frame-pixel-width frame)
-                        (childframe-wm-dock--reserved-width frame)))
-             (chips nil)
-             (used 0)
-             (char-width (frame-char-width frame)))
+                        (cfw-dock--reserved-width frame)))
+             (entries nil)
+             (used 0))
         (dolist (window windows)
-          (let* ((a-chip (childframe-wm-dock--chip controller window))
-                 (width (+ (string-pixel-width a-chip)
-                           (* char-width (length childframe-wm-dock--separator)))))
+          (let* ((entry (cfw-dock--entry controller window))
+                 (width (string-pixel-width (nth 2 entry))))
             (when (<= (+ used width) budget)
-              (push a-chip chips)
+              (push entry entries)
               (setq used (+ used width)))))
-        (if (null chips)
-            ""
-          (concat childframe-wm-dock--separator
-                  (mapconcat #'identity (nreverse chips)
-                             childframe-wm-dock--separator)
-                  childframe-wm-dock--separator))))))
+        (when entries
+          (cons (cfw-dock--separator) (nreverse entries)))))))
 
-(defconst childframe-wm-dock--tab-cells 18
-  "Cells kept free for every real tab.  A tab name is user text, so the dock
-never measures it; it just leaves room and gives up its own chips first.")
-
-(defun childframe-wm-dock--reserved-width (frame)
+(defun cfw-dock--reserved-width (frame)
   "Return the pixels the real tabs and the add button need on FRAME."
   (* (frame-char-width frame)
      (+ childframe-wm-dock--add-tab-width
         (* childframe-wm-dock--tab-cells (length (tab-bar-tabs))))))
 
-(defun childframe-wm-dock--chip (controller window)
-  "Return the tab-bar chip for WINDOW of CONTROLLER."
+(defun cfw-dock--separator ()
+  "Return the entry that separates the tabs from the buttons."
+  (list 'cfw-dock-separator 'menu-item
+        (propertize (tab-bar-separator) 'face 'tab-bar-separator)
+        'ignore))
+
+(defun cfw-dock--entry (controller window)
+  "Return the tab-bar button for WINDOW of CONTROLLER."
   (let* ((id (cfw--window-id window))
          (title (cfw--window-title window))
-         (focused (and (eq id (cfw--focused controller)) t))
+         (focused (eq id (cfw--focused controller)))
          (minimized (eq (cfw--window-state window) 'minimized))
          (label (truncate-string-to-width
-                 title childframe-wm-dock--title-width nil nil "…"))
-         (map (make-sparse-keymap)))
-    (define-key map [tab-bar mouse-1] #'childframe-wm-dock-activate)
-    (define-key map [tab-bar mouse-2] #'childframe-wm-dock-close)
-    (propertize (concat (if minimized "▁" " ") label " ")
-                'face (if focused 'tab-bar-tab 'tab-bar-tab-inactive)
-                'cfw-controller controller
-                'cfw-window-id id
-                'help-echo (format "%s（单击聚焦，中键关闭）" title)
-                'keymap map)))
+                 title childframe-wm-dock--title-width nil nil "…")))
+    (list (intern (format "cfw-dock-%s" id))
+          'menu-item
+          (propertize (format " %s %s " (if minimized "◦" "•") label)
+                      'face (cond (minimized 'cfw-dock-entry-minimized)
+                                  (focused 'cfw-dock-entry-focused)
+                                  (t 'cfw-dock-entry))
+                      'cfw-controller controller
+                      'cfw-window-id id)
+          #'childframe-wm-dock-activate
+          :help (format "%s（%s，单击%s，中键关闭）"
+                        title
+                        (pcase (cfw--window-state window)
+                          ('minimized "已最小化")
+                          (_ "打开"))
+                        (if minimized "恢复" "聚焦")))))
 
 (defun cfw--dock-target ()
-  "Return (CONTROLLER . ID) for the chip under the click, or nil."
+  "Return (CONTROLLER . ID) for the button under the click, or nil."
   (let* ((posn (event-start last-command-event))
          (string (car (posn-string posn)))
          (index (cdr (posn-string posn))))
@@ -105,14 +138,14 @@ never measures it; it just leaves room and gives up its own chips first.")
             (get-text-property index 'cfw-window-id string)))))
 
 (defun childframe-wm-dock-activate ()
-  "Focus the window whose chip was clicked, restoring it when minimized."
+  "Focus the window whose button was clicked, restoring it when minimized."
   (interactive)
   (let ((target (cfw--dock-target)))
     (when (cdr target)
       (childframe-wm-restore (car target) (cdr target)))))
 
 (defun childframe-wm-dock-close ()
-  "Close the window whose chip was clicked."
+  "Close the window whose button was clicked."
   (interactive)
   (let ((target (cfw--dock-target)))
     (when (cdr target)
@@ -134,8 +167,8 @@ was the one that turned it on."
   (unless (bound-and-true-p tab-bar-mode)
     (setq cfw-dock--owns-tab-bar t)
     (tab-bar-mode 1))
-  ;; The chips belong to the right edge: without the alignment entry they would
-  ;; be appended after the add button and clipped off a full tab bar.
+  ;; The buttons belong to the right edge: without the alignment entry they
+  ;; would be appended after the add button and clipped off a full tab bar.
   (setq tab-bar-format
         (append (remove 'childframe-wm-dock-tabs
                         (remove 'tab-bar-format-align-right tab-bar-format))

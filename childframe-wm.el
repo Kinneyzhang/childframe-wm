@@ -132,9 +132,15 @@
 ;;
 ;; Function: childframe-wm-dock-tabs ()
 ;;;###autoload (autoload 'childframe-wm-dock-tabs "childframe-wm" nil nil)
-;; A `tab-bar-format' entry: one chip per window of the active workspace, right
-;; aligned, an empty string when no window is open.  Use it directly to place the
-;; dock elsewhere in the tab bar; `childframe-wm-dock-mode' appends it for you.
+;; The buttons of the dock as `tab-bar-format' entries: one clickable button per
+;; window of the active workspace, right aligned, empty when no window is open.
+;; A click brings a window back, including a minimized one; the middle button
+;; closes it.  `childframe-wm-dock-mode' wires the dock up for you.
+;;
+;; Function: childframe-wm-dock-labels ()
+;;;###autoload (autoload 'childframe-wm-dock-labels "childframe-wm" nil nil)
+;; The dock's button labels as one string, without text properties, in the order
+;; they are drawn.  Empty when no window is open.
 ;;
 ;; Function: childframe-wm-switch-workspace (controller workspace)
 ;; Make WORKSPACE active: its windows are shown, the others are hidden, and the
@@ -700,6 +706,7 @@ Return the number of windows reopened."
     (when next (childframe-wm-focus controller next))))
 
 (declare-function cfw-dock-tabs "childframe-wm-dock" ())
+(declare-function cfw-dock-labels "childframe-wm-dock" ())
 (declare-function childframe-wm-dock-enabled-p "childframe-wm-dock" ())
 (declare-function childframe-wm-dock-enable "childframe-wm-dock" ())
 (declare-function childframe-wm-dock-disable "childframe-wm-dock" ())
@@ -864,6 +871,11 @@ The prefix stays armed afterwards, so the arrows can be held down."
   "Floating windows in child frames."
   :group 'frames
   :prefix "childframe-wm-")
+
+(defun childframe-wm-dock-labels ()
+  "Return the dock's button labels as one string, without text properties."
+  (require 'childframe-wm-dock)
+  (cfw-dock-labels))
 
 (defun childframe-wm-dock-tabs ()
   "Return the dock of the selected frame's tab bar as a string."
