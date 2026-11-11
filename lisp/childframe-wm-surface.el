@@ -79,7 +79,11 @@ buttons on the right with a left-aligned title.  Nil draws no title bar.")
       (set-window-buffer root (plist-get (cfw--window-host window) :buffer))
       (set-window-dedicated-p root (cfw--window-dedicated window)))
     ;; Focus first: the title row paints its controls from the focus state.
-    (select-frame frame)
+    ;; `select-frame' alone leaves the window system's keyboard where it was,
+    ;; so the next keystroke would still reach the frame underneath.
+    (if (cfw--window-keys window)
+        (select-frame-set-input-focus frame)
+      (select-frame frame))
     (cfw-surface--title-bar frame)
     (cfw-surface--start-pointer)
     frame))
@@ -124,19 +128,25 @@ A hidden child frame loses its geometry, so the record is the truth here."
     (raise-frame frame)))
 
 (defun childframe-wm-surface-raise (frame)
-  "Raise FRAME above its siblings."
+  "Raise FRAME above its siblings and give it the keyboard when it accepts it."
   (when (frame-live-p frame)
-    (raise-frame frame)))
+    (raise-frame frame)
+    (unless (frame-parameter frame 'no-accept-focus)
+      (select-frame-set-input-focus frame))))
 
 (defun cfw-surface--focused-p (frame)
   "Return non-nil when FRAME holds the keyboard.
-Emacs selects the frame the user clicked; whether the application itself is in
-front is what `frame-focus-state' reports, and it is nil on every frame while
-another application has the keyboard.  Both are needed: a floating window is
-active only when it is selected inside an active Emacs."
-  (and (frame-live-p frame)
-       (eq (selected-frame) frame)
-       (cl-some #'frame-focus-state (frame-list))))
+`frame-focus-state' answers this through the frame's `last-focus-update'
+parameter.  A frame that was built without keyboard input never receives focus
+events, so it stays nil there, which is exactly what a click-through window
+should report.  Terminals only say `unknown'; there the selected frame inside
+an active Emacs is the answer."
+  (when (frame-live-p frame)
+    (let ((state (frame-focus-state frame)))
+      (if (eq state 'unknown)
+          (and (eq (selected-frame) frame)
+               (cl-some #'frame-focus-state (frame-list)))
+        (and state t)))))
 
 (defun cfw-surface--title-bar (&optional frame)
   "Rebuild FRAME's header line from its title and width."

@@ -21,7 +21,7 @@
 (cl-defstruct (cfw--window (:constructor cfw--window-create))
   id title host keys close dismiss dedicated workspace intent rect saved state frame timer fit)
 
-(cl-defun cfw--make-window (id spaces active &key title buffer intent close dismiss dedicated workspace keys fit)
+(cl-defun cfw--make-window (id spaces active &key title buffer intent close dismiss dedicated workspace (keys t) fit)
   "Validate the arguments for window ID and return its record.
 SPACES and ACTIVE come from the controller; a window may only join a workspace
 the controller already owns."
@@ -42,7 +42,7 @@ the controller already owns."
      :id id
      :title (or (and title (format "%s" title)) (buffer-name buffer))
      :host (list :buffer buffer)
-     :keys (if (eq keys nil) nil t)
+     :keys (and keys t)
      :fit (and fit t)
      :close policy
      :dismiss dismiss

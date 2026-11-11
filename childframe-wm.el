@@ -29,7 +29,7 @@
 ;; is `frames' (the default) to draw real child frames, or `null' to record
 ;; operations without creating a frame, which is what batch tests use.
 ;;
-;; Function: childframe-wm-open (controller &key title buffer intent close dismiss dedicated workspace keys fit)
+;; Function: childframe-wm-open (controller &key title buffer intent close dismiss dedicated workspace (keys t) fit)
 ;;;###autoload (autoload 'childframe-wm-open "childframe-wm" nil nil)
 ;; Open BUFFER in a window and return its id, a symbol.  TITLE defaults to the
 ;; buffer name and is the text of the window's title bar.  INTENT is
@@ -256,7 +256,7 @@
 
 ;;;; Windows
 
-(cl-defun childframe-wm-open (controller &key title buffer intent close dismiss dedicated workspace keys fit)
+(cl-defun childframe-wm-open (controller &key title buffer intent close dismiss dedicated workspace (keys t) fit)
   "Open BUFFER as a floating window and return its id."
   (let* ((id (cfw--fresh-id controller))
          (window (cfw--make-window id
