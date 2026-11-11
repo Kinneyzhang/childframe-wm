@@ -33,12 +33,10 @@
 ;;;###autoload (autoload 'childframe-wm-open "childframe-wm" nil nil)
 ;; Open BUFFER in a window and return its id, a symbol.  TITLE defaults to the
 ;; buffer name and is the text of the window's title bar.  INTENT is
-;; `(rect X Y W H)' in pixels relative to the parent frame, or
-;; `(:at ANCHOR :width COLS :height ROWS)' resolved against the parent frame's
-;; work area.  CLOSE is `bury' (default, keep the buffer), `kill' or `stop`.
-;; DISMISS is nil (default, keep the window until closed), `t' (hide it when the
-;; session travels elsewhere) or a number of seconds.  DEDICATED non-nil stops
-;; `display-buffer' from replacing the buffer.  DEDICATED non-nil stops
+;; `(rect X Y W H)' in pixels relative to the parent frame, or nil for the
+;; default rectangle.  CLOSE is `bury' (default, keep the buffer), `kill' or
+;; `stop'.  DISMISS is nil (default, keep the window until closed), `t' (close it
+;; when it loses the keyboard) or a number of seconds.  DEDICATED non-nil stops
 ;; `display-buffer' from replacing the buffer.  WORKSPACE defaults to the
 ;; controller's active workspace.  KEYS nil makes the window click-through: it
 ;; never takes the keyboard, which suits a status or preview window.  FIT

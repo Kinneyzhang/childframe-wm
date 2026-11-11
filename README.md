@@ -1,104 +1,93 @@
 # childframe-wm
 
-Floating windows for Emacs. Each window is a real child frame holding an
-ordinary buffer, so isearch, major modes, completion and every key binding keep
-working inside it. A controller owns the records, the stacking order, the focus
-history and the geometry; the frames are only its presentation.
+Floating windows for Emacs. Each window is a real child frame that shows an
+ordinary buffer, so isearch, completion, major modes and your own key bindings
+work inside it without any of them being rewritten. A controller keeps the
+window records, the stacking order, the focus history, the workspaces and the
+geometry; the frames are only how a controller draws itself.
 
-Requires Emacs 30.1 or newer. A window needs a graphical display, or Emacs 31's
-`tty-child-frames`; the `null` presenter runs anywhere, which is how the tests
-exercise the model in batch.
-
-## Minimal example
-
-```elisp
-(add-to-list 'load-path "/path/to/childframe-wm")
-(add-to-list 'load-path "/path/to/childframe-wm/lisp")
-(require 'childframe-wm)
-
-(setq wm (childframe-wm-create :workspaces '(main work)))
-
-(childframe-wm-open wm
-  :buffer (find-file-noselect "~/notes.org")
-  :title "notes.org"
-  :intent '(rect 40 60 640 360))
-
-(childframe-wm-focus wm (car (plist-get (childframe-wm-state wm) :stack)))
+```
+  ┌──────────────────────────────────────────────┐
+  │ ●  ●  ●            notes.org                 │  ← title bar, dragged with the mouse
+  ├──────────────────────────────────────────────┤
+  │ * TODO  finish the taskbar                   │
+  │   - [X] floating and tiled layouts           │
+  │   - [ ] remember where windows were          │
+  └──────────────────────────────────────────────┘
 ```
 
-## Commands
+## What it gives you
 
-`childframe-wm-mode` installs the `C-c w` prefix and `childframe-wm-dock-mode`
-puts one chip per window on the right of the tab bar.
+- **Real buffers.** A window holds a buffer, not a rendered picture of one.
+- **Two layouts.** `floating` windows you place and drag, and `tile` layouts
+  (`master`, `grid`, `columns`) that fill the frame by themselves.
+- **A taskbar.** One button per window at the right end of the tab bar. A click
+  brings a window back, including a minimized one.
+- **Workspaces.** Windows belong to a workspace; switching hides the others.
+- **Sessions.** The default controller writes its windows to disk when Emacs
+  exits and can reopen them later.
+- **No mode line.** A floating window has none; the echo area carries the
+  focused window's mode line instead.
 
-| Key | Command | What it does |
-| --- | --- | --- |
-| `C-c w f` | `childframe-wm-open-file` | open a file in a window |
-| `C-c w b` | `childframe-wm-open-buffer` | open a buffer in a window |
-| `C-c w n` | `childframe-wm-cycle` | focus the next window, restoring it if minimized |
-| `C-c w c` | `childframe-wm-close-focused` | close the focused window |
-| `C-c w m` | `childframe-wm-minimize-focused` | hide it, keeping the record |
-| `C-c w r` | `childframe-wm-restore-window` | pick a minimized window and show it |
-| `C-c w M` | `childframe-wm-toggle-maximize-focused` | fill the frame, or go back |
-| `C-c w s` | `childframe-wm-switch-workspace-interactively` | switch workspace |
-| `C-c w <arrow>` | `childframe-wm-nudge` | move the window by 10px, repeatable |
-| `C-c w S-<arrow>` | `childframe-wm-nudge` | resize it, repeatable |
+## Requirements
 
-Dragging the title bar moves a window and dragging its edge resizes it; the new
-geometry is written back into the record, so the next command starts from where
-the window really is.
+Emacs 30.1 or newer for the mouse-driven frame geometry. A graphical display is
+needed for the `frames` presenter; Emacs 31 can also draw child frames in a
+terminal. Everything else, including the controller and the layouts, runs in
+batch with the `null` presenter.
 
-## Dock, workspaces and sessions
+## Install
 
-The dock shows the windows of the active workspace. A click focuses a window and
-brings it back when it is minimized, the middle button closes it. The real tabs
-are drawn first, so the chips take only the space that is left and are dropped
-from the oldest one in a narrow frame.
+```elisp
+(add-to-list 'load-path "~/src/childframe-wm")
+(add-to-list 'load-path "~/src/childframe-wm/lisp")
+(require 'childframe-wm)
+(childframe-wm-mode 1)        ; the C-c w prefix
+(childframe-wm-dock-mode 1)   ; the taskbar in the tab bar
+```
 
-A window belongs to one workspace (`:workspace` at open time). Switching a
-workspace hides the windows of the others and focuses the newest one of the new
-workspace.
+`childframe-wm-dock-mode` turns the tab bar on, because that row is the only
+place Emacs reserves for a taskbar, and turns it off again when the dock was the
+one that turned it on.
 
-`childframe-wm-save-session` writes the open windows, their geometry and their
-workspace to `childframe-wm-session-file`; the default controller does that on
-exit, and `M-x childframe-wm-restore-session` reopens them. A buffer comes back
-from its file; a buffer with no file only comes back within the same session.
+## First steps
 
-## Layouts
+| Key | What it does |
+| --- | --- |
+| `C-c w f` | open a file in a window |
+| `C-c w b` | open a buffer in a window |
+| `C-c w n` | move to the next window |
+| `C-c w c` | close the focused window |
+| `C-c w m` | minimize it |
+| `C-c w r` | bring a minimized window back |
+| `C-c w l` | switch between floating and tiled |
+| `C-c w x` | send the focused window to the master slot |
+| `C-c w M` | maximize, or give the old size back |
+| `C-c w <arrow>` | move the focused window by 10 pixels |
+| `C-c w S-<arrow>` | resize it by 10 pixels |
 
-`childframe-wm-set-layout` switches a controller between `floating` and `tile`
-(`C-c w l` toggles).  Tiling follows `childframe-wm-tile-style`: `master` keeps
-`childframe-wm-master-count` windows in a column of `childframe-wm-master-size`
-share of the width and stacks the rest, `grid` and `columns` split evenly.
-`C-c w x` brings the focused window to the master slot.  Both layouts stay
-inside the parent frame's text area, so a maximized window never covers the tab
-bar.
+Drag a window by its title bar. Drag its edge to resize it; the new geometry is
+written back into the record, so the next command starts from where the window
+really is.
 
-## Window policies
+## Documentation
 
-`childframe-wm-open` takes the five policies that decide how a window behaves:
+- [docs/manual.md](docs/manual.md) — concepts, every command, layout tuning,
+  policies, sessions, batch use and troubleshooting.
+- [docs/manual.zh-CN.md](docs/manual.zh-CN.md) — the same manual in Chinese.
+- The Commentary in `childframe-wm.el` is the authoritative list of public
+  functions and variables, with their signatures.
 
-| Keyword | Default | Meaning |
-| --- | --- | --- |
-| `:keys` | `t` | `nil` makes the window click-through: it never takes the keyboard, which suits a status or preview window |
-| `:close` | `bury` | `bury` keeps the buffer, `kill` deletes it, `stop` leaves it alone |
-| `:dismiss` | `nil` | a number closes the window after that many seconds, `t` closes it when it loses the focus |
-| `:dedicated` | `nil` | `display-buffer` may not replace the buffer |
-| `:fit` | `nil` | size the window to its content once it is shown; `childframe-wm-fit` refits later |
+## Development
 
-## Chrome
+```sh
+make check     # structure, 25 ERT scenarios, public API signatures
+make compile   # byte-compile with warnings as errors
+make test      # the ERT scenarios alone
+```
 
-A window draws one header line as its title bar and nothing else, so the buffer
-keeps its own mode line. The layout follows the window system:
+The tests use the `null` presenter, so they never touch a frame.
 
-| | macOS | Windows |
-| --- | --- | --- |
-| Controls | three round buttons at the left | caption buttons at the right |
-| Title | centred | left-aligned |
-| Unfocused | controls go grey | unchanged |
+## License
 
-`childframe-wm-title-style` pins a layout instead of deriving it.
-
-## Checks
-
-Run `make check`. The tests use the `null` presenter, so they need no display.
+GPL-3.0-or-later.
