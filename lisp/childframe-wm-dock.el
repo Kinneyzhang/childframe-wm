@@ -24,7 +24,7 @@
 
 (declare-function childframe-wm-restore "childframe-wm" (controller id))
 (declare-function childframe-wm-close "childframe-wm" (controller id))
-(declare-function cfw--controller-window-list "childframe-wm" (controller))
+(declare-function cfw--stable-windows "childframe-wm" (controller))
 (declare-function cfw--focused "childframe-wm" (controller))
 (declare-function cfw--window-id "childframe-wm-record" (window))
 (declare-function cfw--window-title "childframe-wm-record" (window))
@@ -74,11 +74,12 @@ Empty when no window is open, so the tab bar looks exactly as it did before."
                          childframe-wm-default-controller)))
     (when controller
       (let* ((frame (or (frame-parent (selected-frame)) (selected-frame)))
+             ;; Stable order: a button must not move when the focus moves.
              (windows (seq-filter
                        (lambda (window)
                          (eq (cfw--window-workspace window)
                              (cfw--controller-active controller)))
-                       (cfw--controller-window-list controller)))
+                       (cfw--stable-windows controller)))
              (budget (- (frame-pixel-width frame)
                         (cfw-dock--reserved-width frame)))
              (entries nil)

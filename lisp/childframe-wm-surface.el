@@ -21,6 +21,8 @@
 
 (declare-function childframe-wm-close "childframe-wm" (controller id))
 (declare-function cfw--window-record "childframe-wm" (controller id))
+(declare-function childframe-wm-retile "childframe-wm" (controller))
+(declare-function cfw--controller-windows "childframe-wm" (controller))
 (declare-function childframe-wm-minimize "childframe-wm" (controller id))
 (declare-function childframe-wm-toggle-maximize "childframe-wm" (controller id))
 
@@ -179,6 +181,16 @@ an active Emacs is the answer."
 
 (defvar cfw-surface--title-timer nil
   "One-shot idle timer that repaints the title rows, or nil.")
+
+(defun cfw-surface--retile-controllers (&rest _)
+  "Re-run the layout of every controller after the parent frame changed size."
+  (dolist (controller (delete-dups (mapcar (lambda (frame)
+                                             (frame-parameter frame 'cfw-controller))
+                                           (cfw-surface--frames))))
+    (when (hash-table-p (and controller (cfw--controller-windows controller)))
+      (childframe-wm-retile controller))))
+
+(add-hook 'window-size-change-functions #'cfw-surface--retile-controllers)
 
 (defun cfw-surface--after-size-change (&rest _)
   "Repaint every title row once the new width has settled.

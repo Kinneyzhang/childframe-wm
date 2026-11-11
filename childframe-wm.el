@@ -142,6 +142,46 @@
 ;; The dock's button labels as one string, without text properties, in the order
 ;; they are drawn.  Empty when no window is open.
 ;;
+;; Variable: childframe-wm-tile-style
+;; How the `tile' layout arranges windows: `master' (oldest on the left, the
+;; rest stacked on the right), `grid', or `columns'.  Defaults to `master'.
+;;
+;; Variable: childframe-wm-master-count
+;; How many windows the `master' style keeps in the master column (1).
+;;
+;; Variable: childframe-wm-master-size
+;; Share of the width the master column takes in the `master' style (0.6).
+;;
+;; Variable: childframe-wm-tile-gap
+;; Pixels left free between two tiles, and around them (4).
+;;
+;; Function: childframe-wm-set-layout (controller layout)
+;; Switch CONTROLLER to LAYOUT, `floating' or `tile'.  Returns LAYOUT.  Tiling
+;; places the windows immediately; leaving it keeps the last tiled geometry.
+;; Signals `childframe-wm-error' for an unknown layout.
+;;
+;; Function: childframe-wm-retile (controller)
+;; Recompute the geometry under the current layout and return how many windows
+;; were placed.  Does nothing while the layout is `floating'.
+;;
+;; Function: childframe-wm-toggle-layout ()
+;;;###autoload (autoload 'childframe-wm-toggle-layout "childframe-wm" t)
+;; Interactive: switch the default controller between `floating' and `tile'.
+;;
+;; Function: childframe-wm-swap-master (controller id)
+;; Make window ID the first one the `master' style places, so the next retile
+;; brings it forward.  Returns ID.
+;;
+;; Function: childframe-wm-swap-master-focused ()
+;;;###autoload (autoload 'childframe-wm-swap-master-focused "childframe-wm" t)
+;; Interactive: bring the focused window of the default controller to the master
+;; slot.
+;;
+;; Function: childframe-wm-set-tile-style (style)
+;;;###autoload (autoload 'childframe-wm-set-tile-style "childframe-wm" t)
+;; Interactive: set `childframe-wm-tile-style' and retile the default
+;; controller.
+;;
 ;; Function: childframe-wm-switch-workspace (controller workspace)
 ;; Make WORKSPACE active: its windows are shown, the others are hidden, and the
 ;; newest visible window takes the focus.  Returns WORKSPACE.
@@ -226,7 +266,7 @@
 ;;;; Controller
 
 (cl-defstruct (cfw--controller (:constructor cfw--controller-create))
-  name workspaces active presenter windows stack history parent)
+  name workspaces active presenter windows stack history parent layout serial)
 
 (cl-defun childframe-wm-create (&key name (workspaces '(main)) (presenter 'frames))
   "Create a controller for floating windows."
@@ -245,7 +285,9 @@
      ;; The frame a window floats over.  Fixed at creation and always the top
      ;; level one: a child frame, possibly a stale one, would make the next
      ;; window its child and shrink everything that is measured against it.
-     :parent (cfw--top-frame (selected-frame)))))
+     :parent (cfw--top-frame (selected-frame))
+     :layout 'floating
+     :serial 0)))
 
 (defun childframe-wm-windows (controller)
   "Return detached public state for every window, newest first."
@@ -262,16 +304,28 @@
         :workspaces (copy-sequence (cfw--controller-workspaces controller))
         :active (cfw--controller-active controller)
         :stack (copy-sequence (cfw--controller-stack controller))
+        :layout (cfw--controller-layout controller)
         :focused (cfw--focused controller)))
+
+(defun cfw--stable-windows (controller)
+  "Return CONTROLLER's windows in the order they were opened.
+A taskbar must not reorder itself when the focus moves: a button that jumps
+under the pointer is a button the user misses."
+  (sort (copy-sequence (cfw--controller-window-list controller))
+        (lambda (a b) (< (cfw--window-order a) (cfw--window-order b)))))
 
 ;;;; Windows
 
 (cl-defun childframe-wm-open (controller &key title buffer intent close dismiss dedicated workspace (keys t) fit)
   "Open BUFFER as a floating window and return its id."
   (let* ((id (cfw--fresh-id controller))
+         (controller (prog1 controller
+                       (setf (cfw--controller-serial controller)
+                             (1+ (cfw--controller-serial controller)))))
          (window (cfw--make-window id
                                    (cfw--controller-workspaces controller)
                                    (cfw--controller-active controller)
+                                   (cfw--controller-serial controller)
                                    :title title :buffer buffer :intent intent
                                    :close close :dismiss dismiss :dedicated dedicated
                                    :workspace workspace :keys keys :fit fit)))
@@ -295,6 +349,7 @@
        (signal (car err) (cdr err))))
     (when (cfw--window-fit window)
       (childframe-wm-fit controller id))
+    (childframe-wm-retile controller)
     (cfw--arm-dismiss controller window)
     (cfw--announce-focus controller)
     (cfw--refresh-dock)
@@ -324,6 +379,7 @@
         (when frame (cfw-present-close presenter frame))
         (cfw--release-content window)
         (cfw--restore-focus controller)
+        (childframe-wm-retile controller)
         (cfw--refresh-dock)
         t))))
 
@@ -374,6 +430,7 @@ Return WORKSPACE.  Signals `childframe-wm-error' for an unknown workspace."
           (cfw-present-hide (cfw--controller-presenter controller) frame)))))
   (let ((next (cfw--focused controller)))
     (when next (childframe-wm-focus controller next)))
+  (childframe-wm-retile controller)
   (cfw--refresh-dock)
   workspace)
 
@@ -388,8 +445,9 @@ Return WORKSPACE.  Signals `childframe-wm-error' for an unknown workspace."
     (unless window
       (signal 'childframe-wm-error (list "unknown window" id)))
     (let* ((rect (cfw--window-rect window))
-           (moved (list (max 0 (+ (nth 0 rect) dx))
-                        (max 0 (+ (nth 1 rect) dy))
+           (area (cfw--usable-area controller))
+           (moved (list (max (nth 0 area) (+ (nth 0 rect) dx))
+                        (max (nth 1 area) (+ (nth 1 rect) dy))
                         (nth 2 rect) (nth 3 rect))))
       (setf (cfw--window-saved window) nil)
       (setf (cfw--window-rect window) moved)
@@ -423,10 +481,7 @@ Return WORKSPACE.  Signals `childframe-wm-error' for an unknown workspace."
     (unless window
       (signal 'childframe-wm-error (list "unknown window" id)))
     (unless (cfw--window-saved window)
-      (let* ((parent (cfw--parent-frame controller id))
-             (full (if parent
-                       (list 0 0 (frame-inner-width parent) (frame-inner-height parent))
-                     (copy-sequence (cfw--window-rect window)))))
+      (let* ((full (cfw--usable-area controller)))
         (setf (cfw--window-saved window) (copy-sequence (cfw--window-rect window)))
         (setf (cfw--window-rect window) full)
         (let ((frame (cfw--window-frame window)))
@@ -520,6 +575,184 @@ lines, bounded by the parent frame and by a usable minimum."
   (ignore id)
   (or (cfw--controller-parent controller)
       (selected-frame)))
+
+
+;;;; Layouts
+
+(defcustom childframe-wm-tile-style 'master
+  "How the `tile' layout arranges the visible windows.
+`master' puts the oldest window in a column on the left and stacks the rest on
+the right; `grid' uses a square grid; `columns' splits the frame into equal
+columns."
+  :type '(choice (const :tag "Master and stack" master)
+                 (const :tag "Grid" grid)
+                 (const :tag "Columns" columns))
+  :group 'childframe-wm)
+
+(defcustom childframe-wm-master-count 1
+  "How many windows the `master' tile style keeps in the master column."
+  :type 'integer
+  :group 'childframe-wm)
+
+(defcustom childframe-wm-master-size 0.6
+  "Share of the width the master column takes in the `master' tile style."
+  :type 'float
+  :group 'childframe-wm)
+
+(defcustom childframe-wm-tile-gap 4
+  "Pixels left free between two tiles, and around them."
+  :type 'integer
+  :group 'childframe-wm)
+
+(defun cfw--usable-area (controller)
+  "Return the rectangle child frames may cover on CONTROLLER's parent.
+Positions are relative to the frame's inner origin, and the tab bar, the menu
+bar and the mode line are inside the frame: taking the parent's root window
+edges is what keeps a maximized or tiled window off the taskbar."
+  (let* ((parent (cfw--parent-frame controller nil))
+         (root (frame-root-window parent))
+         (edges (window-pixel-edges root)))
+    (list (nth 0 edges)
+          (nth 1 edges)
+          (- (nth 2 edges) (nth 0 edges))
+          (- (nth 3 edges) (nth 1 edges)))))
+
+(defun cfw--tile-area (controller)
+  "Return the rectangle the tiles may use on CONTROLLER's parent frame."
+  (cfw--usable-area controller))
+
+(defun cfw--split-area (area count style)
+  "Split AREA into COUNT rectangles using STYLE."
+  (let* ((x (nth 0 area))
+         (y (nth 1 area))
+         (w (nth 2 area))
+         (h (nth 3 area)))
+    (pcase style
+      ('columns
+       (let ((width (/ w count)))
+         (cl-loop for i below count
+                  collect (list (+ x (* i width)) y width h))))
+      ('grid
+       (let* ((cols (ceiling (sqrt count)))
+              (rows (ceiling (/ count (float cols))))
+              (cw (/ w cols))
+              (ch (/ h rows)))
+         (cl-loop for i below count
+                  collect (list (+ x (* (mod i cols) cw))
+                                (+ y (* (/ i cols) ch))
+                                cw ch))))
+      (_
+       ;; master and stack
+       (if (= count 1)
+           (list area)
+         (let* ((mcount (min childframe-wm-master-count (1- count)))
+                (master-w (round (* w childframe-wm-master-size)))
+                (stack-n (- count mcount))
+                (master-h (/ h mcount))
+                (stack-h (/ h stack-n)))
+           (append
+            (cl-loop for i below mcount
+                     for cell = (list x (+ y (* i master-h)) master-w master-h)
+                     collect (if (= i (1- mcount))
+                                 (list (nth 0 cell) (nth 1 cell) (nth 2 cell)
+                                       (- h (* i master-h)))
+                               cell))
+            (cl-loop for i below stack-n
+                     for cell = (list (+ x master-w) (+ y (* i stack-h))
+                                      (- w master-w) stack-h)
+                     collect (if (= i (1- stack-n))
+                                 (list (nth 0 cell) (nth 1 cell) (nth 2 cell)
+                                       (- h (* i stack-h)))
+                               cell)))))))))
+
+(defun cfw--tile-rects (controller windows)
+  "Return (ID . RECT) for WINDOWS of CONTROLLER under its layout."
+  (let* ((area (cfw--tile-area controller))
+         (gap childframe-wm-tile-gap)
+         (cells (cfw--split-area area (length windows) childframe-wm-tile-style)))
+    (cl-loop for window in windows
+             for cell in cells
+             collect (cons (cfw--window-id window)
+                           (list (+ (nth 0 cell) gap)
+                                 (+ (nth 1 cell) gap)
+                                 (max 120 (- (nth 2 cell) (* 2 gap)))
+                                 (max 80 (- (nth 3 cell) (* 2 gap))))))))
+
+(defun cfw--visible-windows (controller)
+  "Return the windows of CONTROLLER that are visible in the active workspace."
+  (seq-filter (lambda (window)
+                (and (not (eq (cfw--window-state window) 'minimized))
+                     (eq (cfw--window-workspace window)
+                         (cfw--controller-active controller))))
+              (cfw--stable-windows controller)))
+
+(defun childframe-wm-retile (controller)
+  "Recompute the geometry of CONTROLLER's windows under its layout.
+Does nothing while the layout is `floating'.  Returns the number of windows it
+placed."
+  (when (eq (cfw--controller-layout controller) 'tile)
+    (let ((rects (cfw--tile-rects controller (cfw--visible-windows controller))))
+      (dolist (cell rects)
+        (let* ((id (car cell))
+               (rect (cdr cell))
+               (window (cfw--window-record controller id)))
+          (when window
+            (setf (cfw--window-rect window) rect)
+            (setf (cfw--window-saved window) nil)
+            (let ((frame (cfw--window-frame window)))
+              (when (framep frame)
+                (cfw-present-move (cfw--controller-presenter controller)
+                                  frame rect))))))
+      (length rects))))
+
+(defun childframe-wm-set-layout (controller layout)
+  "Switch CONTROLLER to LAYOUT, either `floating' or `tile'.
+Returns LAYOUT.  Switching to `tile' places the windows right away; switching
+back to `floating' leaves them where the tiling put them, so the user can carry
+on from there."
+  (unless (memq layout '(floating tile))
+    (signal 'childframe-wm-error (list "unknown layout" layout)))
+  (setf (cfw--controller-layout controller) layout)
+  (childframe-wm-retile controller)
+  (cfw--refresh-dock)
+  layout)
+
+(defun childframe-wm-toggle-layout ()
+  "Switch the default controller between `floating' and `tile'."
+  (interactive)
+  (let* ((controller (childframe-wm-controller))
+         (next (if (eq (cfw--controller-layout controller) 'tile) 'floating 'tile)))
+    (childframe-wm-set-layout controller next)
+    (message "%s" (if (eq next 'tile) "平铺布局" "浮动布局"))
+    next))
+
+(defun childframe-wm-swap-master (controller id)
+  "Make window ID the first one the `master' style places.
+Tiling order is the order the windows were opened, so this is how a window is
+brought forward without dragging it.  Returns ID."
+  (let ((window (cfw--window-record controller id)))
+    (unless window
+      (signal 'childframe-wm-error (list "unknown window" id)))
+    (let ((first (cl-loop for other in (cfw--controller-window-list controller)
+                          minimize (cfw--window-order other))))
+      (setf (cfw--window-order window) (1- first)))
+    (childframe-wm-retile controller)
+    id))
+
+(defun childframe-wm-swap-master-focused ()
+  "Bring the focused window of the default controller to the master slot."
+  (interactive)
+  (let* ((controller (childframe-wm-controller))
+         (id (cfw--focused controller)))
+    (and id (childframe-wm-swap-master controller id))))
+
+(defun childframe-wm-set-tile-style (style)
+  "Set `childframe-wm-tile-style' to STYLE and retile the default controller."
+  (interactive
+   (list (intern (completing-read "Tile style: " '("master" "grid" "columns") nil t))))
+  (setq childframe-wm-tile-style style)
+  (childframe-wm-retile (childframe-wm-controller))
+  style)
 
 (defun cfw--focused (controller)
   "Return the newest window of CONTROLLER that is not minimized, or nil."
@@ -729,8 +962,10 @@ Nil means they create one on first use, with a single `main' workspace and the
 (defun cfw--next-rect (controller)
   "Return a cascaded rectangle for the next window of CONTROLLER."
   (let* ((count (length (cfw--controller-stack controller)))
+         (area (cfw--usable-area controller))
          (offset (* childframe-wm--cascade-step (mod count 8))))
-    (list 'rect (+ 40 offset) (+ 60 offset) 640 360)))
+    (list 'rect (+ (nth 0 area) 40 (- offset))
+          (+ (nth 1 area) 40 offset) 640 360)))
 
 (defun childframe-wm-open-buffer (buffer)
   "Show BUFFER in a new window of the default controller and focus it."
@@ -854,6 +1089,8 @@ The prefix stays armed afterwards, so the arrows can be held down."
   "m" #'childframe-wm-minimize-focused
   "s" #'childframe-wm-switch-workspace-interactively
   "M" #'childframe-wm-toggle-maximize-focused
+  "l" #'childframe-wm-toggle-layout
+  "x" #'childframe-wm-swap-master-focused
   "<left>" #'childframe-wm-nudge
   "<right>" #'childframe-wm-nudge
   "<up>" #'childframe-wm-nudge

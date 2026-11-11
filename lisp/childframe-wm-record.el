@@ -19,9 +19,9 @@
 (defconst cfw--default-title "window")
 
 (cl-defstruct (cfw--window (:constructor cfw--window-create))
-  id title host keys close dismiss dedicated workspace intent rect saved state frame timer fit)
+  id title host keys close dismiss dedicated workspace intent rect saved state frame timer fit order)
 
-(cl-defun cfw--make-window (id spaces active &key title buffer intent close dismiss dedicated workspace (keys t) fit)
+(cl-defun cfw--make-window (id spaces active order &key title buffer intent close dismiss dedicated workspace (keys t) fit)
   "Validate the arguments for window ID and return its record.
 SPACES and ACTIVE come from the controller; a window may only join a workspace
 the controller already owns."
@@ -40,6 +40,7 @@ the controller already owns."
       (signal 'childframe-wm-error (list "unknown workspace" space)))
     (cfw--window-create
      :id id
+     :order order
      :title (or (and title (format "%s" title)) (buffer-name buffer))
      :host (list :buffer buffer)
      :keys (and keys t)

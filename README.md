@@ -64,6 +64,16 @@ workspace to `childframe-wm-session-file`; the default controller does that on
 exit, and `M-x childframe-wm-restore-session` reopens them. A buffer comes back
 from its file; a buffer with no file only comes back within the same session.
 
+## Layouts
+
+`childframe-wm-set-layout` switches a controller between `floating` and `tile`
+(`C-c w l` toggles).  Tiling follows `childframe-wm-tile-style`: `master` keeps
+`childframe-wm-master-count` windows in a column of `childframe-wm-master-size`
+share of the width and stacks the rest, `grid` and `columns` split evenly.
+`C-c w x` brings the focused window to the master slot.  Both layouts stay
+inside the parent frame's text area, so a maximized window never covers the tab
+bar.
+
 ## Window policies
 
 `childframe-wm-open` takes the five policies that decide how a window behaves:

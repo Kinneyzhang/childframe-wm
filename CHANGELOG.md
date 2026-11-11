@@ -27,6 +27,15 @@
   another stay siblings instead of nesting inside the previous child frame.
 - `childframe-wm-status-line` echoes the focused window's mode line, because a
   child frame has none.
+- Layouts: `floating` and `tile` per controller, with the `master`, `grid` and
+  `columns` tile styles, `childframe-wm-master-count`, `-master-size`, `-tile-gap`
+  and `childframe-wm-swap-master` (`C-c w l`, `C-c w x`).
+- A focused window is raised above its siblings, so clicking a window that was
+  behind another one brings it to the front.
+- Taskbar buttons keep the order the windows were opened in, and a click runs
+  through `menu-item`, the same mechanism the tab bar uses for its own buttons.
+- Maximizing and tiling stay inside the parent frame's text area, so they never
+  cover the tab bar.
 - Dismiss policies: a number closes the window after that many seconds, `t`
   closes it when it loses the focus.
 - Close policy `bury` now really buries the buffer.
