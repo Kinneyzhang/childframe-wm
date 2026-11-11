@@ -111,16 +111,24 @@ does not move the row."
   "Return the pixel width of the painted TITLE."
   (string-pixel-width (propertize title 'face 'bold)))
 
-(defun cfw-title--controls-pixels (zone)
-  "Return the pixel width of ZONE's control group, gaps included."
-  (+ (* (length (plist-get zone :order)) cfw-title--control-pixels)
+(defun cfw-title--controls-pixels (zone frame)
+  "Return the pixel width of ZONE's control group on FRAME, gaps included."
+  (+ (* (length (plist-get zone :order)) (cfw-title--control-pixels frame))
      (* (1- (length (plist-get zone :order)))
         (if (eq (plist-get zone :controls) 'left)
             cfw-title--gap-pixels
           0))))
 
-(defconst cfw-title--control-pixels 14
-  "Width of one control cell in pixels, including its padding.")
+(defconst cfw-title--dot "•"
+  "The glyph of a round control at rest.
+Every control glyph is one character cell wide, so revealing a symbol on hover
+leaves the row exactly where it was.  A wider dot would make the group shrink
+when the symbol replaces it.")
+
+(defun cfw-title--control-pixels (frame)
+  "Width of one control in pixels on FRAME.
+The dot and the symbols are all one cell, whatever the font maps them to."
+  (frame-char-width frame))
 
 (defun cfw-title-string (title columns &optional system focus hover frame)
   "Return the title row for TITLE in COLUMNS character cells.
@@ -134,11 +142,12 @@ changes and a resize moves the title by no more than a pixel."
   (let* ((frame (or frame (selected-frame)))
          (zone (cfw-title-zone system))
          (title-px (cfw-title--title-pixels title))
-         (controls-px (cfw-title--controls-pixels zone))
+         (controls-px (cfw-title--controls-pixels zone frame))
          (total-px (* columns (frame-char-width frame)))
          (lead (frame-char-width frame)))
     (pcase (plist-get zone :controls)
-      ('left (cfw-title--macos title title-px controls-px total-px lead zone focus hover))
+      ('left (cfw-title--macos title title-px controls-px total-px lead
+                              zone focus hover frame))
       ('right (cfw-title--windows title title-px controls-px total-px lead zone))
       (_ (cfw-title--centred title title-px total-px)))))
 
@@ -150,24 +159,24 @@ changes and a resize moves the title by no more than a pixel."
   (concat (or (cfw-title--pad (max 0 (/ (- total-px title-px) 2))) "")
           (propertize title 'face 'bold)))
 
-(defun cfw-title--macos (title title-px controls-px total-px lead zone focus hover)
+(defun cfw-title--macos (title title-px controls-px total-px lead zone focus hover frame)
   "Round controls at the left and TITLE centred, the macOS layout."
   (let ((pad (max 0 (- (/ (- total-px title-px) 2) lead controls-px))))
     (concat (cfw-title--space lead)
-            (cfw-title--round-controls zone focus hover)
+            (cfw-title--round-controls zone focus hover frame)
             (or (cfw-title--pad pad) "")
             (propertize title 'face 'bold))))
 
-(defun cfw-title--round-controls (zone focus &optional hover)
+(defun cfw-title--round-controls (zone focus &optional hover frame)
   "Return the round controls for ZONE.
-HOVER reveals the symbol of each control."
+HOVER reveals the symbol of each control on FRAME."
   (let ((gap (cfw-title--space cfw-title--gap-pixels)))
     (mapconcat (lambda (control)
                  (cfw-title--button
                   (cfw-title--cell (if hover
                                        (cdr (assq control cfw-title--round-hover))
-                                     "●")
-                                   cfw-title--control-pixels)
+                                     cfw-title--dot)
+                                   (cfw-title--control-pixels frame))
                   (and focus (or (cdr (assq control cfw-title--round))
                                  cfw-title--round-idle))
                   control))
