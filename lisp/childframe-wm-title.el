@@ -73,66 +73,8 @@ title bar, which this module reports as `tty'."
   (or (cdr (assq (cfw-title-system system) cfw-title--zones))
       (cdr (assq 'tty cfw-title--zones))))
 
-(defun cfw-title-string (title columns &optional system focus hover)
-  "Return the title row for TITLE in COLUMNS character cells.
-SYSTEM is a layout key or nil for the current one.  FOCUS says whether the
-window has the keyboard; macOS greys its round controls when it does not.
-HOVER says the pointer rests on the control group, which reveals its symbols."
-  (let* ((zone (cfw-title-zone system))
-         (width (string-width title)))
-    (pcase (plist-get zone :controls)
-      ('left (cfw-title--macos title width columns zone focus hover))
-      ('right (cfw-title--windows title width columns zone))
-      (_ (cfw-title--centred title columns)))))
-
-(defun cfw-title--pad (columns width)
-  "Character padding that centres a WIDTH-wide title in COLUMNS."
-  (max 0 (/ (- columns width) 2)))
-
-(defun cfw-title--centred (title columns)
-  (concat (make-string (cfw-title--pad columns (string-width title)) ?\s)
-          (propertize title 'face 'bold)))
-
-(defun cfw-title--macos (title width columns zone focus hover)
-  "Round controls at the left and TITLE centred, the macOS layout."
-  (let* ((order (plist-get zone :order))
-         (gap (plist-get zone :gap))
-         (rendered (+ (* 1.0 (length order)) (* gap (1- (length order)))))
-         ;; The leading space is part of the left offset too.
-         (pad (max 1 (round (- (cfw-title--pad columns width) rendered 1)))))
-    (concat " " (cfw-title--round-controls zone focus hover)
-            (make-string pad ?\s)
-            (propertize title 'face 'bold))))
-
-(defun cfw-title--round-controls (zone focus &optional hover)
-  "Return the round controls for ZONE.
-HOVER reveals the symbol of each control."
-  (let ((gap (propertize " " 'display
-                         (list 'space :relative-width (plist-get zone :gap)))))
-    (mapconcat (lambda (control)
-                 (cfw-title--button (if hover
-                                        (cdr (assq control cfw-title--round-hover))
-                                      "●")
-                                    (if focus
-                                        (or (cdr (assq control cfw-title--round))
-                                            cfw-title--round-idle)
-                                      cfw-title--round-idle)
-                                    control))
-               (plist-get zone :order)
-               gap)))
-
-(defun cfw-title--windows (title width columns zone)
-  "TITLE at the left and caption buttons at the right, the Windows layout."
-  (let* ((buttons (mapconcat (lambda (control)
-                               (cfw-title--button (cdr (assq control cfw-title--glyphs))
-                                                  nil control
-                                                  (cdr (assq control cfw-title--caption-hover))))
-                             (plist-get zone :order)
-                             ""))
-         (pad (max 1 (- columns width (string-width buttons) 1))))
-    (concat " " (propertize title 'face 'bold)
-            (make-string pad ?\s)
-            buttons)))
+(defconst cfw-title--gap-pixels 4
+  "Pixels between two round controls.")
 
 (defun cfw-title--button (glyph colour control &optional hover-face)
   "Return GLYPH as the control for CONTROL, painted with COLOUR.
@@ -147,6 +89,104 @@ drag handler."
                         map)
               'mouse-face (or hover-face 'highlight)
               'help-echo (cfw-title--label control)))
+
+(defun cfw-title--space (pixels)
+  "Return a one-character string that displays PIXELS pixels wide."
+  (propertize " " 'display (list 'space :width (/ pixels (float (frame-char-width))))))
+
+(defun cfw-title--cell (glyph pixels &optional face)
+  "Return GLYPH centred in a cell PIXELS wide, painted with FACE.
+The cell keeps its width whatever glyph it holds, so revealing a symbol on hover
+does not move the row."
+  (let* ((glyph (if face (propertize glyph 'face face) glyph))
+         (width (string-pixel-width glyph))
+         (span (max 0 (- pixels width)))
+         (left (/ span 2))
+         (right (- span left)))
+    (concat (and (> left 0) (cfw-title--space left))
+            glyph
+            (and (> right 0) (cfw-title--space right)))))
+
+(defun cfw-title--title-pixels (title)
+  "Return the pixel width of the painted TITLE."
+  (string-pixel-width (propertize title 'face 'bold)))
+
+(defun cfw-title--controls-pixels (zone)
+  "Return the pixel width of ZONE's control group, gaps included."
+  (+ (* (length (plist-get zone :order)) cfw-title--control-pixels)
+     (* (1- (length (plist-get zone :order)))
+        (if (eq (plist-get zone :controls) 'left)
+            cfw-title--gap-pixels
+          0))))
+
+(defconst cfw-title--control-pixels 14
+  "Width of one control cell in pixels, including its padding.")
+
+(defun cfw-title-string (title columns &optional system focus hover frame)
+  "Return the title row for TITLE in COLUMNS character cells.
+SYSTEM is a layout key or nil for the current one.  FOCUS says whether the
+window has the keyboard; macOS greys its round controls when it does not.
+HOVER reveals the symbols of the round controls.  FRAME supplies the font
+metrics, defaulting to the selected frame.
+
+The row is laid out in pixels, so a control keeps its width when its glyph
+changes and a resize moves the title by no more than a pixel."
+  (let* ((frame (or frame (selected-frame)))
+         (zone (cfw-title-zone system))
+         (title-px (cfw-title--title-pixels title))
+         (controls-px (cfw-title--controls-pixels zone))
+         (total-px (* columns (frame-char-width frame)))
+         (lead (frame-char-width frame)))
+    (pcase (plist-get zone :controls)
+      ('left (cfw-title--macos title title-px controls-px total-px lead zone focus hover))
+      ('right (cfw-title--windows title title-px controls-px total-px lead zone))
+      (_ (cfw-title--centred title title-px total-px)))))
+
+(defun cfw-title--pad (span)
+  "Return the padding string for SPAN pixels, or nil when empty."
+  (and (> span 0) (cfw-title--space span)))
+
+(defun cfw-title--centred (title title-px total-px)
+  (concat (or (cfw-title--pad (max 0 (/ (- total-px title-px) 2))) "")
+          (propertize title 'face 'bold)))
+
+(defun cfw-title--macos (title title-px controls-px total-px lead zone focus hover)
+  "Round controls at the left and TITLE centred, the macOS layout."
+  (let ((pad (max 0 (- (/ (- total-px title-px) 2) lead controls-px))))
+    (concat (cfw-title--space lead)
+            (cfw-title--round-controls zone focus hover)
+            (or (cfw-title--pad pad) "")
+            (propertize title 'face 'bold))))
+
+(defun cfw-title--round-controls (zone focus &optional hover)
+  "Return the round controls for ZONE.
+HOVER reveals the symbol of each control."
+  (let ((gap (cfw-title--space cfw-title--gap-pixels)))
+    (mapconcat (lambda (control)
+                 (cfw-title--button
+                  (cfw-title--cell (if hover
+                                       (cdr (assq control cfw-title--round-hover))
+                                     "●")
+                                   cfw-title--control-pixels)
+                  (and focus (or (cdr (assq control cfw-title--round))
+                                 cfw-title--round-idle))
+                  control))
+               (plist-get zone :order)
+               gap)))
+
+(defun cfw-title--windows (title title-px controls-px total-px lead zone)
+  "TITLE at the left and caption buttons at the right, the Windows layout."
+  (let ((pad (max 0 (- total-px lead title-px controls-px lead))))
+    (concat (cfw-title--space lead)
+            (propertize title 'face 'bold)
+            (or (cfw-title--pad pad) "")
+            (mapconcat (lambda (control)
+                         (cfw-title--button
+                          (cdr (assq control cfw-title--glyphs))
+                          nil control
+                          (cdr (assq control cfw-title--caption-hover))))
+                       (plist-get zone :order)
+                       ""))))
 
 (defun cfw-title--command (control)
   "Return the command symbol for CONTROL."

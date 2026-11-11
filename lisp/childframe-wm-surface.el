@@ -153,7 +153,7 @@ active only when it is selected inside an active Emacs."
       (set-window-parameter
        root 'header-line-format
        (cfw-title-string title (window-body-width root) style focus
-                         (frame-parameter frame 'cfw-hover))))
+                         (frame-parameter frame 'cfw-hover) frame)))
     ;; A window parameter does not mark the window for redisplay by itself.
     (force-window-update root)))
 
