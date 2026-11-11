@@ -313,6 +313,9 @@ model has to read it back or the next geometry command would use a stale rect."
                            (funcall shift bg cfw-surface--border-lift) frame)
       (set-face-background 'header-line (funcall shift bg cfw-surface--title-lift) frame)
       (set-face-foreground 'header-line fg frame)
+      ;; The punch reads as a hole, so it takes the row's own background.
+      (set-face-attribute 'cfw-title-punch frame
+                          :foreground (funcall shift bg cfw-surface--title-lift))
       (set-face-background 'fringe (funcall shift bg cfw-surface--surface-lift) frame)
       (let ((root (frame-root-window frame)))
         (set-window-margins root 1 1)
