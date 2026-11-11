@@ -232,9 +232,10 @@
      :windows (make-hash-table :test #'eq)
      :stack nil
      :history nil
-     ;; The frame a window floats over.  Fixed at creation, so a second window
-     ;; never becomes a child of the first one's frame.
-     :parent (selected-frame))))
+     ;; The frame a window floats over.  Fixed at creation and always the top
+     ;; level one: a child frame, possibly a stale one, would make the next
+     ;; window its child and shrink everything that is measured against it.
+     :parent (cfw--top-frame (selected-frame)))))
 
 (defun childframe-wm-windows (controller)
   "Return detached public state for every window, newest first."
@@ -492,6 +493,17 @@ lines, bounded by the parent frame and by a usable minimum."
     (if (cfw--window-saved window)
         (childframe-wm-unmaximize controller id)
       (childframe-wm-maximize controller id))))
+
+(defun cfw--top-frame (&optional frame)
+  "Return the top level frame above FRAME."
+  (let ((frame (or frame (selected-frame))))
+    (while (and (frame-live-p frame) (frame-parent frame))
+      (setq frame (frame-parent frame)))
+    (if (frame-live-p frame)
+        frame
+      (or (cl-find-if (lambda (candidate) (null (frame-parent candidate)))
+                      (frame-list))
+          (selected-frame)))))
 
 (defun cfw--parent-frame (controller id)
   "Return the frame window ID floats over."

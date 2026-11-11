@@ -23,6 +23,11 @@
 (declare-function cfw--window-record "childframe-wm" (controller id))
 (declare-function childframe-wm-minimize "childframe-wm" (controller id))
 
+(defvar cfw-surface--painted-selection nil
+  "Frame the title rows were last painted for.")
+
+(declare-function cfw-surface--selection-changed "childframe-wm-surface" ())
+
 (defconst cfw-surface--surface-lift 4)
 (defconst cfw-surface--title-lift 10)
 (defconst cfw-surface--border-lift 22)
@@ -123,6 +128,16 @@ A hidden child frame loses its geometry, so the record is the truth here."
   (when (frame-live-p frame)
     (raise-frame frame)))
 
+(defun cfw-surface--focused-p (frame)
+  "Return non-nil when FRAME holds the keyboard.
+Emacs selects the frame the user clicked; whether the application itself is in
+front is what `frame-focus-state' reports, and it is nil on every frame while
+another application has the keyboard.  Both are needed: a floating window is
+active only when it is selected inside an active Emacs."
+  (and (frame-live-p frame)
+       (eq (selected-frame) frame)
+       (cl-some #'frame-focus-state (frame-list))))
+
 (defun cfw-surface--title-bar (&optional frame)
   "Rebuild FRAME's header line from its title and width."
   (let* ((frame (or frame (selected-frame)))
@@ -131,14 +146,16 @@ A hidden child frame loses its geometry, so the record is the truth here."
                          (frame-parameter frame 'cfw-window))
                     cfw--default-title))
          (style (cfw-title-system childframe-wm-title-style))
-         (focus (frame-focus-state frame)))
+         (focus (cfw-surface--focused-p frame)))
     (set-frame-parameter frame 'cfw-drawn-focus focus)
     (if (eq style 'tty)
         (set-window-parameter root 'header-line-format nil)
       (set-window-parameter
        root 'header-line-format
        (cfw-title-string title (window-body-width root) style focus
-                         (frame-parameter frame 'cfw-hover))))))
+                         (frame-parameter frame 'cfw-hover))))
+    ;; A window parameter does not mark the window for redisplay by itself.
+    (force-window-update root)))
 
 (defun cfw-surface--frames ()
   "Return the live windows of every controller on this display."
@@ -205,7 +222,7 @@ model has to read it back or the next geometry command would use a stale rect."
     (let ((controller (frame-parameter frame 'cfw-controller))
           (id (frame-parameter frame 'cfw-window-id)))
       (when (and controller id
-                 (not (frame-focus-state frame))
+                 (not (cfw-surface--focused-p frame))
                  (frame-parameter frame 'cfw-drawn-focus))
         (let ((window (cfw--window-record controller id)))
           (when (and window (eq (cfw--window-dismiss window) t))
@@ -253,16 +270,19 @@ model has to read it back or the next geometry command would use a stale rect."
       (cfw-surface--stop-pointer))))
 
 (defun cfw-surface--start-pointer ()
-  "Keep the hover state current while any window is open."
+  "Keep the hover and focus hints current while any window is open."
   (unless (timerp cfw-surface--pointer-timer)
     (setq cfw-surface--pointer-timer
-          (run-with-timer 0.15 0.15 #'cfw-surface--track-pointer))))
+          (run-with-timer 0.15 0.15 #'cfw-surface--track-pointer)))
+  (add-hook 'post-command-hook #'cfw-surface--selection-changed))
 
 (defun cfw-surface--stop-pointer ()
-  "Stop the hover timer."
+  "Stop the hover timer and the selection check."
   (when (timerp cfw-surface--pointer-timer)
     (cancel-timer cfw-surface--pointer-timer)
-    (setq cfw-surface--pointer-timer nil)))
+    (setq cfw-surface--pointer-timer nil))
+  (remove-hook 'post-command-hook #'cfw-surface--selection-changed)
+  (setq cfw-surface--painted-selection nil))
 
 (defun cfw-surface--stop-pointer-if-idle ()
   "Stop the hover timer when the last window is going away."
