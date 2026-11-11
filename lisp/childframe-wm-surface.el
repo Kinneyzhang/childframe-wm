@@ -22,6 +22,7 @@
 (declare-function childframe-wm-close "childframe-wm" (controller id))
 (declare-function cfw--window-record "childframe-wm" (controller id))
 (declare-function childframe-wm-minimize "childframe-wm" (controller id))
+(declare-function childframe-wm-toggle-maximize "childframe-wm" (controller id))
 
 (defvar cfw-surface--painted-selection nil
   "Frame the title rows were last painted for.")
@@ -78,6 +79,8 @@ buttons on the right with a left-aligned title.  Nil draws no title bar.")
       (set-window-parameter root 'mode-line-format 'none)
       (set-window-buffer root (plist-get (cfw--window-host window) :buffer))
       (set-window-dedicated-p root (cfw--window-dedicated window)))
+    (with-current-buffer (window-buffer (frame-root-window frame))
+      (cfw-surface--header-mode 1))
     ;; Focus first: the title row paints its controls from the focus state.
     ;; `select-frame' alone leaves the window system's keyboard where it was,
     ;; so the next keystroke would still reach the frame underneath.
@@ -334,6 +337,34 @@ model has to read it back or the next geometry command would use a stale rect."
         (selected-frame))))
 
 ;;;; Title-bar commands
+
+(defvar cfw-surface--header-map
+  (let ((map (make-sparse-keymap)))
+    (define-key map [header-line mouse-1] #'cfw-surface--header-click)
+    map)
+  "Key map that turns a title-bar click into the control under it.")
+
+(define-minor-mode cfw-surface--header-mode
+  "Bind title-bar clicks in the buffer shown by a floating window."
+  :lighter nil
+  :keymap cfw-surface--header-map)
+
+(defun cfw-surface--header-click (event)
+  "Run the title-bar control under EVENT.
+The controls are images, so the click cannot find a keymap through the
+character: it asks for the pixel and the layout answers."
+  (interactive "e")
+  (let* ((posn (event-start event))
+         (window (posn-window posn))
+         (frame (and (window-live-p window) (window-frame window))))
+    (when (and (framep frame) (frame-parameter frame 'cfw-window-id))
+      (let* ((controller (frame-parameter frame 'cfw-controller))
+             (id (frame-parameter frame 'cfw-window-id))
+             (x (car (posn-x-y posn))))
+        (pcase (cfw-title--control-at frame x)
+          ('close (childframe-wm-close controller id))
+          ('minimize (childframe-wm-minimize controller id))
+          ('maximize (childframe-wm-toggle-maximize controller id)))))))
 
 (defun cfw-surface--control (command)
   "Run the controller operation named by COMMAND for this title-bar click.
