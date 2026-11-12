@@ -23,13 +23,16 @@
 (declare-function cfwm--window-record "childframe-wm" (controller id))
 (declare-function childframe-wm-retile "childframe-wm" (controller))
 (declare-function cfwm--controller-windows "childframe-wm" (controller))
+(declare-function cfwm--controller-parent "childframe-wm" (controller))
+(declare-function cfwm--controller-p "childframe-wm" (object))
+(declare-function cfwm--controller-window-list "childframe-wm" (controller))
+(declare-function cfwm--window-id "childframe-wm-record" (window))
 (declare-function childframe-wm-minimize "childframe-wm" (controller id))
 (declare-function childframe-wm-toggle-maximize "childframe-wm" (controller id))
 
 (defvar cfwm-surface--painted-selection nil
   "Frame the title rows were last painted for.")
 
-(declare-function cfwm-surface--selection-changed "childframe-wm-surface" ())
 
 (defconst cfwm-surface--surface-lift 4)
 (defconst cfwm-surface--title-lift 10)
@@ -76,6 +79,7 @@ buttons on the right with a left-aligned title.  Nil draws no title bar.")
     (set-frame-parameter frame 'cfwm-window (cfwm--window-title window))
     (set-frame-parameter frame 'cfwm-window-id (cfwm--window-id window))
     (set-frame-parameter frame 'cfwm-controller controller)
+    (cfwm-surface--remember controller)
     (cfwm-surface--restyle frame)
     (let ((root (frame-root-window frame)))
       (set-window-parameter root 'mode-line-format 'none)
@@ -154,22 +158,24 @@ an active Emacs is the answer."
         (and state t)))))
 
 (defun cfwm-surface--title-bar (&optional frame)
-  "Rebuild FRAME's header line from its title and width."
+  "Rebuild FRAME's header line from its title and width.
+A timer may fire after the frame is gone, so a dead frame and a dead root window
+are skipped instead of reaching the window functions."
   (let* ((frame (or frame (selected-frame)))
-         (root (frame-root-window frame))
-         (title (or (and (frame-live-p frame)
-                         (frame-parameter frame 'cfwm-window))
-                    cfwm--default-title))
-         (style (cfwm-title-system childframe-wm-title-style))
-         (focus (cfwm-surface--focused-p frame)))
-    (set-frame-parameter frame 'cfwm-drawn-focus focus)
-    (if (eq style 'tty)
-        (set-window-parameter root 'header-line-format nil)
-      (set-window-parameter
-       root 'header-line-format
-       (cfwm-title-string title (window-body-width root) style focus frame)))
-    ;; A window parameter does not mark the window for redisplay by itself.
-    (force-window-update root)))
+         (root (and (frame-live-p frame) (frame-root-window frame))))
+    (when (and (frame-live-p frame) (window-live-p root))
+      (let* ((title (or (frame-parameter frame 'cfwm-window)
+                        cfwm--default-title))
+             (style (cfwm-title-system childframe-wm-title-style))
+             (focus (cfwm-surface--focused-p frame)))
+        (set-frame-parameter frame 'cfwm-drawn-focus focus)
+        (if (eq style 'tty)
+            (set-window-parameter root 'header-line-format nil)
+          (set-window-parameter
+           root 'header-line-format
+           (cfwm-title-string title (window-body-width root) style focus frame)))
+        ;; A window parameter does not mark the window for redisplay by itself.
+        (force-window-update root)))))
 
 (defun cfwm-surface--frames ()
   "Return the live windows of every controller on this display."
@@ -182,11 +188,15 @@ an active Emacs is the answer."
   "One-shot idle timer that repaints the title rows, or nil.")
 
 (defun cfwm-surface--retile-controllers (&rest _)
-  "Re-run the layout of every controller after the parent frame changed size."
+  "Re-run the layout of every controller after the parent frame changed size.
+A controller whose parent frame is gone is skipped: the hook can run while a
+frame is being torn down."
   (dolist (controller (delete-dups (mapcar (lambda (frame)
                                              (frame-parameter frame 'cfwm-controller))
                                            (cfwm-surface--frames))))
-    (when (hash-table-p (and controller (cfwm--controller-windows controller)))
+    (when (and controller
+               (frame-live-p (cfwm--controller-parent controller))
+               (hash-table-p (cfwm--controller-windows controller)))
       (childframe-wm-retile controller))))
 
 (add-hook 'window-size-change-functions #'cfwm-surface--retile-controllers)
@@ -261,6 +271,49 @@ model has to read it back or the next geometry command would use a stale rect."
       (cfwm-surface--title-bar frame))))
 
 ;;;; Selected frame tracking
+
+(defvar cfwm-surface--controllers nil
+  "Controllers this presenter has drawn windows for.
+A dead frame is gone from `frame-list', so the controller has to be remembered
+when its first window opens to notice later that one of its frames vanished.")
+
+(defun cfwm-surface--remember (controller)
+  "Remember CONTROLLER as one this presenter draws."
+  (cl-pushnew controller cfwm-surface--controllers))
+
+(defun cfwm-surface--prune ()
+  "Close windows whose frame was deleted behind the controller's back.
+A display server, a window manager or a timer can take a child frame away; the
+record would then point at a dead frame and the window would still sit in the
+taskbar."
+  (setq cfwm-surface--controllers
+        (seq-filter (lambda (controller)
+                      (and (cfwm--controller-p controller)
+                           (frame-live-p (cfwm--controller-parent controller))))
+                    cfwm-surface--controllers))
+  (dolist (controller cfwm-surface--controllers)
+    (dolist (window (cfwm--controller-window-list controller))
+      (let ((frame (cfwm--window-frame window)))
+        (when (and (framep frame) (not (frame-live-p frame)))
+          (childframe-wm-close controller (cfwm--window-id window)))))))
+
+(defun cfwm-surface--selection-changed ()
+  "Repaint the title rows when the selected frame changed, and raise it.
+Moving between frames of one application does not always reach
+`after-focus-change-function', so the command loop is the reliable place to
+notice that the keyboard moved."
+  (cfwm-surface--prune)
+  (let ((frames (cfwm-surface--frames)))
+    (if (null frames)
+        (progn
+          (remove-hook 'post-command-hook #'cfwm-surface--selection-changed)
+          (setq cfwm-surface--painted-selection nil))
+      (unless (eq (selected-frame) cfwm-surface--painted-selection)
+        (setq cfwm-surface--painted-selection (selected-frame))
+        (when (frame-parameter cfwm-surface--painted-selection 'cfwm-window-id)
+          (raise-frame cfwm-surface--painted-selection))
+        (dolist (frame frames)
+          (cfwm-surface--title-bar frame))))))
 
 (defun cfwm-surface--start-tracking ()
   "Watch the selected frame while any window is open."
