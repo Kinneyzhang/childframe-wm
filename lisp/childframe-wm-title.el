@@ -46,12 +46,6 @@
   '((close :background "#c42b1c" :foreground "#ffffff"))
   "Hover fill of the Windows caption buttons; only close changes colour.")
 
-(defconst cfwm-title--round-hover
-  '((close . "⊗") (minimize . "⊖") (maximize . "⊕"))
-  "Glyph of each round control while the pointer rests on the control group.
-macOS reveals the symbols on hover; a character cell cannot punch a hole in a
-filled dot, so the ringed symbol stands in for it.")
-
 (defun cfwm-title-system (&optional style)
   "Resolve STYLE to a layout key: `ns', `w32' or `tty'.
 STYLE defaults to `childframe-wm-title-style'.  `auto' derives the key from the
@@ -206,12 +200,11 @@ character: the caller asks this instead."
                when (and (>= x start) (< x (+ start size)))
                return control))))
 
-(defun cfwm-title-string (title columns &optional system focus hover frame)
+(defun cfwm-title-string (title columns &optional system focus frame)
   "Return the title row for TITLE in COLUMNS character cells.
 SYSTEM is a layout key or nil for the current one.  FOCUS says whether the
 window has the keyboard; macOS greys its round controls when it does not.
-HOVER reveals the symbols of the round controls.  FRAME supplies the font
-metrics, defaulting to the selected frame.
+FRAME supplies the font metrics, defaulting to the selected frame.
 
 The row is laid out in pixels, so a control keeps its width when its glyph
 changes and a resize moves the title by no more than a pixel."
@@ -223,7 +216,7 @@ changes and a resize moves the title by no more than a pixel."
          (lead (frame-char-width frame)))
     (pcase (plist-get zone :controls)
       ('left (cfwm-title--macos title title-px controls-px total-px lead
-                              zone focus hover frame))
+                              zone focus frame))
       ('right (cfwm-title--windows title title-px controls-px total-px lead zone))
       (_ (cfwm-title--centred title title-px total-px)))))
 
@@ -235,18 +228,18 @@ changes and a resize moves the title by no more than a pixel."
   (concat (or (cfwm-title--pad (max 0 (/ (- total-px title-px) 2))) "")
           (propertize title 'face 'bold)))
 
-(defun cfwm-title--macos (title title-px controls-px total-px lead zone focus hover frame)
+(defun cfwm-title--macos (title title-px controls-px total-px lead zone focus frame)
   "Round controls at the left and TITLE centred, the macOS layout."
   (let ((pad (max 0 (- (/ (- total-px title-px) 2) lead controls-px))))
     (concat (cfwm-title--space lead)
-            (cfwm-title--round-controls zone focus hover frame)
+            (cfwm-title--round-controls zone focus frame)
             (or (cfwm-title--pad pad) "")
             (propertize title 'face 'bold))))
 
-(defun cfwm-title--round-controls (zone focus &optional hover frame)
+(defun cfwm-title--round-controls (zone focus &optional frame)
   "Return the round controls for ZONE.
-FOCUS picks the painted state, HOVER reveals the symbol of each control, and
-FRAME supplies the metrics and the colour the symbols are punched in."
+FOCUS picks the painted palette and FRAME supplies the metrics and the colour
+the symbols are punched in.  The symbols are always drawn."
   (let* ((frame (or frame (selected-frame)))
          (size (cfwm-title--control-pixels frame))
          (punch (or (face-attribute 'header-line :background frame) "black"))
@@ -256,7 +249,7 @@ FRAME supplies the metrics and the colour the symbols are punched in."
                                      (or (cdr (assq control cfwm-title--round))
                                          cfwm-title--round-idle)
                                    cfwm-title--round-idle)
-                                 (and hover (cdr (assq control cfwm-title--round-hover)))
+                                 control
                                  punch size control))
                (plist-get zone :order)
                gap)))

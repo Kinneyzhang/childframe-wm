@@ -90,13 +90,13 @@ buttons on the right with a left-aligned title.  Nil draws no title bar.")
         (select-frame-set-input-focus frame)
       (select-frame frame))
     (cfwm-surface--title-bar frame)
-    (cfwm-surface--start-pointer)
+    (cfwm-surface--start-tracking)
     frame))
 
 (defun childframe-wm-surface-close (frame)
   "Delete FRAME when it is still live."
   (when (frame-live-p frame)
-    (cfwm-surface--stop-pointer-if-idle)
+    (cfwm-surface--stop-tracking-if-idle)
     (when (frame-parent frame)
       (select-frame (frame-parent frame)))
     (delete-frame frame)))
@@ -167,8 +167,7 @@ an active Emacs is the answer."
         (set-window-parameter root 'header-line-format nil)
       (set-window-parameter
        root 'header-line-format
-       (cfwm-title-string title (window-body-width root) style focus
-                         (frame-parameter frame 'cfwm-hover) frame)))
+       (cfwm-title-string title (window-body-width root) style focus frame)))
     ;; A window parameter does not mark the window for redisplay by itself.
     (force-window-update root)))
 
@@ -232,8 +231,7 @@ model has to read it back or the next geometry command would use a stale rect."
         (let* ((window (cfwm--window-record controller id))
                (rect (cfwm-surface--frame-rect frame)))
           (when (and window
-                     (not (equal rect (cfwm--window-rect window)))
-                     (not (frame-parameter frame 'cfwm-hover-pending)))
+                     (not (equal rect (cfwm--window-rect window))))
             (setf (cfwm--window-rect window) rect)))))))
 
 (add-hook 'move-frame-functions #'cfwm-surface--sync-geometry)
@@ -262,57 +260,21 @@ model has to read it back or the next geometry command would use a stale rect."
                 (frame-focus-state frame))
       (cfwm-surface--title-bar frame))))
 
-;;;; Pointer hover on the control group
+;;;; Selected frame tracking
 
-(defconst cfwm-surface--hover-reach 8
-  "How many characters from the left edge reveal the round controls' symbols.")
-
-(defvar cfwm-surface--pointer-timer nil
-  "Timer that keeps the control-group hover state current, or nil.")
-
-(defun cfwm-surface--hover-p (frame x y)
-  "Return non-nil when pixel X,Y rests on FRAME's control group."
-  (and (eq (cfwm-title-system childframe-wm-title-style) 'ns)
-       (>= x 0)
-       (< x (* cfwm-surface--hover-reach (frame-char-width frame)))
-       (>= y 0)
-       (< y (+ (window-header-line-height (frame-root-window frame)) 2))))
-
-(defun cfwm-surface--track-pointer ()
-  "Repaint a title row whose control-group hover state changed."
-  (let* ((position (mouse-pixel-position))
-         (frame (car position))
-         (x (cadr position))
-         (y (cddr position)))
-    (dolist (candidate (cfwm-surface--frames))
-      (let ((hover (and (eq frame candidate)
-                        (numberp x) (numberp y)
-                        (cfwm-surface--hover-p candidate x y))))
-        (unless (eq (frame-parameter candidate 'cfwm-hover) hover)
-          (set-frame-parameter candidate 'cfwm-hover hover)
-          (cfwm-surface--title-bar candidate))))
-    (unless (cfwm-surface--frames)
-      (cfwm-surface--stop-pointer))))
-
-(defun cfwm-surface--start-pointer ()
-  "Keep the hover and focus hints current while any window is open."
-  (unless (timerp cfwm-surface--pointer-timer)
-    (setq cfwm-surface--pointer-timer
-          (run-with-timer 0.15 0.15 #'cfwm-surface--track-pointer)))
+(defun cfwm-surface--start-tracking ()
+  "Watch the selected frame while any window is open."
   (add-hook 'post-command-hook #'cfwm-surface--selection-changed))
 
-(defun cfwm-surface--stop-pointer ()
-  "Stop the hover timer and the selection check."
-  (when (timerp cfwm-surface--pointer-timer)
-    (cancel-timer cfwm-surface--pointer-timer)
-    (setq cfwm-surface--pointer-timer nil))
+(defun cfwm-surface--stop-tracking ()
+  "Stop watching the selected frame."
   (remove-hook 'post-command-hook #'cfwm-surface--selection-changed)
   (setq cfwm-surface--painted-selection nil))
 
-(defun cfwm-surface--stop-pointer-if-idle ()
-  "Stop the hover timer when the last window is going away."
+(defun cfwm-surface--stop-tracking-if-idle ()
+  "Stop tracking when the last window is going away."
   (unless (cdr (cfwm-surface--frames))
-    (cfwm-surface--stop-pointer)))
+    (cfwm-surface--stop-tracking)))
 
 (defun cfwm-surface--restyle (frame)
   "Paint FRAME as a card in its own theme."

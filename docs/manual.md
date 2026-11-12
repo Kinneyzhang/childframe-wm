@@ -221,8 +221,8 @@ buffer content or text property is touched.
 The layout follows the window system:
 
 - `ns` (macOS): three round controls on the left, the title centred. The controls
-  are coloured while the window has the keyboard, grey otherwise, and reveal
-  `×`, `−`, `+` while the pointer rests on them.
+  are coloured while the window has the keyboard and grey otherwise, and each
+  one always carries its symbol, `×`, `−` and `+`.
 - `w32` (Windows): the title on the left, `－ □ ✕` on the right, the close
   button turns red under the pointer.
 - `tty`: the title centred, no controls.
@@ -231,9 +231,10 @@ The layout follows the window system:
 screenshot or for a terminal that draws child frames.
 
 The round controls are small SVG images drawn at `childframe-wm-dot-scale` of
-the row's line height (0.62 by default, so 10 pixels in a 16 pixel row). An
-image keeps its size when the symbol appears, which a font glyph cannot do: in
-most fonts the filled dot and the symbols have different widths.
+the row's line height (0.62 by default, so 10 pixels in a 16 pixel row). The dot
+and its symbol are one image, so the symbol never changes the size of anything;
+a font cannot do that, because in most fonts the filled dot and the symbols have
+different widths.
 
 The controls are images, so a click cannot reach a command through a text
 property. The package instead binds the header line's click and asks the layout
