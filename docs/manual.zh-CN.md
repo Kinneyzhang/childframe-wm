@@ -140,6 +140,37 @@ workspace 切成当前 workspace。
 `tile` 时几何归 layout 所有：拖动铺块会在指针停下后把位置摆回去，拖出来的尺寸也不会
 写进记录。
 
+### 两种 layout 各怎么用
+
+浮动适合自己摆位置，平铺适合一眼看到全部。
+
+| 动作 | floating | tile |
+| --- | --- | --- |
+| 拖标题栏 | 移动，记录跟着变 | 指针停下后摆回去 |
+| 拖边框 | 改大小 | 同样摆回去 |
+| `C-c w <方向键>` / `S-<方向键>` | 挪 / 改 10 像素 | 不生效，切回 floating 再用 |
+| `C-c w M` | 最大化 / 还原 | 拒绝，尺寸归 layout |
+| `C-c w m` 再 `C-c w r` | 收起，再叫回来 | 收起的窗口退出铺排，其余自动补位 |
+| `C-c w x` | 没有铺序可调 | 送进 master 位 |
+| 点窗口 | 上浮并聚焦 | 一样 |
+| 点任务栏按钮 | 聚焦或恢复 | 一样 |
+
+想自己跑一遍，在干净的 Emacs 里：
+
+```elisp
+(dolist (name '("*scratch*" "*Messages*" "*scratch*" "*Messages*"))
+  (childframe-wm-open-buffer (get-buffer name)))
+
+C-c w l        ; 平铺：四扇窗铺满，master 在左
+C-c w x        ; 把当前窗口送进 master 位
+C-c w m        ; 它退出铺排，其余三扇重新补位
+C-c w r        ; 它回来，layout 合上原来的缝
+C-c w l        ; 切回浮动，四扇窗保持平铺后的矩形
+```
+
+看什么：铺块和 tab-bar 之间没有缝，底部父 frame 的 mode line 还在，当前窗口的任务栏
+按钮是选中脸，最小化的是变暗的 `◦`。
+
 ## 8. 任务栏
 
 `childframe-wm-dock-mode` 把当前 workspace 的 window 做成按钮，摆在 frame 的 tab-bar

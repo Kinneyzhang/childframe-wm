@@ -167,6 +167,40 @@ uses. A tile therefore never jumps because you clicked somewhere.
 While the layout is `tile`, the layout owns the geometry: dragging a tile is
 undone once the pointer settles, and the record is not overwritten by the drag.
 
+### Working in each layout
+
+Floating is for windows you place yourself; tiled is for windows you want to
+see at once.
+
+| Gesture | Floating | Tiled |
+| --- | --- | --- |
+| Drag the title bar | moves the window; the record follows | undone when the pointer settles |
+| Drag the frame edge | resizes it | undone the same way |
+| `C-c w <arrow>` / `S-<arrow>` | moves / resizes by 10 px | ignored until you go back to floating |
+| `C-c w M` | maximize / restore | maximize is refused, the layout owns the size |
+| `C-c w m` then `C-c w r` | hides, then brings back | a hidden window leaves the layout and the rest retile |
+| `C-c w x` | nothing to reorder | moves the window into the master slot |
+| Clicking a window | raises it and focuses it | same |
+| Taskbar button | focus or restore | same |
+
+A quick check of both, from a fresh Emacs:
+
+```elisp
+(dolist (pair '(("笔记" . "*scratch*") ("代码" . "*Messages*")
+                ("文档" . "*scratch*") ("目录" . "*Messages*")))
+  (childframe-wm-open-buffer (get-buffer (cdr pair))))
+
+C-c w l        ; tile: four windows fill the frame, master on the left
+C-c w x        ; send the focused one to the master slot
+C-c w m        ; it leaves the layout, the other three retile
+C-c w r        ; it comes back and the layout closes the gap
+C-c w l        ; floating: the four keep the tiled rectangles
+```
+
+What to look for: no gap between a tile and the tab bar, the parent's mode line
+still visible at the bottom, the taskbar button of the focused window drawn with
+the active face, and a minimized one dimmed with `◦`.
+
 ## 8. The taskbar
 
 `childframe-wm-dock-mode` shows the windows of the active workspace as buttons
