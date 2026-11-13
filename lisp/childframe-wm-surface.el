@@ -144,18 +144,16 @@ A hidden child frame loses its geometry, so the record is the truth here."
       (select-frame-set-input-focus frame))))
 
 (defun cfwm-surface--focused-p (frame)
-  "Return non-nil when FRAME holds the keyboard.
-`frame-focus-state' answers this through the frame's `last-focus-update'
-parameter.  A frame that was built without keyboard input never receives focus
-events, so it stays nil there, which is exactly what a click-through window
-should report.  Terminals only say `unknown'; there the selected frame inside
-an active Emacs is the answer."
-  (when (frame-live-p frame)
-    (let ((state (frame-focus-state frame)))
-      (if (eq state 'unknown)
-          (and (eq (selected-frame) frame)
-               (cl-some #'frame-focus-state (frame-list)))
-        (and state t)))))
+  "Return non-nil when FRAME is the window the user is working in.
+A child frame on macOS is rarely the key window: the parent window keeps that
+role, so `frame-focus-state' answers nil on the child even while every
+keystroke lands in it, and the title row would flicker between the active and
+the idle palette as focus events come and go.  Being the selected frame is the
+stable answer; a click-through window never becomes selected, which is what it
+should report."
+  (and (frame-live-p frame)
+       (eq (selected-frame) frame)
+       t))
 
 (defun cfwm-surface--title-bar (&optional frame)
   "Rebuild FRAME's header line from its title and width.
@@ -187,17 +185,55 @@ are skipped instead of reaching the window functions."
 (defvar cfwm-surface--title-timer nil
   "One-shot idle timer that repaints the title rows, or nil.")
 
+(defvar cfwm-surface--snap-timer nil
+  "One-shot idle timer that puts tiled windows back where the layout wants them.")
+
+(defun cfwm-surface--snap-tiled ()
+  "Restore the tile geometry of a window the user just dragged.
+Running on an idle timer keeps the drag responsive: the frame follows the
+pointer, then settles back once, instead of fighting every motion event."
+  (setq cfwm-surface--snap-timer nil)
+  (dolist (frame (cfwm-surface--frames))
+    (let* ((controller (frame-parameter frame 'cfwm-controller))
+           (id (frame-parameter frame 'cfwm-window-id))
+           (window (and controller id (cfwm--window-record controller id))))
+      (when (and window
+                 (eq (cfwm--controller-layout controller) 'tile)
+                 (not (equal (cfwm-surface--frame-rect frame)
+                             (cfwm--window-rect window))))
+        (childframe-wm-retile controller)))))
+
+(defun cfwm-surface--schedule-snap (&rest _)
+  "Arrange one retile after the current geometry gesture settles."
+  (unless (timerp cfwm-surface--snap-timer)
+    (setq cfwm-surface--snap-timer
+          (run-with-idle-timer 0.08 nil #'cfwm-surface--snap-tiled))))
+
+(add-hook 'move-frame-functions #'cfwm-surface--schedule-snap)
+(add-hook 'window-size-change-functions #'cfwm-surface--schedule-snap)
+
+(defvar cfwm-surface--parent-sizes (make-hash-table :test #'eq)
+  "Size of each controller's parent frame at the last retile.
+The size hook fires for every window, ours included, so retiling on each of
+those would answer our own `set-frame-size' with another retile and make a drag
+look like it keeps snapping back.") 
+
 (defun cfwm-surface--retile-controllers (&rest _)
-  "Re-run the layout of every controller after the parent frame changed size.
+  "Re-run the layout of a controller whose parent frame changed size.
 A controller whose parent frame is gone is skipped: the hook can run while a
 frame is being torn down."
   (dolist (controller (delete-dups (mapcar (lambda (frame)
                                              (frame-parameter frame 'cfwm-controller))
                                            (cfwm-surface--frames))))
-    (when (and controller
-               (frame-live-p (cfwm--controller-parent controller))
-               (hash-table-p (cfwm--controller-windows controller)))
-      (childframe-wm-retile controller))))
+    (let ((parent (and controller (cfwm--controller-parent controller))))
+      (when (and controller
+                 (frame-live-p parent)
+                 (hash-table-p (cfwm--controller-windows controller)))
+        (let ((size (cons (frame-pixel-width parent)
+                          (frame-pixel-height parent))))
+          (unless (equal size (gethash controller cfwm-surface--parent-sizes))
+            (puthash controller size cfwm-surface--parent-sizes)
+            (childframe-wm-retile controller)))))))
 
 (add-hook 'window-size-change-functions #'cfwm-surface--retile-controllers)
 
@@ -237,6 +273,10 @@ model has to read it back or the next geometry command would use a stale rect."
           (id (frame-parameter frame 'cfwm-window-id)))
       (when (and controller id
                  (frame-visible-p frame)
+                 ;; The layout owns the geometry while tiling: a drag must not
+                 ;; rewrite the record, or the next retile would start from the
+                 ;; dragged rectangle.
+                 (eq (cfwm--controller-layout controller) 'floating)
                  (not (frame-parameter frame 'cfwm-syncing)))
         (let* ((window (cfwm--window-record controller id))
                (rect (cfwm-surface--frame-rect frame)))
@@ -264,10 +304,13 @@ model has to read it back or the next geometry command would use a stale rect."
 (add-function :after after-focus-change-function #'cfwm-surface--focus-lost)
 
 (defun cfwm-surface--after-focus-change (&rest _)
-  "Repaint a title row whose focus state changed."
+  "Repaint a title row whose active state changed.
+The comparison uses the same predicate the row was painted from; asking
+`frame-focus-state' here would disagree with it on a child frame, and the row
+would be rebuilt on every focus event, which reads as a flicker."
   (dolist (frame (cfwm-surface--frames))
     (unless (eq (frame-parameter frame 'cfwm-drawn-focus)
-                (frame-focus-state frame))
+                (cfwm-surface--focused-p frame))
       (cfwm-surface--title-bar frame))))
 
 ;;;; Selected frame tracking

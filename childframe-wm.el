@@ -604,16 +604,20 @@ columns."
 
 (defun cfwm--usable-area (controller)
   "Return the rectangle child frames may cover on CONTROLLER's parent.
-Positions are relative to the frame's inner origin, and the tab bar, the menu
-bar and the mode line are inside the frame: taking the parent's root window
-edges is what keeps a maximized or tiled window off the taskbar."
+Positions are relative to the frame's inner origin.  The tab bar, the menu bar,
+the mode line and the minibuffer all live inside the frame, so the area stops
+below the tab bar and above the mode line: a maximized or tiled window then
+leaves both visible."
   (let* ((parent (cfwm--parent-frame controller nil))
          (root (frame-root-window parent))
-         (edges (window-pixel-edges root)))
+         (edges (window-pixel-edges root))
+         (chrome (+ (window-mode-line-height root)
+                    (window-header-line-height root)
+                    (window-tab-line-height root))))
     (list (nth 0 edges)
           (nth 1 edges)
           (- (nth 2 edges) (nth 0 edges))
-          (- (nth 3 edges) (nth 1 edges)))))
+          (max 80 (- (nth 3 edges) (nth 1 edges) chrome)))))
 
 (defun cfwm--tile-area (controller)
   "Return the rectangle the tiles may use on CONTROLLER's parent frame."
@@ -664,17 +668,33 @@ edges is what keeps a maximized or tiled window off the taskbar."
                                cell)))))))))
 
 (defun cfwm--tile-rects (controller windows)
-  "Return (ID . RECT) for WINDOWS of CONTROLLER under its layout."
+  "Return (ID . RECT) for WINDOWS of CONTROLLER under its layout.
+`childframe-wm-tile-gap' separates two neighbours only: the tiles touch the
+edges of the text area, because a margin there would show the buffer of the
+parent frame in the seam."
   (let* ((area (cfwm--tile-area controller))
          (gap childframe-wm-tile-gap)
+         (half (/ gap 2))
+         (left (nth 0 area))
+         (top (nth 1 area))
+         (right (+ left (nth 2 area)))
+         (bottom (+ top (nth 3 area)))
          (cells (cfwm--split-area area (length windows) childframe-wm-tile-style)))
     (cl-loop for window in windows
              for cell in cells
+             for x = (nth 0 cell)
+             for y = (nth 1 cell)
+             for w = (nth 2 cell)
+             for h = (nth 3 cell)
+             for x1 = (+ x w)
+             for y1 = (+ y h)
              collect (cons (cfwm--window-id window)
-                           (list (+ (nth 0 cell) gap)
-                                 (+ (nth 1 cell) gap)
-                                 (max 120 (- (nth 2 cell) (* 2 gap)))
-                                 (max 80 (- (nth 3 cell) (* 2 gap))))))))
+                           (list (+ x (if (> x left) half 0))
+                                 (+ y (if (> y top) half 0))
+                                 (max 120 (- w (* 2 (if (and (> x left) (< x1 right)) half
+                                                      0))))
+                                 (max 80 (- h (* 2 (if (and (> y top) (< y1 bottom)) half
+                                                     0)))))))))
 
 (defun cfwm--visible-windows (controller)
   "Return the windows of CONTROLLER that are visible in the active workspace."
@@ -695,12 +715,13 @@ placed."
                (rect (cdr cell))
                (window (cfwm--window-record controller id)))
           (when window
-            (setf (cfwm--window-rect window) rect)
-            (setf (cfwm--window-saved window) nil)
-            (let ((frame (cfwm--window-frame window)))
-              (when (framep frame)
-                (cfwm-present-move (cfwm--controller-presenter controller)
-                                  frame rect))))))
+            (unless (equal rect (cfwm--window-rect window))
+              (setf (cfwm--window-rect window) rect)
+              (setf (cfwm--window-saved window) nil)
+              (let ((frame (cfwm--window-frame window)))
+                (when (framep frame)
+                  (cfwm-present-move (cfwm--controller-presenter controller)
+                                     frame rect)))))))
       (length rects))))
 
 (defun childframe-wm-set-layout (controller layout)

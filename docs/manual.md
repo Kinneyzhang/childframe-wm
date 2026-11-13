@@ -109,7 +109,8 @@ twice is safe and returns nil the second time.
 
 Every rectangle is in pixels and lives inside the parent frame's text area,
 which is the parent's root window minus its tab bar, menu bar, header line and
-mode line. That boundary is why a maximized window never covers the taskbar.
+mode line. The minibuffer sits below that area, so a maximized window never
+covers it either. That boundary is why a maximized window never covers the taskbar.
 
 | Command | Effect |
 | --- | --- |
@@ -152,13 +153,19 @@ Three tile styles, chosen by `childframe-wm-tile-style`:
 | `grid` | A square grid, columns = ceil(sqrt n). |
 | `columns` | Equal columns, one per window. |
 
-`childframe-wm-tile-gap` keeps a few pixels free between tiles and around them.
+`childframe-wm-tile-gap` separates two neighbouring tiles. The tiles themselves
+reach the edges of the text area: a margin there would show the parent frame's
+own buffer in the seam, and the text area already stops below the tab bar and
+above the mode line, so the taskbar and your mode line stay visible.
 `childframe-wm-swap-master` (`C-c w x`) moves a window to the front of the
 tiling order, which is how it reaches the master slot; `childframe-wm-retile`
 recomputes everything on demand.
 
 Tiling order is the order the windows were opened, the same order the taskbar
 uses. A tile therefore never jumps because you clicked somewhere.
+
+While the layout is `tile`, the layout owns the geometry: dragging a tile is
+undone once the pointer settles, and the record is not overwritten by the drag.
 
 ## 8. The taskbar
 

@@ -90,7 +90,8 @@ workspace 切成当前 workspace。
 ## 6. 几何
 
 所有矩形都是像素，都活在父 frame 的文本区里。文本区是父 frame 的根 window，tab-bar、
-菜单栏、header line、mode line 都在它外面。所以最大化也不会盖住任务栏。
+菜单栏、header line、mode line 都在它外面，minibuffer 在它下面。所以最大化既不会盖住
+任务栏，也不会盖住模式行和 minibuffer。
 
 | 命令 | 作用 |
 | --- | --- |
@@ -128,11 +129,16 @@ workspace 切成当前 workspace。
 | `grid` | 方格，列数是 n 的平方根向上取整。 |
 | `columns` | 等宽竖条，一扇窗一条。 |
 
-`childframe-wm-tile-gap` 管铺块之间和四周留几像素。`childframe-wm-swap-master`
+`childframe-wm-tile-gap` 管两个相邻铺块之间留几像素。铺块本身顶到文本区的边：
+留边会把父 frame 自己的 buffer 露在缝里。文本区到 tab-bar 下方、mode line 上方为止，
+所以任务栏和你的 mode line 都留着。`childframe-wm-swap-master`
 （`C-c w x`）把一扇窗挪到铺序最前，也就是送进 master 位。`childframe-wm-retile`
 可以随时手动重排一次。
 
 铺序就是开窗顺序，和任务栏一致。所以你点一下别处，铺块不会跟着跳。
+
+`tile` 时几何归 layout 所有：拖动铺块会在指针停下后把位置摆回去，拖出来的尺寸也不会
+写进记录。
 
 ## 8. 任务栏
 
