@@ -21,16 +21,19 @@
 (cl-defstruct (cfwm--window (:constructor cfwm--window-create))
   id title host keys close dismiss dedicated workspace intent rect saved state frame timer fit order)
 
-(cl-defun cfwm--make-window (id spaces active order &key title buffer intent close dismiss dedicated workspace (keys t) fit)
+(cl-defun cfwm--make-window (id spaces active order &key title buffer view intent close dismiss dedicated workspace (keys t) fit)
   "Validate the arguments for window ID and return its record.
 SPACES and ACTIVE come from the controller; a window may only join a workspace
-the controller already owns."
+the controller already owns.  A window shows BUFFER, or an ETAF VIEW mounted
+in a hidden buffer this record creates."
   (unless (symbolp id)
     (signal 'childframe-wm-error (list "window id must be a symbol" id)))
-  (unless (buffer-live-p buffer)
+  (unless (or (buffer-live-p buffer) view)
     (signal 'childframe-wm-error (list "buffer is not live" buffer)))
   (let ((policy (or close 'bury))
-        (space (or workspace active)))
+        (space (or workspace active))
+        (buffer (or buffer
+                    (generate-new-buffer (format " *cfwm-%s*" id)))))
     (unless (memq policy cfwm--close-policies)
       (signal 'childframe-wm-error
               (list "close policy must be bury, kill or stop" close)))
@@ -42,7 +45,7 @@ the controller already owns."
      :id id
      :order order
      :title (or (and title (format "%s" title)) (buffer-name buffer))
-     :host (list :buffer buffer)
+     :host (if view (list :view view :buffer buffer) (list :buffer buffer))
      :keys (and keys t)
      :fit (and fit t)
      :close policy

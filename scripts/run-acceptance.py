@@ -78,7 +78,9 @@ def command(root, emacs, level, length, cap):
             raise ValueError('Each case needs an ERT name and observable acceptance purpose')
         names.append(name)
     args = [emacs, '-Q', '--batch']
-    for path in manifest.get('load_path', ['.']):args += ['-L', str(root / path)]
+    for path in manifest.get('load_path', ['.']):
+        where = Path(path).expanduser()
+        args += ['-L', str(where if where.is_absolute() else root / where)]
     args += ['--eval', prelude(level, length, cap)]
     entries = list(root.glob('*.el'))
     if len(entries) != 1:raise ValueError('Expected one package entry at the repository root')

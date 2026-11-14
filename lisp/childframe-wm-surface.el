@@ -18,6 +18,14 @@
 (require 'color)
 (require 'childframe-wm-record)
 (require 'childframe-wm-title)
+(require 'childframe-wm-drag)
+
+(declare-function etaf-mount "etaf" (buffer-or-name view &optional options))
+(declare-function etaf-runtime-for-buffer "etaf" (buffer-or-name))
+(declare-function etaf-runtime-refit "etaf" (runtime viewport-width &optional viewport-height))
+(declare-function etaf-ref "etaf-reactive" (initial-value &rest args))
+(declare-function etaf-set-value "etaf-reactive" (source new-value))
+(declare-function etaf-value "etaf-reactive" (source))
 
 (declare-function childframe-wm-close "childframe-wm" (controller id))
 (declare-function cfwm--window-record "childframe-wm" (controller id))
@@ -33,6 +41,12 @@
 (defvar cfwm-surface--painted-selection nil
   "Frame the title rows were last painted for.")
 
+(defvar cfwm-surface--view-refs (make-hash-table :test #'eq)
+  "Reactive cell behind each frame's ETAF page.")
+
+(defvar cfwm-surface--view-serials (make-hash-table :test #'eq)
+  "Last serial published to each frame's page, so a repaint always advances it.")
+
 
 (defconst cfwm-surface--surface-lift 4)
 (defconst cfwm-surface--title-lift 10)
@@ -46,6 +60,51 @@ buttons on the right with a left-aligned title.  Nil draws no title bar.")
 (defun childframe-wm-surface-supported-p ()
   "Return non-nil where a child frame can be displayed."
   (or (display-graphic-p) (featurep 'tty-child-frames)))
+
+(defun cfwm-surface--view (window)
+  "Return WINDOW's ETAF view, or nil when it shows a plain buffer."
+  (plist-get (cfwm--window-host window) :view))
+
+(defun cfwm-surface--mount-view (window frame)
+  "Mount WINDOW's ETAF view in its buffer, sized to FRAME's window.
+No fixed viewport is passed: the mounted page follows the displaying window, so
+moving or resizing the child frame needs no remount and no manual refit, and a
+page that repaints itself never starts a resize it would then answer again."
+  (let ((buffer (plist-get (cfwm--window-host window) :buffer))
+        (view (cfwm-surface--view window))
+        (ref (etaf-ref 0)))
+    (require 'etaf)
+    (puthash frame ref cfwm-surface--view-refs)
+    (with-current-buffer buffer
+      (etaf-mount buffer (lambda ()
+                           (etaf-value ref)
+                           (funcall view))))))
+
+(defun childframe-wm-surface-refresh (frame)
+  "Repaint FRAME's ETAF page, when it shows one.
+The reactive cell lives in `cfwm-surface--view-refs' rather than in a frame
+parameter: a frame parameter is a printable value the window system may copy,
+and a copied cell no longer names the mounted page.  A frame showing a plain
+buffer has nothing to repaint here."
+  (let ((ref (and (frame-live-p frame)
+                  (gethash frame cfwm-surface--view-refs))))
+    (when ref
+      (let ((serial (1+ (or (gethash frame cfwm-surface--view-serials) 0))))
+        (puthash frame serial cfwm-surface--view-serials)
+        (etaf-set-value ref serial)))))
+
+(defun cfwm-surface--refit-view (frame)
+  "Fit FRAME's ETAF page to the geometry the layout just gave the frame.
+`etaf-runtime-refit' with nil dimensions follows the displaying window, which is
+the one piece of state the page does not have to be told twice."
+  (when (and (frame-live-p frame) (gethash frame cfwm-surface--view-refs))
+    (let* ((controller (frame-parameter frame 'cfwm-controller))
+           (id (frame-parameter frame 'cfwm-window-id))
+           (window (and controller id (cfwm--window-record controller id)))
+           (buffer (and window (plist-get (cfwm--window-host window) :buffer))))
+      (when (buffer-live-p buffer)
+        (when-let* ((runtime (etaf-runtime-for-buffer buffer)))
+          (etaf-runtime-refit runtime nil nil))))))
 
 (defun childframe-wm-surface-open (window controller)
   "Create the frame for WINDOW of CONTROLLER and return it."
@@ -65,7 +124,7 @@ buttons on the right with a left-aligned title.  Nil draws no title bar.")
                    (menu-bar-lines . 0)
                    (vertical-scroll-bars . nil)
                    (horizontal-scroll-bars . nil)
-                   (drag-with-header-line . t)
+                   (drag-with-header-line . nil)
                    (top-visible . 24)
                    (bottom-visible . 24)
                    (keep-ratio . t)
@@ -78,6 +137,7 @@ buttons on the right with a left-aligned title.  Nil draws no title bar.")
     (set-frame-size frame (nth 2 rect) (nth 3 rect) t)
     (set-frame-parameter frame 'cfwm-window (cfwm--window-title window))
     (set-frame-parameter frame 'cfwm-window-id (cfwm--window-id window))
+    (set-frame-parameter frame 'cfwm-view (and (cfwm-surface--view window) t))
     (set-frame-parameter frame 'cfwm-controller controller)
     (cfwm-surface--remember controller)
     (cfwm-surface--restyle frame)
@@ -85,8 +145,13 @@ buttons on the right with a left-aligned title.  Nil draws no title bar.")
       (set-window-parameter root 'mode-line-format 'none)
       (set-window-buffer root (plist-get (cfwm--window-host window) :buffer))
       (set-window-dedicated-p root (cfwm--window-dedicated window)))
-    (with-current-buffer (window-buffer (frame-root-window frame))
-      (cfwm-surface--header-mode 1))
+    (if (cfwm-surface--view window)
+        (progn (cfwm-surface--mount-view window frame)
+               (childframe-wm-surface-refresh frame))
+      (with-current-buffer (window-buffer (frame-root-window frame))
+        (cfwm-surface--header-mode 1)
+        (cfwm-drag-bind-edges (window-buffer (frame-root-window frame))
+                              (frame-parameter frame 'cfwm-window-id))))
     ;; Focus first: the title row paints its controls from the focus state.
     ;; `select-frame' alone leaves the window system's keyboard where it was,
     ;; so the next keystroke would still reach the frame underneath.
@@ -99,6 +164,8 @@ buttons on the right with a left-aligned title.  Nil draws no title bar.")
 
 (defun childframe-wm-surface-close (frame)
   "Delete FRAME when it is still live."
+  (remhash frame cfwm-surface--view-refs)
+  (remhash frame cfwm-surface--view-serials)
   (when (frame-live-p frame)
     (cfwm-surface--stop-tracking-if-idle)
     (when (frame-parent frame)
@@ -113,7 +180,8 @@ buttons on the right with a left-aligned title.  Nil draws no title bar.")
         (progn
           (set-frame-position frame (nth 0 rect) (nth 1 rect))
           (set-frame-size frame (nth 2 rect) (nth 3 rect) t))
-      (set-frame-parameter frame 'cfwm-syncing nil))))
+      (set-frame-parameter frame 'cfwm-syncing nil))
+    (cfwm-surface--refit-view frame)))
 
 (defun childframe-wm-surface-resize (frame rect)
   "Resize FRAME to RECT."
@@ -161,7 +229,8 @@ A timer may fire after the frame is gone, so a dead frame and a dead root window
 are skipped instead of reaching the window functions."
   (let* ((frame (or frame (selected-frame)))
          (root (and (frame-live-p frame) (frame-root-window frame))))
-    (when (and (frame-live-p frame) (window-live-p root))
+    (when (and (frame-live-p frame) (window-live-p root)
+               (not (frame-parameter frame 'cfwm-view)))
       (let* ((title (or (frame-parameter frame 'cfwm-window)
                         cfwm--default-title))
              (style (cfwm-title-system childframe-wm-title-style))

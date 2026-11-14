@@ -29,9 +29,12 @@
 ;; is `frames' (the default) to draw real child frames, or `null' to record
 ;; operations without creating a frame, which is what batch tests use.
 ;;
-;; Function: childframe-wm-open (controller &key title buffer intent close dismiss dedicated workspace (keys t) fit)
+;; Function: childframe-wm-open (controller &key title buffer view intent close dismiss dedicated workspace (keys t) fit)
 ;;;###autoload (autoload 'childframe-wm-open "childframe-wm" nil nil)
-;; Open BUFFER in a window and return its id, a symbol.  TITLE defaults to the
+;; Open BUFFER, or an ETAF VIEW, in a window and return its id, a symbol.  A
+;; VIEW is an ETAF View or the lambda returning one; the window mounts it in a
+;; hidden buffer of its own and the frame shows that page, so the window draws
+;; with the ETAF catalog instead of plain buffer text.  TITLE defaults to the
 ;; buffer name and is the text of the window's title bar.  INTENT is
 ;; `(rect X Y W H)' in pixels relative to the parent frame, or nil for the
 ;; default rectangle.  CLOSE is `bury' (default, keep the buffer), `kill' or
@@ -260,11 +263,13 @@
 (require 'childframe-wm-title)
 (require 'childframe-wm-surface)
 (require 'childframe-wm-present)
+(require 'childframe-wm-tree)
 
 ;;;; Controller
 
 (cl-defstruct (cfwm--controller (:constructor cfwm--controller-create))
-  name workspaces active presenter windows stack history parent layout serial)
+  name workspaces active presenter windows stack history parent layout serial
+  tree tree-locked)
 
 (cl-defun childframe-wm-create (&key name (workspaces '(main)) (presenter 'frames))
   "Create a controller for floating windows."
@@ -285,6 +290,8 @@
      ;; window its child and shrink everything that is measured against it.
      :parent (cfwm--top-frame (selected-frame))
      :layout 'floating
+     :tree nil
+     :tree-locked nil
      :serial 0)))
 
 (defun childframe-wm-windows (controller)
@@ -314,8 +321,8 @@ under the pointer is a button the user misses."
 
 ;;;; Windows
 
-(cl-defun childframe-wm-open (controller &key title buffer intent close dismiss dedicated workspace (keys t) fit)
-  "Open BUFFER as a floating window and return its id."
+(cl-defun childframe-wm-open (controller &key title buffer view intent close dismiss dedicated workspace (keys t) fit)
+  "Open BUFFER, or an ETAF VIEW, as a floating window and return its id."
   (let* ((id (cfwm--fresh-id controller))
          (controller (prog1 controller
                        (setf (cfwm--controller-serial controller)
@@ -324,7 +331,8 @@ under the pointer is a button the user misses."
                                    (cfwm--controller-workspaces controller)
                                    (cfwm--controller-active controller)
                                    (cfwm--controller-serial controller)
-                                   :title title :buffer buffer :intent intent
+                                   :title title :buffer buffer :view view
+                                   :intent intent
                                    :close close :dismiss dismiss :dedicated dedicated
                                    :workspace workspace :keys keys :fit fit)))
     (puthash id window (cfwm--controller-windows controller))
@@ -704,12 +712,49 @@ parent frame in the seam."
                          (cfwm--controller-active controller))))
               (cfwm--stable-windows controller)))
 
+(defun cfwm--tree-rects (controller windows)
+  "Return (ID . RECT) for WINDOWS of CONTROLLER under its split tree.
+`childframe-wm-tile-gap' separates two neighbours, so a seam shows the parent
+frame's own surface instead of a doubled edge."
+  (let* ((area (cfwm--tile-area controller))
+         (gap childframe-wm-tile-gap)
+         (half (/ gap 2))
+         (left (nth 0 area))
+         (top (nth 1 area))
+         (right (+ left (nth 2 area)))
+         (bottom (+ top (nth 3 area)))
+         (ids (mapcar #'cfwm--window-id windows))
+         (tree (progn
+                 (setf (cfwm--controller-tree controller)
+                       (if (cfwm--controller-tree-locked controller)
+                           (cfwm-tree--adjust (cfwm--controller-tree controller) ids)
+                         (cfwm-tree--build ids)))
+                 (cfwm--controller-tree controller)))
+         (cells (cfwm-tree--rects tree left top (nth 2 area) (nth 3 area))))
+    (cl-loop for cell in cells
+             for id = (nth 0 cell)
+             for x = (nth 1 cell)
+             for y = (nth 2 cell)
+             for w = (nth 3 cell)
+             for h = (nth 4 cell)
+             for x1 = (+ x w)
+             for y1 = (+ y h)
+             collect (cons id
+                           (list (+ x (if (> x left) half 0))
+                                 (+ y (if (> y top) half 0))
+                                 (max 120 (- w (* 2 (if (and (> x left) (< x1 right)) half
+                                                      0))))
+                                 (max 80 (- h (* 2 (if (and (> y top) (< y1 bottom)) half
+                                                     0)))))))))
+
 (defun childframe-wm-retile (controller)
   "Recompute the geometry of CONTROLLER's windows under its layout.
 Does nothing while the layout is `floating'.  Returns the number of windows it
 placed."
-  (when (eq (cfwm--controller-layout controller) 'tile)
-    (let ((rects (cfwm--tile-rects controller (cfwm--visible-windows controller))))
+  (when (memq (cfwm--controller-layout controller) '(tile tree))
+    (let ((rects (if (eq (cfwm--controller-layout controller) 'tree)
+                     (cfwm--tree-rects controller (cfwm--visible-windows controller))
+                   (cfwm--tile-rects controller (cfwm--visible-windows controller)))))
       (dolist (cell rects)
         (let* ((id (car cell))
                (rect (cdr cell))
@@ -724,14 +769,28 @@ placed."
                                      frame rect)))))))
       (length rects))))
 
+(defun childframe-wm-tree-drop (controller dragged target side)
+  "Release DRAGGED on TARGET's SIDE and lay the panes out again.
+Returns the new tree.  TARGET keeps the half the preview left uncovered."
+  (let* ((ids (mapcar #'cfwm--window-id (cfwm--visible-windows controller)))
+         (tree (or (cfwm--controller-tree controller) (cfwm-tree--build ids)))
+         (placed (cfwm-tree--split-at tree target dragged side)))
+    (when placed
+      (setf (cfwm--controller-tree controller) placed
+            (cfwm--controller-tree-locked controller) t)
+      (childframe-wm-retile controller))
+    (cfwm--controller-tree controller)))
+
 (defun childframe-wm-set-layout (controller layout)
   "Switch CONTROLLER to LAYOUT, either `floating' or `tile'.
 Returns LAYOUT.  Switching to `tile' places the windows right away; switching
 back to `floating' leaves them where the tiling put them, so the user can carry
 on from there."
-  (unless (memq layout '(floating tile))
+  (unless (memq layout '(floating tile tree))
     (signal 'childframe-wm-error (list "unknown layout" layout)))
   (setf (cfwm--controller-layout controller) layout)
+  (when (eq layout 'tree)
+    (setf (cfwm--controller-tree controller) nil))
   (childframe-wm-retile controller)
   (cfwm--refresh-dock)
   layout)

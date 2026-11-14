@@ -226,7 +226,18 @@ changes and a resize moves the title by no more than a pixel."
 
 (defun cfwm-title--centred (title title-px total-px)
   (concat (or (cfwm-title--pad (max 0 (/ (- total-px title-px) 2))) "")
-          (propertize title 'face 'bold)))
+          (cfwm-title--grabbable title)))
+
+(defun cfwm-title--grabbable (title)
+  "Return TITLE as text that starts a pane drag when pressed.
+The keymap is on the title itself, so the rest of the row keeps whatever the
+window system's own title row does."
+  (let ((map (make-sparse-keymap)))
+    (define-key map [down-mouse-1] #'cfwm-drag-pane)
+    (propertize title 'face 'bold
+                'mouse-face 'highlight
+                'help-echo "拖动标题，把这个窗格放到别的窗格的一半"
+                'local-map map)))
 
 (defun cfwm-title--macos (title title-px controls-px total-px lead zone focus frame)
   "Round controls at the left and TITLE centred, the macOS layout."
@@ -234,7 +245,7 @@ changes and a resize moves the title by no more than a pixel."
     (concat (cfwm-title--space lead)
             (cfwm-title--round-controls zone focus frame)
             (or (cfwm-title--pad pad) "")
-            (propertize title 'face 'bold))))
+            (cfwm-title--grabbable title))))
 
 (defun cfwm-title--round-controls (zone focus &optional frame)
   "Return the round controls for ZONE.
