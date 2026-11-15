@@ -110,21 +110,24 @@ frame and a dark one each get a tint that stays visible on it."
 (defun cfwm-drag--half-at (window x y)
   "Return which half of WINDOW the pixel position X Y is over.
 X and Y are pixels from the frame's own top left corner, the space a position
-event reports.  The half nearest an edge wins, each distance taken as a
-fraction of the pane, so all four halves of a wide pane are equally reachable."
+event reports.  The outer third of each axis takes that side, so all four halves
+are equally easy to reach; a pointer in the middle third of both falls back to
+the axis it sits furthest off centre on.  Ranking the raw distance to each edge
+instead made the top and bottom win every tie and left the sides unreachable."
   (let* ((frame (window-frame window))
          (width (max 1 (frame-pixel-width frame)))
          (height (max 1 (frame-pixel-height frame)))
-         (left (/ (float x) width))
-         (right (/ (float (- width x)) width))
-         (top (/ (float y) height))
-         (bottom (/ (float (- height y)) height)))
+         (rx (/ (float x) width))
+         (ry (/ (float y) height))
+         (third (/ 1.0 3)))
     (cond
-     ((and (<= top left) (<= top right) (<= top bottom)) 'top)
-     ((and (<= bottom left) (<= bottom right)) 'bottom)
-     ((<= left right) 'left)
-     (t 'right))))
-
+     ((< rx third) 'left)
+     ((> rx (- 1 third)) 'right)
+     ((< ry third) 'top)
+     ((> ry (- 1 third)) 'bottom)
+     ((< (abs (- ry 0.5)) (abs (- rx 0.5)))
+      (if (< rx 0.5) 'left 'right))
+     (t (if (< ry 0.5) 'top 'bottom)))))
 
 ;;;; The preview frame
 
@@ -228,13 +231,34 @@ the drag that made it, however that drag ends."
 
 ;;;; Hit testing
 
-(defun cfwm-drag--pane-frame (frame)
-  "Return (CONTROLLER . ID) naming the pane FRAME shows, or nil.
-A frame that is not one of this manager's panes has no id, which is how a frame
-that merely sits above a pane is told apart from the pane itself."
-  (let ((id (and (framep frame) (frame-parameter frame 'cfwm-window-id))))
-    (when id
-      (cons (frame-parameter frame 'cfwm-controller) id))))
+(defconst cfwm-drag--sides '(left right top bottom)
+  "The four halves a drop can take.")
+
+(defun cfwm-drag--pane-frames ()
+  "Return the live pane frames of every controller on this display."
+  (seq-filter (lambda (frame)
+                (and (frame-live-p frame)
+                     (frame-parameter frame 'cfwm-window-id)))
+              (frame-list)))
+
+(defun cfwm-drag--pane-at (x y)
+  "Return (CONTROLLER ID WINDOW SIDE) for the pane holding screen pixels X Y.
+The panes are scanned here rather than asking the pointer which frame it is
+over: that answer lags behind while the pointer crosses child frames, so it
+keeps naming the pane the pointer has already left, and the half it reports
+then belongs to a pane the user is not pointing at."
+  (cl-loop for frame in (cfwm-drag--pane-frames)
+           for position = (frame-position frame)
+           for width = (frame-pixel-width frame)
+           for height = (frame-pixel-height frame)
+           for dx = (- x (car position))
+           for dy = (- y (cdr position))
+           when (and (>= dx 0) (< dx width) (>= dy 0) (< dy height))
+           return (let ((window (frame-root-window frame)))
+                    (list (frame-parameter frame 'cfwm-controller)
+                          (frame-parameter frame 'cfwm-window-id)
+                          window
+                          (cfwm-drag--half-at window dx dy)))))
 
 (defun cfwm-drag--same-pane (a b)
   "Return non-nil when A and B name the same pane.
@@ -253,51 +277,37 @@ guard against dragging a pane onto itself pass."
 
 (defun cfwm-drag--sample (dragged)
   "Show the preview for the half under the pointer, naming DRAGGED.
-Motion events stop at a child frame's border, but the pointer's own position is
-always current, so the drag samples that instead of trusting the event stream."
+Motion events stop at a child frame's border, so the pointer's position is read
+directly and the pane under it is found by scanning the panes."
   (let* ((position (mouse-pixel-position))
-         (frame (car position))
          (x (cadr position))
-         (y (cddr position)))
-    (when (and (framep frame) (numberp x) (numberp y)
-               (frame-parameter frame 'cfwm-window-id))
-      (let* ((id (frame-parameter frame 'cfwm-window-id))
-             (window (or (frame-selected-window frame)
-                         (frame-root-window frame))))
-        (if (cfwm-drag--same-pane id dragged)
-            (progn (cfwm-drag--preview-hide)
-                   (setq cfwm-drag--hover nil))
-          (let* ((origin (frame-position frame))
-                 (side (cfwm-drag--half-at window (- x (car origin))
-                                           (- y (cdr origin))))
-                 (controller (frame-parameter frame 'cfwm-controller)))
-            (setq cfwm-drag--hover (list controller id side))
-            (cfwm-drag--preview-show window side
-                                     (or (cfwm-drag--title-of controller dragged)
-                                         "pane"))))))))
+         (y (cddr position))
+         (pane (and (numberp x) (numberp y) (cfwm-drag--pane-at x y))))
+    (cond
+     ((null pane)
+      (cfwm-drag--preview-hide)
+      (setq cfwm-drag--hover nil))
+     ((cfwm-drag--same-pane (nth 1 pane) dragged)
+      (cfwm-drag--preview-hide)
+      (setq cfwm-drag--hover nil))
+     (t
+      (setq cfwm-drag--hover (list (nth 0 pane) (nth 1 pane) (nth 3 pane)))
+      (cfwm-drag--preview-show (nth 2 pane) (nth 3 pane)
+                               (or (cfwm-drag--title-of (nth 0 pane) dragged)
+                                   "pane"))))))
 
 (defun cfwm-drag--release (dragged)
   "Split the pane the drag was over, putting DRAGGED on its half."
   (let* ((position (mouse-pixel-position))
-         (frame (car position))
          (x (cadr position))
          (y (cddr position))
-         (here (and (framep frame) (numberp x) (numberp y)
-                    (frame-parameter frame 'cfwm-window-id)
-                    (let* ((id (frame-parameter frame 'cfwm-window-id))
-                           (window (or (frame-selected-window frame)
-                                       (frame-root-window frame)))
-                           (origin (frame-position frame)))
-                      (list (frame-parameter frame 'cfwm-controller) id
-                            (cfwm-drag--half-at window
-                                                (- x (car origin))
-                                                (- y (cdr origin)))))))
+         (here (and (numberp x) (numberp y) (cfwm-drag--pane-at x y)))
          (target (if (and here (not (cfwm-drag--same-pane (nth 1 here) dragged)))
                      here
                    cfwm-drag--hover)))
-    (when (and target (nth 0 target) (nth 1 target) (nth 2 target)
+    (when (and target (nth 0 target) (nth 1 target) (nth 3 target)
                (not (cfwm-drag--same-pane (nth 1 target) dragged)))
-      (childframe-wm-tree-drop (nth 0 target) dragged (nth 1 target) (nth 2 target)))))
+      (childframe-wm-tree-drop (nth 0 target) dragged (nth 1 target) (nth 3 target)))))
 
 (defun cfwm-drag--loop (dragged)
   "Follow the pointer until the drag of DRAGGED ends.
@@ -323,7 +333,10 @@ that arrive are only inspected for the release that ends the drag."
   (let* ((start (event-start event))
          (window (posn-window start))
          (pane (and (window-live-p window)
-                    (cfwm-drag--pane-frame (window-frame window)))))
+                    (let ((frame (window-frame window)))
+                      (when (frame-parameter frame 'cfwm-window-id)
+                        (cons (frame-parameter frame 'cfwm-controller)
+                              (frame-parameter frame 'cfwm-window-id)))))))
     (when (and pane (not cfwm-drag--active))
       (setq cfwm-drag--active t)
       (unwind-protect
@@ -332,7 +345,6 @@ that arrive are only inspected for the release that ends the drag."
             (cfwm-drag--release (cdr pane)))
         (cfwm-drag--forget))
       (car pane))))
-
 
 ;;;; Resize
 
@@ -345,7 +357,7 @@ that arrive are only inspected for the release that ends the drag."
 
 (defun cfwm-drag--resize-loop (window id side position)
   "Move the split at WINDOW's SIDE edge by following the pointer from POSITION."
-  (let* ((controller (car-safe (cfwm-drag--pane-frame (window-frame window))))
+  (let* ((controller (frame-parameter (window-frame window) 'cfwm-controller))
          (horizontal (memq side '(left right)))
          (origin (if horizontal (car position) (cdr position)))
          (travelled 0)
