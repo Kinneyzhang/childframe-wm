@@ -42,7 +42,7 @@ title bar, which this module reports as `tty'."
           (_ (if (eq system-type 'windows-nt) 'w32 'tty)))))))
 
 (defconst cfwm-title--blocks
-  '("#3f4c5e" "#c8823a" "#3d6b96" "#96566f" "#4a7a5c" "#6f5a92")
+  '("#e0a33c" "#3f77b5" "#7d5aa6" "#3f8f6b" "#b5533f" "#8a7a3f")
   "One colour per pane, so a row of panes reads as separate cells.")
 
 (defun cfwm-title--block-colour (title)
@@ -53,9 +53,16 @@ keeps its name instead of changing when its neighbours move."
        cfwm-title--blocks))
 
 (defun cfwm-title--ink (colour)
-  "Return black or white, whichever reads on COLOUR."
+  "Return black or white, whichever reads on COLOUR.
+The weighting is the eye's, so a bright amber takes black ink while a deeper
+blue or purple keeps white ink at the same nominal brightness."
   (let ((rgb (ignore-errors (color-name-to-rgb colour))))
-    (if (and rgb (> (apply #'+ rgb) 1.5)) "black" "white")))
+    (if (and rgb (> (+ (* 0.299 (nth 0 rgb))
+                       (* 0.587 (nth 1 rgb))
+                       (* 0.114 (nth 2 rgb)))
+                    0.62))
+        "black"
+      "white")))
 
 (defun cfwm-title--dim (colour)
   "Return COLOUR mixed halfway to the frame's background.
@@ -70,7 +77,7 @@ row still says which pane it is."
       (apply #'format "#%02x%02x%02x"
              (cl-loop for x in a
                       for y in b
-                      collect (round (+ (* 0.6 x) (* 0.4 y))))))))
+                      collect (round (+ (* 0.85 x) (* 0.15 y))))))))
 
 (defun cfwm-title-string (title columns &optional system focus frame)
   "Return the title row for TITLE in COLUMNS cells.

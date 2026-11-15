@@ -250,7 +250,10 @@ the drag command, while buffer text properties always do."
       ;; follows the pointer across panes, so the redraw is skipped unless the
       ;; text actually changed: a forced update per ask repaints the pane for
       ;; nothing and reads as a flicker under the pointer.
-      (unless (equal text (overlay-get cfwm-surface--title-overlay 'before-string))
+      ;; the comparison includes text properties: `equal' on strings compares
+      ;; characters only, so a change of colour alone would be skipped
+      (unless (equal-including-properties
+               text (overlay-get cfwm-surface--title-overlay 'before-string))
         (overlay-put cfwm-surface--title-overlay 'before-string text)
         (force-window-update root)))))
 
