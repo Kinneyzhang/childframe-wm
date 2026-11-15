@@ -68,7 +68,7 @@ title bar, which this module reports as `tty'."
       (cdr (assq 'tty cfwm-title--zones))))
 
 (defun cfwm-title--dot (colour symbol control)
-  "Return COLOUR's round control, revealing SYMBOL while the pointer is on it.
+  "Return COLOUR's round control for the command CONTROL.
 A character is used rather than an image: an image is re-rendered with the row
 on every redisplay, which measured at 70% CPU for four panes against 4% for the
 same row drawn from text."
@@ -76,7 +76,6 @@ same row drawn from text."
   (propertize "\u25cf"
               'face (list :foreground colour)
               'cfwm-control control
-              'mouse-face (list :foreground colour :weight 'bold)
               'help-echo (symbol-name symbol)))
 
 (defun cfwm-title--control-at (frame x)

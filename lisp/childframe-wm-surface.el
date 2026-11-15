@@ -443,10 +443,12 @@ nothing at all until the selected frame is actually a different one."
       (setq cfwm-surface--painted-selection selected)
       (if (null (cfwm-surface--frames))
           (cfwm-surface--stop-tracking)
+        ;; Raising the frame that just became selected is what the window
+        ;; system does by itself, and doing it here fed a loop: raising one
+        ;; child frame changes the selection, which runs this hook again.  Only
+        ;; the row of the pane that took the keyboard is repainted.
         (when (frame-parameter selected 'cfwm-window-id)
-          (raise-frame selected))
-        (dolist (frame (cfwm-surface--frames))
-          (cfwm-surface--title-bar frame))))))
+          (cfwm-surface--title-bar selected))))))
 
 (defun cfwm-surface--start-tracking ()
   "Watch the selected frame while any window is open."

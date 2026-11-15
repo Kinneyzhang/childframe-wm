@@ -403,7 +403,6 @@ it starts the same drag wherever a press can be trusted."
           (when (< (point) end)
             (define-key map [down-mouse-1] #'cfwm-drag-pane)
             (put-text-property (point) end 'local-map map)
-            (put-text-property (point) end 'mouse-face 'highlight)
             (put-text-property (point) end 'help-echo
                                "拖这一行，把窗格放到别的窗格的一半")))))))
 
