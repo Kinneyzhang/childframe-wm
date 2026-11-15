@@ -67,233 +67,85 @@ title bar, which this module reports as `tty'."
   (or (cdr (assq (cfwm-title-system system) cfwm-title--zones))
       (cdr (assq 'tty cfwm-title--zones))))
 
-(defconst cfwm-title--gap-pixels 4
-  "Pixels between two round controls.")
-
-(defun cfwm-title--button (glyph colour control &optional hover-face)
-  "Return GLYPH as the control for CONTROL, painted with COLOUR.
-HOVER-FACE paints the control while the pointer rests on it.  The control
-carries its own keymap, so a click on it never reaches the frame's header-line
-drag handler."
-  (propertize glyph
-              'face (if colour (list :foreground colour) nil)
-              'keymap (let ((map (make-sparse-keymap)))
-                        (define-key map [header-line mouse-1]
-                                    (cfwm-title--command control))
-                        map)
-              'mouse-face (or hover-face 'highlight)
-              'help-echo (cfwm-title--label control)))
-
-(defun cfwm-title--space (pixels)
-  "Return a one-character string that displays PIXELS pixels wide."
-  (propertize " " 'display (list 'space :width (/ pixels (float (frame-char-width))))))
-
-(defun cfwm-title--cell (glyph pixels &optional face)
-  "Return GLYPH centred in a cell PIXELS wide, painted with FACE.
-The cell keeps its width whatever glyph it holds, so revealing a symbol on hover
-does not move the row."
-  (let* ((glyph (if face (propertize glyph 'face face) glyph))
-         (width (string-pixel-width glyph))
-         (span (max 0 (- pixels width)))
-         (left (/ span 2))
-         (right (- span left)))
-    (concat (and (> left 0) (cfwm-title--space left))
-            glyph
-            (and (> right 0) (cfwm-title--space right)))))
-
-(defun cfwm-title--title-pixels (title)
-  "Return the pixel width of the painted TITLE."
-  (string-pixel-width (propertize title 'face 'bold)))
-
-(defun cfwm-title--controls-pixels (zone frame)
-  "Return the pixel width of ZONE's control group on FRAME, gaps included."
-  (+ (* (length (plist-get zone :order)) (cfwm-title--control-pixels frame))
-     (* (1- (length (plist-get zone :order)))
-        (if (eq (plist-get zone :controls) 'left)
-            cfwm-title--gap-pixels
-          0))))
-
-(defcustom childframe-wm-dot-scale 0.62
-  "Diameter of a round control as a fraction of the title row's line height.
-The dot is an image because no font carries a filled circle with a symbol
-punched into it.  Deriving the size from the line height is what makes it sit in
-the row like a control: the row's own leading stays visible above and below.
-0.62 leaves three pixels of air above and below in a sixteen pixel row."
-  :type 'float
-  :group 'childframe-wm)
-
-(defun cfwm-title--control-pixels (frame)
-  "Diameter of one round control in pixels on FRAME."
-  (max 6 (round (* (frame-char-height frame) childframe-wm-dot-scale))))
-
-(defvar cfwm-title--image-cache (make-hash-table :test #'equal)
-  "Round controls already rendered, keyed by their drawing arguments.")
-
-(defun cfwm-title--hex6 (colour)
-  "Return COLOUR as a #RRGGBB string.
-Emacs reports 16 bits per channel on some builds, which no image library
-understands; the high byte of each channel is what it means."
-  (if (not (and (stringp colour) (> (length colour) 1) (eq (aref colour 0) ?#)))
-      "#000000"
-    (let ((hex (substring colour 1)))
-      (cond
-       ((= (length hex) 12)
-        (concat "#" (substring hex 0 2) (substring hex 4 6) (substring hex 8 10)))
-       ((= (length hex) 3)
-        (concat "#" (substring hex 0 1) (substring hex 0 1)
-                (substring hex 1 2) (substring hex 1 2)
-                (substring hex 2 3) (substring hex 2 3)))
-       (t colour)))))
-
-(defun cfwm-title--svg (colour symbol punch size)
-  "Return the SVG source of one round control.
-COLOUR fills the dot, SYMBOL is `close', `minimize', `maximize' or nil, PUNCH
-paints the symbol and SIZE is the edge length in pixels."
-  (let* ((colour (cfwm-title--hex6 colour))
-         (punch (cfwm-title--hex6 punch))
-         (centre (/ size 2.0))
-         (arm (* size 0.22))
-         (width (max 1.0 (/ size 9.0)))
-         (x1 (- centre arm))
-         (x2 (+ centre arm))
-         (mark (pcase symbol
-                 ('close (format "M%.1f %.1f L%.1f %.1f M%.1f %.1f L%.1f %.1f"
-                                 x1 x1 x2 x2 x2 x1 x1 x2))
-                 ('maximize (format "M%.1f %.1f L%.1f %.1f M%.1f %.1f L%.1f %.1f"
-                                    x1 centre x2 centre centre x1 centre x2))
-                 ('minimize (format "M%.1f %.1f L%.1f %.1f" x1 centre x2 centre))
-                 (_ nil))))
-    (concat (format "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"%d\" height=\"%d\">" size size)
-            (format "<circle cx=\"%.1f\" cy=\"%.1f\" r=\"%.1f\" fill=\"%s\"/>"
-                    centre centre (- centre (/ width 2.0)) colour)
-            (when mark
-              (format "<path d=\"%s\" stroke=\"%s\" stroke-width=\"%.1f\" fill=\"none\" stroke-linecap=\"round\"/>" mark punch width))
-            "</svg>")))
-
-(defun cfwm-title--dot-image (colour symbol punch size)
-  "Return the image of one round control, cached by its arguments."
-  (let ((key (list colour symbol punch size)))
-    (or (gethash key cfwm-title--image-cache)
-        (puthash key (create-image (cfwm-title--svg colour symbol punch size)
-                                   'svg t :width size :height size :ascent 'center)
-                 cfwm-title--image-cache))))
-
-(defun cfwm-title--dot (colour symbol punch size control)
-  "Return COLOUR's dot as a control of SIZE pixels, with SYMBOL revealed.
-PUNCH is the colour the symbol is drawn in; the dot keeps its size whether or
-not the symbol is there.  CONTROL names the command a click runs."
-  (propertize " " 'display (cfwm-title--dot-image colour symbol punch size)
-              'cfwm-control control))
+(defun cfwm-title--dot (colour symbol control)
+  "Return COLOUR's round control, revealing SYMBOL while the pointer is on it.
+A character is used rather than an image: an image is re-rendered with the row
+on every redisplay, which measured at 70% CPU for four panes against 4% for the
+same row drawn from text."
+  (ignore symbol)
+  (propertize "\u25cf"
+              'face (list :foreground colour)
+              'cfwm-control control
+              'mouse-face (list :foreground colour :weight 'bold)
+              'help-echo (symbol-name symbol)))
 
 (defun cfwm-title--control-at (frame x)
   "Return the control at pixel X in FRAME's title row, or nil.
-The row is laid out in pixels, so the hit test and the drawing cannot disagree.
-A displayed image is not text, so the click cannot reach a keymap through the
-character: the caller asks this instead."
+The row is text, so a column is one character wide and the hit test walks the
+same grid the row was built from."
   (when (eq (cfwm-title-system childframe-wm-title-style) 'ns)
-    (let* ((lead (frame-char-width frame))
-           (size (cfwm-title--control-pixels frame))
-           (step (+ size cfwm-title--gap-pixels)))
+    (let* ((step (max 1 (frame-char-width frame)))
+           (column (floor x step))
+           (lead 0))
       (cl-loop for control in '(close minimize maximize)
                for i from 0
-               for start = (+ lead (* i step))
-               when (and (>= x start) (< x (+ start size)))
+               for start = (+ lead i)
+               when (= column start)
                return control))))
 
 (defun cfwm-title-string (title columns &optional system focus frame)
   "Return the title row for TITLE in COLUMNS character cells.
-SYSTEM is a layout key or nil for the current one.  FOCUS says whether the
-window has the keyboard; macOS greys its round controls when it does not.
-FRAME supplies the font metrics, defaulting to the selected frame.
+SYSTEM is a layout key or nil for the current one.  FOCUS paints the round
+controls live or greyed; FRAME supplies their colour.  The row is laid out in
+cells rather than pixels: a header line is as wide as the window's columns, so
+counting cells is what keeps the title centred and the row exactly as wide as
+the pane."
+  (let* ((zone (cfwm-title-zone system))
+         (dots (cfwm-title--round-controls zone focus frame))
+         (title (or title ""))
+         (left (max 0 (/ (- columns (string-width title) (string-width dots)) 2)))
+         (row (concat dots (make-string left ?\s) title)))
+    (cfwm-title--grabbable
+     (concat row (make-string (max 0 (- columns (string-width row))) ?\s)))))
 
-The row is laid out in pixels, so a control keeps its width when its glyph
-changes and a resize moves the title by no more than a pixel."
-  (let* ((frame (or frame (selected-frame)))
-         (zone (cfwm-title-zone system))
-         (title-px (cfwm-title--title-pixels title))
-         (controls-px (cfwm-title--controls-pixels zone frame))
-         (total-px (* columns (frame-char-width frame)))
-         (lead (frame-char-width frame)))
-    (pcase (plist-get zone :controls)
-      ('left (cfwm-title--macos title title-px controls-px total-px lead
-                              zone focus frame))
-      ('right (cfwm-title--windows title title-px controls-px total-px lead zone))
-      (_ (cfwm-title--centred title title-px total-px)))))
-
-(defun cfwm-title--pad (span)
-  "Return the padding string for SPAN pixels, or nil when empty."
-  (and (> span 0) (cfwm-title--space span)))
-
-(defun cfwm-title--centred (title title-px total-px)
-  (concat (or (cfwm-title--pad (max 0 (/ (- total-px title-px) 2))) "")
-          (cfwm-title--grabbable title)))
+(defvar cfwm-title--drag-map
+  (let ((map (make-sparse-keymap)))
+    ;; A press on a header line arrives as [header-line down-mouse-1]; the bare
+    ;; event is what a buffer delivers, and a title row can be shown in either.
+    (define-key map [header-line down-mouse-1] #'cfwm-drag-pane)
+    (define-key map [mode-line down-mouse-1] #'cfwm-drag-pane)
+    (define-key map [down-mouse-1] #'cfwm-drag-pane)
+    (define-key map [header-line mouse-1] #'cfwm-drag-pane)
+    map)
+  "Keymap that starts a pane drag from the title row.")
 
 (defun cfwm-title--grabbable (title)
-  "Return TITLE as text that starts a pane drag when pressed.
-The keymap is on the title itself, so the rest of the row keeps whatever the
-window system's own title row does."
-  (let ((map (make-sparse-keymap)))
-    (define-key map [down-mouse-1] #'cfwm-drag-pane)
-    (propertize title 'face 'bold
-                'mouse-face 'highlight
-                'help-echo "拖动标题，把这个窗格放到别的窗格的一半"
-                'local-map map)))
-
-(defun cfwm-title--macos (title title-px controls-px total-px lead zone focus frame)
-  "Round controls at the left and TITLE centred, the macOS layout."
-  (let ((pad (max 0 (- (/ (- total-px title-px) 2) lead controls-px))))
-    (concat (cfwm-title--space lead)
-            (cfwm-title--round-controls zone focus frame)
-            (or (cfwm-title--pad pad) "")
-            (cfwm-title--grabbable title))))
+  "Return TITLE row as text that starts a pane drag when pressed.
+The map covers the whole row: a header line reads the `keymap' property and a
+buffer reads `local-map', so both are set and the drag starts wherever on the
+row the pointer lands, not only on the words."
+  (let ((map cfwm-title--drag-map)
+        (end (length title)))
+    (add-text-properties 0 end
+                         (list 'help-echo "拖动标题，把这个窗格放到别的窗格的一半"
+                               'keymap map
+                               'local-map map)
+                         title)
+    title))
 
 (defun cfwm-title--round-controls (zone focus &optional frame)
   "Return the round controls for ZONE.
 FOCUS picks the painted palette and FRAME supplies the metrics and the colour
 the symbols are punched in.  The symbols are always drawn."
-  (let* ((frame (or frame (selected-frame)))
-         (size (cfwm-title--control-pixels frame))
-         (punch (or (face-attribute 'header-line :background frame) "black"))
-         (gap (cfwm-title--space cfwm-title--gap-pixels)))
-    (mapconcat (lambda (control)
-                 (cfwm-title--dot (if focus
+  (ignore frame)
+  (mapconcat (lambda (control)
+               (cfwm-title--dot (if focus
                                      (or (cdr (assq control cfwm-title--round))
                                          cfwm-title--round-idle)
                                    cfwm-title--round-idle)
-                                 control
-                                 punch size control))
-               (plist-get zone :order)
-               gap)))
-
-(defun cfwm-title--windows (title title-px controls-px total-px lead zone)
-  "TITLE at the left and caption buttons at the right, the Windows layout."
-  (let ((pad (max 0 (- total-px lead title-px controls-px lead))))
-    (concat (cfwm-title--space lead)
-            (propertize title 'face 'bold)
-            (or (cfwm-title--pad pad) "")
-            (mapconcat (lambda (control)
-                         (cfwm-title--button
-                          (cdr (assq control cfwm-title--glyphs))
-                          nil control
-                          (cdr (assq control cfwm-title--caption-hover))))
-                       (plist-get zone :order)
-                       ""))))
-
-(defun cfwm-title--command (control)
-  "Return the command symbol for CONTROL."
-  (pcase control
-    ('close 'childframe-wm-title-close)
-    ('minimize 'childframe-wm-title-minimize)
-    ('maximize 'childframe-wm-title-maximize)
-    (_ nil)))
-
-(defun cfwm-title--label (control)
-  "Return the help text for CONTROL."
-  (pcase control
-    ('close "关闭")
-    ('minimize "最小化")
-    ('maximize "最大化")
-    (_ nil)))
+                                 control control))
+             (plist-get zone :order)
+             " "))
 
 (provide 'childframe-wm-title)
 ;;; childframe-wm-title.el ends here

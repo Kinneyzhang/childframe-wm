@@ -149,9 +149,10 @@ the one piece of state the page does not have to be told twice."
         (progn (cfwm-surface--mount-view window frame)
                (childframe-wm-surface-refresh frame))
       (with-current-buffer (window-buffer (frame-root-window frame))
-        (cfwm-surface--header-mode 1)
-        (cfwm-drag-bind-edges (window-buffer (frame-root-window frame))
-                              (frame-parameter frame 'cfwm-window-id))))
+        (let ((buffer (window-buffer (frame-root-window frame)))
+              (id (frame-parameter frame 'cfwm-window-id)))
+          (cfwm-drag-bind-edges buffer id)
+          (cfwm-drag-bind-grip buffer))))
     ;; Focus first: the title row paints its controls from the focus state.
     ;; `select-frame' alone leaves the window system's keyboard where it was,
     ;; so the next keystroke would still reach the frame underneath.
@@ -223,6 +224,31 @@ should report."
        (eq (selected-frame) frame)
        t))
 
+(defvar-local cfwm-surface--title-overlay nil
+  "Overlay that draws the pane's title as its first row.")
+
+(defun cfwm-surface--show-title (frame root title style focus)
+  "Show TITLE on the first row of ROOT's buffer in FRAME.
+The row is buffer content shown through an overlay rather than a header line:
+a header line is the window system's, and on macOS a press there never reached
+the drag command, while buffer text properties always do."
+  (let* ((buffer (window-buffer root))
+         (text (concat (if (eq style 'tty)
+                           title
+                         (cfwm-title-string title (window-body-width root)
+                                            style focus frame))
+                       "\n")))
+    (with-current-buffer buffer
+      (unless (overlayp cfwm-surface--title-overlay)
+        (setq cfwm-surface--title-overlay
+              (make-overlay (point-min)
+                            (if (> (point-max) (point-min))
+                                (1+ (point-min))
+                              (point-min))
+                            buffer)))
+      (overlay-put cfwm-surface--title-overlay 'before-string text))
+    (force-window-update root)))
+
 (defun cfwm-surface--title-bar (&optional frame)
   "Rebuild FRAME's header line from its title and width.
 A timer may fire after the frame is gone, so a dead frame and a dead root window
@@ -236,13 +262,8 @@ are skipped instead of reaching the window functions."
              (style (cfwm-title-system childframe-wm-title-style))
              (focus (cfwm-surface--focused-p frame)))
         (set-frame-parameter frame 'cfwm-drawn-focus focus)
-        (if (eq style 'tty)
-            (set-window-parameter root 'header-line-format nil)
-          (set-window-parameter
-           root 'header-line-format
-           (cfwm-title-string title (window-body-width root) style focus frame)))
-        ;; A window parameter does not mark the window for redisplay by itself.
-        (force-window-update root)))))
+        (set-window-parameter root 'header-line-format nil)
+        (cfwm-surface--show-title frame root title style focus)))))
 
 (defun cfwm-surface--frames ()
   "Return the live windows of every controller on this display."
@@ -322,6 +343,8 @@ width instead."
     (cfwm-surface--title-bar frame)))
 
 (add-hook 'window-size-change-functions #'cfwm-surface--after-size-change)
+(add-hook 'delete-frame-functions
+          (lambda (&rest _) (cfwm-surface--prune)))
 (add-function :after after-focus-change-function #'cfwm-surface--after-focus-change)
 
 ;;;; Geometry the user changed by hand
@@ -413,18 +436,16 @@ taskbar."
   "Repaint the title rows when the selected frame changed, and raise it.
 Moving between frames of one application does not always reach
 `after-focus-change-function', so the command loop is the reliable place to
-notice that the keyboard moved."
-  (cfwm-surface--prune)
-  (let ((frames (cfwm-surface--frames)))
-    (if (null frames)
-        (progn
-          (remove-hook 'post-command-hook #'cfwm-surface--selection-changed)
-          (setq cfwm-surface--painted-selection nil))
-      (unless (eq (selected-frame) cfwm-surface--painted-selection)
-        (setq cfwm-surface--painted-selection (selected-frame))
-        (when (frame-parameter cfwm-surface--painted-selection 'cfwm-window-id)
-          (raise-frame cfwm-surface--painted-selection))
-        (dolist (frame frames)
+notice that the keyboard moved.  This runs after every command, so it does
+nothing at all until the selected frame is actually a different one."
+  (let ((selected (selected-frame)))
+    (unless (eq selected cfwm-surface--painted-selection)
+      (setq cfwm-surface--painted-selection selected)
+      (if (null (cfwm-surface--frames))
+          (cfwm-surface--stop-tracking)
+        (when (frame-parameter selected 'cfwm-window-id)
+          (raise-frame selected))
+        (dolist (frame (cfwm-surface--frames))
           (cfwm-surface--title-bar frame))))))
 
 (defun cfwm-surface--start-tracking ()
