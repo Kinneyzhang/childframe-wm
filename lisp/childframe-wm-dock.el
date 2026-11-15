@@ -145,13 +145,6 @@ Empty when no window is open, so the tab bar looks exactly as it did before."
     (when (cdr target)
       (childframe-wm-restore (car target) (cdr target)))))
 
-(defun childframe-wm-dock-close ()
-  "Close the window whose button was clicked."
-  (interactive)
-  (let ((target (cfwm--dock-target)))
-    (when (cdr target)
-      (childframe-wm-close (car target) (cdr target)))))
-
 (defun childframe-wm-dock-enabled-p ()
   "Return non-nil when the dock is part of `tab-bar-format'."
   (memq 'childframe-wm-dock-tabs tab-bar-format))

@@ -33,10 +33,6 @@
   "Return non-nil when NODE is a leaf."
   (and (consp node) (eq (car node) 'leaf)))
 
-(defun cfwm-tree--split-p (node)
-  "Return non-nil when NODE is a split."
-  (and (consp node) (eq (car node) 'split)))
-
 (defun cfwm-tree--axis (node)
   "Return the axis of split NODE."
   (nth 1 node))
@@ -83,27 +79,6 @@
         (append (cfwm-tree--rects (cfwm-tree--first node) x y width share)
                 (cfwm-tree--rects (cfwm-tree--second node)
                                   x (+ y share) width (- height share))))))))
-
-(defun cfwm-tree--side-at (node id point size)
-  "Return which side of window ID POINT lands on in NODE of SIZE.
-POINT and SIZE are pixel pairs; the answer is `left', `right', `top', `bottom'
-or `center': the outer third of each edge takes the split, the middle third
-swaps the panes.  Nil when ID is not in NODE."
-  (pcase-let* ((rects (cfwm-tree--rects node 0 0 (car size) (cdr size)))
-               (`(,_ ,x ,y ,w ,h) (cl-find-if (lambda (rect) (eq (car rect) id)) rects))
-               (right (+ x w))
-               (bottom (+ y h))
-               (px (car point))
-               (py (cdr point))
-               (third-w (/ w 3.0))
-               (third-h (/ h 3.0)))
-    (cond
-     ((null (and w h)) nil)
-     ((< px (+ x third-w)) 'left)
-     ((>= px (- right third-w)) 'right)
-     ((< py (+ y third-h)) 'top)
-     ((>= py (- bottom third-h)) 'bottom)
-     (t 'center))))
 
 (defun cfwm-tree--replace (node id replacement)
   "Return NODE with window ID's leaf replaced by REPLACEMENT."

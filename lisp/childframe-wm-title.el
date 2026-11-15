@@ -25,27 +25,6 @@
 (declare-function childframe-wm-title-minimize "childframe-wm-surface" ())
 (declare-function childframe-wm-title-maximize "childframe-wm-surface" ())
 
-(defconst cfwm-title--zones
-  '((ns  :controls left  :order (close minimize maximize) :gap 0.55)
-    (w32 :controls right :order (minimize maximize close) :gap 0)
-    (tty :controls none  :order nil :gap 0))
-  "Layout of the title row per window system.")
-
-(defconst cfwm-title--glyphs
-  '((close . "✕") (minimize . "－") (maximize . "□"))
-  "Glyph of each caption control in the Windows layout.")
-
-(defconst cfwm-title--round
-  '((close . "#ff5f57") (minimize . "#febc2e") (maximize . "#28c840"))
-  "Colour of each round control on a focused window.")
-
-(defconst cfwm-title--round-idle "#6d7378"
-  "Colour of the round controls when the window is not focused.")
-
-(defconst cfwm-title--caption-hover
-  '((close :background "#c42b1c" :foreground "#ffffff"))
-  "Hover fill of the Windows caption buttons; only close changes colour.")
-
 (defun cfwm-title-system (&optional style)
   "Resolve STYLE to a layout key: `ns', `w32' or `tty'.
 STYLE defaults to `childframe-wm-title-style'.  `auto' derives the key from the
@@ -62,50 +41,53 @@ title bar, which this module reports as `tty'."
           ('w32 'w32)
           (_ (if (eq system-type 'windows-nt) 'w32 'tty)))))))
 
-(defun cfwm-title-zone (system)
-  "Return the layout plist for SYSTEM."
-  (or (cdr (assq (cfwm-title-system system) cfwm-title--zones))
-      (cdr (assq 'tty cfwm-title--zones))))
+(defconst cfwm-title--blocks
+  '("#3f4c5e" "#c8823a" "#3d6b96" "#96566f" "#4a7a5c" "#6f5a92")
+  "One colour per pane, so a row of panes reads as separate cells.")
 
-(defun cfwm-title--dot (colour symbol control)
-  "Return COLOUR's round control for the command CONTROL.
-A character is used rather than an image: an image is re-rendered with the row
-on every redisplay, which measured at 70% CPU for four panes against 4% for the
-same row drawn from text."
-  (ignore symbol)
-  (propertize "\u25cf"
-              'face (list :foreground colour)
-              'cfwm-control control
-              'help-echo (symbol-name symbol)))
+(defun cfwm-title--block-colour (title)
+  "Return the block colour of a pane named TITLE.
+The index comes from the name, so a pane keeps its colour for as long as it
+keeps its name instead of changing when its neighbours move."
+  (nth (mod (cl-loop for char across title sum char) (length cfwm-title--blocks))
+       cfwm-title--blocks))
 
-(defun cfwm-title--control-at (frame x)
-  "Return the control at pixel X in FRAME's title row, or nil.
-The row is text, so a column is one character wide and the hit test walks the
-same grid the row was built from."
-  (when (eq (cfwm-title-system childframe-wm-title-style) 'ns)
-    (let* ((step (max 1 (frame-char-width frame)))
-           (column (floor x step))
-           (lead 0))
-      (cl-loop for control in '(close minimize maximize)
-               for i from 0
-               for start = (+ lead i)
-               when (= column start)
-               return control))))
+(defun cfwm-title--ink (colour)
+  "Return black or white, whichever reads on COLOUR."
+  (let ((rgb (ignore-errors (color-name-to-rgb colour))))
+    (if (and rgb (> (apply #'+ rgb) 1.5)) "black" "white")))
+
+(defun cfwm-title--dim (colour)
+  "Return COLOUR mixed halfway to the frame's background.
+A pane that does not hold the keyboard keeps its own hue, just quieter, so the
+row still says which pane it is."
+  (let* ((background (or (face-attribute 'default :background
+                                         (selected-frame) t) "#202020"))
+         (a (ignore-errors (color-name-to-rgb colour)))
+         (b (ignore-errors (color-name-to-rgb background))))
+    (if (not (and a b))
+        colour
+      (apply #'format "#%02x%02x%02x"
+             (cl-loop for x in a
+                      for y in b
+                      collect (round (+ (* 0.6 x) (* 0.4 y))))))))
 
 (defun cfwm-title-string (title columns &optional system focus frame)
-  "Return the title row for TITLE in COLUMNS character cells.
-SYSTEM is a layout key or nil for the current one.  FOCUS paints the round
-controls live or greyed; FRAME supplies their colour.  The row is laid out in
-cells rather than pixels: a header line is as wide as the window's columns, so
-counting cells is what keeps the title centred and the row exactly as wide as
-the pane."
-  (let* ((zone (cfwm-title-zone system))
-         (dots (cfwm-title--round-controls zone focus frame))
-         (title (or title ""))
-         (left (max 0 (/ (- columns (string-width title) (string-width dots)) 2)))
-         (row (concat dots (make-string left ?\s) title)))
+  "Return the title row for TITLE in COLUMNS cells.
+The row is the pane's name on a coloured block at the left, the way a row of
+panes shows which one is which; the rest of the row is blank so the row is
+exactly as wide as the pane.  SYSTEM, FOCUS and FRAME are accepted for the
+callers that have them and are not needed by this row."
+  (ignore system frame)
+  (let* ((colour (cfwm-title--block-colour title))
+         (colour (if focus colour (cfwm-title--dim colour)))
+         (block (propertize (format " %s " title)
+                            'face (list :background colour
+                                        :foreground (cfwm-title--ink colour)
+                                        :weight 'bold)))
+         (fill (max 0 (- columns (string-width block)))))
     (cfwm-title--grabbable
-     (concat row (make-string (max 0 (- columns (string-width row))) ?\s)))))
+     (concat block (make-string fill ?\s)))))
 
 (defvar cfwm-title--drag-map
   (let ((map (make-sparse-keymap)))
@@ -131,20 +113,6 @@ row the pointer lands, not only on the words."
                                'local-map map)
                          title)
     title))
-
-(defun cfwm-title--round-controls (zone focus &optional frame)
-  "Return the round controls for ZONE.
-FOCUS picks the painted palette and FRAME supplies the metrics and the colour
-the symbols are punched in.  The symbols are always drawn."
-  (ignore frame)
-  (mapconcat (lambda (control)
-               (cfwm-title--dot (if focus
-                                     (or (cdr (assq control cfwm-title--round))
-                                         cfwm-title--round-idle)
-                                   cfwm-title--round-idle)
-                                 control control))
-             (plist-get zone :order)
-             " "))
 
 (provide 'childframe-wm-title)
 ;;; childframe-wm-title.el ends here

@@ -246,8 +246,13 @@ the drag command, while buffer text properties always do."
                                 (1+ (point-min))
                               (point-min))
                             buffer)))
-      (overlay-put cfwm-surface--title-overlay 'before-string text))
-    (force-window-update root)))
+      ;; the row is rebuilt whenever anything asks, and the selected frame
+      ;; follows the pointer across panes, so the redraw is skipped unless the
+      ;; text actually changed: a forced update per ask repaints the pane for
+      ;; nothing and reads as a flicker under the pointer.
+      (unless (equal text (overlay-get cfwm-surface--title-overlay 'before-string))
+        (overlay-put cfwm-surface--title-overlay 'before-string text)
+        (force-window-update root)))))
 
 (defun cfwm-surface--title-bar (&optional frame)
   "Rebuild FRAME's header line from its title and width.
@@ -490,87 +495,6 @@ nothing at all until the selected frame is actually a different one."
   "Return COLOUR's perceptual luminance in 0..1."
   (let ((rgb (color-name-to-rgb colour)))
     (+ (* 0.2126 (nth 0 rgb)) (* 0.7152 (nth 1 rgb)) (* 0.0722 (nth 2 rgb)))))
-
-(defun cfwm-surface--event-frame (&optional event)
-  "Return the frame a title-bar EVENT happened in."
-  (let ((posn (and event (event-start event))))
-    (or (and posn (window-live-p (posn-window posn))
-             (window-frame (posn-window posn)))
-        (selected-frame))))
-
-;;;; Title-bar commands
-
-(defvar cfwm-surface--header-map
-  (let ((map (make-sparse-keymap)))
-    (define-key map [header-line mouse-1] #'cfwm-surface--header-click)
-    map)
-  "Key map that turns a title-bar click into the control under it.")
-
-(define-minor-mode cfwm-surface--header-mode
-  "Bind title-bar clicks in the buffer shown by a floating window."
-  :lighter nil
-  :keymap cfwm-surface--header-map)
-
-(defun cfwm-surface--header-click (event)
-  "Run the title-bar control under EVENT.
-The controls are images, so the click cannot find a keymap through the
-character: it asks for the pixel and the layout answers."
-  (interactive "e")
-  (let* ((posn (event-start event))
-         (window (posn-window posn))
-         (frame (and (window-live-p window) (window-frame window))))
-    (when (and (framep frame) (frame-parameter frame 'cfwm-window-id))
-      (let* ((controller (frame-parameter frame 'cfwm-controller))
-             (id (frame-parameter frame 'cfwm-window-id))
-             (x (car (posn-x-y posn))))
-        (pcase (cfwm-title--control-at frame x)
-          ('close (childframe-wm-close controller id))
-          ('minimize (childframe-wm-minimize controller id))
-          ('maximize (childframe-wm-toggle-maximize controller id)))))))
-
-(defun cfwm-surface--control (command)
-  "Run the controller operation named by COMMAND for this title-bar click.
-The click goes through the controller, so closing or minimizing from the title
-bar leaves the model in the same state as the public commands do."
-  (let* ((frame (cfwm-surface--event-frame last-command-event))
-         (controller (and (frame-live-p frame)
-                          (frame-parameter frame 'cfwm-controller)))
-         (id (and (frame-live-p frame)
-                  (frame-parameter frame 'cfwm-window-id))))
-    (when (frame-live-p frame)
-      (pcase command
-        ('close (if controller
-                    (childframe-wm-close controller id)
-                  (childframe-wm-surface-close frame)))
-        ('minimize (if controller
-                       (childframe-wm-minimize controller id)
-                     (childframe-wm-surface-hide frame)))
-        ('maximize (cfwm-surface--maximize frame))))))
-
-(defun cfwm-surface--maximize (frame)
-  "Fill FRAME's parent with FRAME."
-  (let ((parent (frame-parent frame)))
-    (when (frame-live-p parent)
-      (set-frame-position frame 0 0)
-      (set-frame-size frame
-                      (frame-inner-width parent)
-                      (frame-inner-height parent)
-                      t))))
-
-(defun childframe-wm-title-close ()
-  "Close the window whose title bar was clicked."
-  (interactive)
-  (cfwm-surface--control 'close))
-
-(defun childframe-wm-title-minimize ()
-  "Minimize the window whose title bar was clicked."
-  (interactive)
-  (cfwm-surface--control 'minimize))
-
-(defun childframe-wm-title-maximize ()
-  "Maximize the window whose title bar was clicked."
-  (interactive)
-  (cfwm-surface--control 'maximize))
 
 (provide 'childframe-wm-surface)
 ;;; childframe-wm-surface.el ends here
