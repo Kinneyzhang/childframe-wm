@@ -216,6 +216,11 @@
    "name": "childframe-wm-close-releases-every-tab",
    "file": "tests/childframe-wm-tests.el",
    "purpose": "Closing a pane applies its close policy to all of its tabs."
+  },
+  {
+   "name": "childframe-wm-gap-separates-panes-evenly",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "The pane gap is one number and it is what separates two panes."
   }
  ]
 }

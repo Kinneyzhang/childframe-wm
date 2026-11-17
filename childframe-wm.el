@@ -1156,9 +1156,11 @@ every seam.  The gaps land on the mat, never on the frame behind the panes."
               (xr (cond ((>= x1 right) outer) ((> x1 left) hi) (t 0)))
               (yt (cond ((<= y top) outer) ((< y bottom) lo) (t 0)))
               (yb (cond ((>= y1 bottom) outer) ((> y1 top) hi) (t 0))))
+         ;; a clamped minimum wider than its own cell would make two panes
+         ;; overlap, so the cell itself is the only floor
          (list (+ x xl) (+ y yt)
-               (max 120 (- w xl xr))
-               (max 60 (- h yt yb)))))
+               (max 1 (- w xl xr))
+               (max 1 (- h yt yb)))))
      cells)))
 
 (defun cfwm--tile-rects (controller windows)
@@ -1223,8 +1225,17 @@ of a panel grid whose gaps must show one deliberate colour."
     (let* ((parent (cfwm--controller-parent controller))
            (area (and (memq (cfwm--controller-layout controller) '(tile tree))
                       (cfwm--visible-windows controller)
-                      (cfwm--usable-area controller))))
-      (cfwm-surface--mat-fit parent area))))
+                      (cfwm--usable-area controller)))
+           (shared (cl-find-if
+                    (lambda (other)
+                      (and (not (eq other controller))
+                           (eq (cfwm--controller-parent other) parent)
+                           (cfwm--visible-windows other)))
+                    cfwm--controllers)))
+      ;; another controller drawing on the same frame still needs the surface,
+      ;; so an empty one takes the mat away only when it is alone there
+      (unless (and (null area) shared)
+        (cfwm-surface--mat-fit parent area)))))
 
 (defun childframe-wm-retile (controller)
   "Recompute the geometry of CONTROLLER's windows under its layout.

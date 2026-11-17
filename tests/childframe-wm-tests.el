@@ -362,24 +362,34 @@
   "Dropping panes on each other never squeezes one of them narrower.
 A drop turns the target into a split, and a split nested in a split on the same
 axis divides that pane's share again; four drops in a row used to leave a
-column 176 pixels wide out of 1440."
-  (let ((controller (cfwm-tests--controller)))
-    (dotimes (i 4)
-      (childframe-wm-open controller
-                          :title (format "w%d" (1+ i))
-                          :buffer (cfwm-tests--buffer)))
-    (childframe-wm-set-layout controller 'tree)
-    (dotimes (_ 6)
-      (let* ((ids (mapcar (lambda (pane) (plist-get pane :id))
-                          (childframe-wm-windows controller)))
-             (dragged (car ids))
-             (target (cadr ids)))
-        (childframe-wm-tree-drop controller dragged target
-                                 (if (zerop (random 2)) 'left 'top))))
-    (let* ((panes (childframe-wm-windows controller))
-           (widths (mapcar (lambda (pane) (nth 2 (plist-get pane :rect))) panes)))
-      (should (= 4 (length panes)))
-      (should (= 1 (length (delete-dups widths)))))))
+column 176 pixels wide out of 1440.  The frame is given a real size first: in a
+batch frame of 80 by 80 pixels the gutter alone is most of a pane's cell, so the
+widths would say nothing about balance."
+  (let ((size (cons (frame-width) (frame-height))))
+    (unwind-protect
+        (progn
+          (set-frame-size (selected-frame) 200 60)
+          (let ((controller (cfwm-tests--controller)))
+            (dotimes (i 4)
+              (childframe-wm-open controller
+                                  :title (format "w%d" (1+ i))
+                                  :buffer (cfwm-tests--buffer)))
+            (childframe-wm-set-layout controller 'tree)
+            (dotimes (_ 6)
+              (let* ((ids (mapcar (lambda (pane) (plist-get pane :id))
+                                  (childframe-wm-windows controller)))
+                     (dragged (car ids))
+                     (target (cadr ids)))
+                (childframe-wm-tree-drop controller dragged target
+                                         (if (zerop (random 2)) 'left 'top))))
+            (let* ((panes (childframe-wm-windows controller))
+                   (widths (mapcar (lambda (pane) (nth 2 (plist-get pane :rect)))
+                                   panes)))
+              (should (= 4 (length panes)))
+              ;; an area that does not divide evenly leaves one pane a pixel
+              ;; wider, which is not a squeezed pane
+              (should (<= (- (apply #'max widths) (apply #'min widths)) 1)))))
+      (set-frame-size (selected-frame) (car size) (cdr size)))))
 
 ;;;; Tabs
 
@@ -596,3 +606,34 @@ column 176 pixels wide out of 1440."
     (childframe-wm-close controller id)
     (should (buffer-live-p second))
     (should (buffer-live-p first))))
+
+
+(ert-deftest childframe-wm-gap-separates-panes-evenly ()
+  "The gap is one number: it separates neighbours and holds at the edges.
+A pane left free of space would show the frame behind it, so the rectangles
+tile the area and the panes paint the gutter themselves."
+  (let* ((controller (cfwm-tests--controller))
+         (one (cfwm-tests--buffer "*gap-one*"))
+         (two (cfwm-tests--buffer "*gap-two*"))
+         (_left (childframe-wm-open controller :buffer one :title "one"))
+         (_right (childframe-wm-open controller :buffer two :title "two")))
+    (childframe-wm-set-layout controller 'tree)
+    (childframe-wm-set-tile-gap 8)
+    (let* ((rects (mapcar (lambda (pane) (plist-get pane :rect))
+                          (childframe-wm-windows controller)))
+           (a (nth 0 rects))
+           (b (nth 1 rects))
+           (l (if (< (nth 0 a) (nth 0 b)) a b))
+           (r (if (< (nth 0 a) (nth 0 b)) b a)))
+      ;; the rectangles leave the gap less the two one pixel outlines, which
+      ;; the panes draw themselves
+      (should (= 6 (- (nth 0 r) (+ (nth 0 l) (nth 2 l)))))
+      (childframe-wm-set-tile-gap 16)
+      (setq rects (mapcar (lambda (pane) (plist-get pane :rect))
+                          (childframe-wm-windows controller))
+            a (nth 0 rects)
+            b (nth 1 rects)
+            l (if (< (nth 0 a) (nth 0 b)) a b)
+            r (if (< (nth 0 a) (nth 0 b)) b a))
+      (should (= 14 (- (nth 0 r) (+ (nth 0 l) (nth 2 l)))))
+      (should (= 16 childframe-wm-tile-gap)))))
