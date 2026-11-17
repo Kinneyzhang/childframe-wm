@@ -203,12 +203,17 @@ on a second display, or one opened before a theme change, in its own palette."
 
 (defun childframe-wm-palette-chip (palette index)
   "Return (COLOUR . INK) for chip INDEX of PALETTE.
-The ink is chosen by the chip's own brightness, so a yellow chip takes black
-and a blue one takes white without either being hard-coded."
+A chip is a coloured thing rather than a surface, so its label is plain black or
+white, whichever reads better on it: starting from the theme's ink and walking
+only as far as the minimum leaves a pastel chip with grey text that looks washed
+out, while black on the same chip is crisp."
   (let* ((chips (plist-get palette :chips))
          (colour (nth (mod index (length chips)) chips))
-         (ink (cfwm-theme--readable (plist-get palette :ink) colour
-                                    cfwm-theme--contrast-small)))
+         (black (childframe-wm-palette-contrast "#000000" colour))
+         (white (childframe-wm-palette-contrast "#ffffff" colour))
+         (ink (if (>= black white)
+                  (cfwm-theme--readable "#000000" colour 7.0)
+                (cfwm-theme--readable "#ffffff" colour 7.0))))
     (cons colour ink)))
 
 (defun childframe-wm-palette-chip-index (name count)
