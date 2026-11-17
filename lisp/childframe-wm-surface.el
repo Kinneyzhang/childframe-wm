@@ -21,6 +21,9 @@
 (require 'childframe-wm-minibuffer)
 (require 'childframe-wm-drag)
 
+(defvar cfwm--controllers)
+(declare-function cfwm--pane-padding "childframe-wm" ())
+
 (declare-function childframe-wm-split-below "childframe-wm" ())
 (declare-function childframe-wm-split-right "childframe-wm" ())
 (declare-function childframe-wm-close-focused "childframe-wm" ())
@@ -66,6 +69,11 @@
 (defconst cfwm-surface--title-lift 10)
 (defconst cfwm-surface--border-lift 22)
 
+(defconst cfwm-surface--padding-lift -7
+  "How much darker than the parent surface the gutter between panes is.
+The gutter is drawn inside each pane, so it has to read as the desk the panes
+sit on rather than as part of them.")
+
 (defvar childframe-wm-title-style 'auto
   "Which title-bar layout to draw: `auto' derives it from the window system.
 `ns' puts round controls on the left with a centred title; `w32' puts caption
@@ -93,6 +101,73 @@ page that repaints itself never starts a resize it would then answer again."
       (etaf-mount buffer (lambda ()
                            (etaf-value ref)
                            (funcall view))))))
+
+(defvar cfwm-surface--mats nil
+  "Alist of parent frame to the frame that fills its area behind the panes.")
+
+(defun cfwm-surface--mat-colour (parent)
+  "Return the surface colour the panes of PARENT sit on."
+  (let ((bg (face-attribute 'default :background parent)))
+    (funcall (if (< (cfwm-surface--luminance bg) 0.5)
+                 #'color-lighten-name #'color-darken-name)
+             bg cfwm-surface--padding-lift)))
+
+(defun cfwm-surface--mat-frame (parent)
+  "Return the frame the panes of PARENT sit on, creating it when needed.
+It exists so that the space between panes shows one deliberate surface instead
+of whatever buffer the parent frame happens to display, which is what made a
+seam look like a tear in the layout."
+  (let ((frame (cdr (assq parent cfwm-surface--mats))))
+    (unless (frame-live-p frame)
+      ;; a reload resets the alist but not the window server, so a double can
+      ;; survive it and sit on top of the panes it was meant to sit under
+      (dolist (other (frame-list))
+        (when (and (eq (frame-parameter other 'cfwm-role) 'mat)
+                   (eq (frame-parent other) parent))
+          (ignore-errors (delete-frame other t))))
+      (setq frame
+            (make-frame (list (cons 'parent-frame parent)
+                              (cons 'cfwm-role 'mat)
+                              (cons 'undecorated t)
+                              (cons 'no-accept-focus t)
+                              (cons 'no-focus-on-map t)
+                              (cons 'skip-taskbar t)
+                              (cons 'minibuffer nil)
+                              (cons 'cursor-type nil)
+                              (cons 'tab-bar-lines 0)
+                              (cons 'tab-line-lines 0)
+                              (cons 'menu-bar-lines 0)
+                              (cons 'tool-bar-lines 0)
+                              (cons 'vertical-scroll-bars nil)
+                              (cons 'horizontal-scroll-bars nil)
+                              (cons 'internal-border-width 0)
+                              (cons 'background-color (cfwm-surface--mat-colour parent)))))
+      (let ((buffer (get-buffer-create " *cfwm-mat*")))
+        (with-current-buffer buffer
+          (setq-local mode-line-format nil)
+          (setq-local header-line-format nil)
+          (setq-local cursor-type nil)
+          (setq-local truncate-lines t))
+        (set-window-buffer (frame-root-window frame) buffer)
+        (set-window-dedicated-p (frame-root-window frame) t))
+      (setq cfwm-surface--mats
+            (cons (cons parent frame) (assq-delete-all parent cfwm-surface--mats)))
+      ;; the panes were created before their desk, so put them back on top
+      (dolist (pane (cfwm-surface--frames))
+        (when (and (frame-live-p pane) (eq (frame-parent pane) parent))
+          (ignore-errors (raise-frame pane)))))
+    frame))
+
+(defun cfwm-surface--mat-fit (parent area)
+  "Make the mat of PARENT cover AREA, creating it when needed.
+AREA nil drops the mat: nothing is left for it to sit behind."
+  (if (null area)
+      (let ((frame (cdr (assq parent cfwm-surface--mats))))
+        (setq cfwm-surface--mats (assq-delete-all parent cfwm-surface--mats))
+        (when (frame-live-p frame) (ignore-errors (delete-frame frame t))))
+    (let ((frame (cfwm-surface--mat-frame parent))
+          (rect (list (nth 0 area) (nth 1 area) (nth 2 area) (nth 3 area))))
+      (childframe-wm-surface-move frame rect))))
 
 (defun childframe-wm-surface-refresh (frame)
   "Repaint FRAME's ETAF page, when it shows one.
@@ -132,8 +207,10 @@ the one piece of state the page does not have to be told twice."
                    (left . ,(nth 0 rect))
                    (top . ,(nth 1 rect))
                    (minibuffer . ,(or (cfwm-input-window parent) nil))
+                   ;; one pixel of border is the pane's outline; macOS maps
+                   ;; `internal-border-width' and `child-frame-border-width'
+                   ;; onto the same edge, and setting either to 0 draws none
                    (internal-border-width . 1)
-                   (child-frame-border-width . 1)
                    (tab-bar-lines . 0)
                    (tool-bar-lines . 0)
                    (menu-bar-lines . 0)
@@ -143,6 +220,7 @@ the one piece of state the page does not have to be told twice."
                    (top-visible . 24)
                    (bottom-visible . 24)
                    (keep-ratio . t)
+                   (cfwm-role . pane)
                    (title . ,(cfwm--window-title window))))
          (frame (make-frame (if (cfwm--window-keys window)
                                 params
@@ -524,17 +602,51 @@ commands keep their keys and change their meaning."
 
 (defun cfwm-surface--keep-single-window ()
   "Merge any extra window in a pane back into its only window.
-A command that reaches `split-window' without going through the remapped one
-would otherwise leave a window tree the layout cannot see."
-  (dolist (frame (cfwm-surface--frames))
-    (when (and (frame-live-p frame)
-               (cdr (window-list frame)))
-      (with-selected-frame frame
-        (ignore-errors (delete-other-windows (frame-root-window frame)))))))
+A command that reaches `split-window' without going through the remapped one,
+including one the user bound themselves, would leave a window tree the layout
+cannot see and a title row per window.  It stops at the first pane that is
+whole, so the common case costs one `window-list' per frame."
+  (catch 'done
+    (dolist (frame (cfwm-surface--frames))
+      (when (and (frame-live-p frame) (cdr (window-list frame)))
+        (with-selected-frame frame
+          (ignore-errors (delete-other-windows (frame-root-window frame))))
+        (throw 'done nil)))))
 
 (defun cfwm-surface--remember (controller)
   "Remember CONTROLLER as one this presenter draws."
   (cl-pushnew controller cfwm-surface--controllers))
+
+(defun cfwm-surface--orphan-frames ()
+  "Return frames this package made that no longer belong to anything.
+Reloading the library resets the variables that hold the input popup and the
+drag preview, and a pane closed by a failed presenter call leaves its frame
+behind.  Such a frame sits above the panes and takes the clicks meant for them,
+so it has to go."
+  (let* ((parents (delq nil (mapcar #'cfwm--controller-parent cfwm--controllers)))
+         (live (let (out)
+                 (dolist (controller cfwm--controllers)
+                   (dolist (id (cfwm--controller-stack controller))
+                     (let ((window (cfwm--window-record controller id)))
+                       (when window (push (cfwm--window-frame window) out)))))
+                 out))
+         (popup (and (boundp 'cfwm-input--popup) cfwm-input--popup))
+         (preview (and (boundp 'cfwm-drag--preview) cfwm-drag--preview))
+         (out nil))
+    (dolist (frame (frame-list))
+      (let ((role (frame-parameter frame 'cfwm-role))
+            (parent (frame-parent frame)))
+        (when (and (frame-live-p parent) (memq parent parents))
+          (pcase role
+            ('pane (unless (memq frame live) (push frame out)))
+            ('input (unless (eq frame popup) (push frame out)))
+            ('preview (unless (eq frame preview) (push frame out)))))))
+    out))
+
+(defun cfwm-surface--sweep ()
+  "Delete the orphan frames `cfwm-surface--orphan-frames' finds."
+  (dolist (frame (cfwm-surface--orphan-frames))
+    (ignore-errors (delete-frame frame t))))
 
 (defun cfwm-surface--prune ()
   "Close windows whose frame was deleted behind the controller's back.

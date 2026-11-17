@@ -154,7 +154,15 @@
 ;; Share of the width the master column takes in the `master' style (0.6).
 ;;
 ;; Variable: childframe-wm-tile-gap
-;; Pixels left free between two tiles, and around them (4).
+;; Visible width of the gutter between two panes and along the frame edges (8).
+;; Each pane paints half of it inside its own frame, so no gap is left open for
+;; the buffer behind the panes to show through.
+;;
+
+;; Function: childframe-wm-set-tile-gap (gap)
+;; Set the pane gap to GAP pixels for every controller and place the panes
+;; again.  Interactive use asks for the number.  Signals `childframe-wm-error'
+;; for a negative or non-integer value.  Returns GAP.
 ;;
 ;; Function: childframe-wm-set-layout (controller layout)
 ;; Switch CONTROLLER to LAYOUT, `floating' or `tile'.  Returns LAYOUT.  Tiling
@@ -307,7 +315,8 @@
 ;;;###autoload (autoload 'childframe-wm-mode "childframe-wm" nil t)
 ;; Global minor mode that installs `childframe-wm-mode-map'.  Its prefix `C-c w'
 ;; carries `f' open a file, `b' open a buffer, `n' the next window, `c' close the
-;; focused one, `m' minimize it and `r' restore a minimized window.
+;; focused one, `m' minimize it, `r' restore a minimized window, `L' the layout
+;; and `g' the gap between panes.
 ;;
 ;; Variable: childframe-wm-title-style
 ;; Which title-bar layout to draw: `auto' (default) derives it from the window
@@ -423,6 +432,11 @@
   name workspaces active presenter windows stack history parent layout serial
   tree tree-locked)
 
+(defvar cfwm--controllers nil
+  "Controllers created in this session.
+The gap is one setting for all of them, so changing it has to reach every
+controller that is currently drawing panes, not only the one in use.")
+
 (cl-defun childframe-wm-create (&key name (workspaces '(main)) (presenter 'frames))
   "Create a controller for floating windows."
   (let ((spaces workspaces))
@@ -446,6 +460,7 @@
      :tree nil
      :tree-locked nil
      :serial 0)))
+      (push controller cfwm--controllers)
       ;; the frame knows which controller draws on it, so the taskbar and the
       ;; focused commands find it without being told
       (let ((parent (cfwm--controller-parent controller)))
@@ -1022,8 +1037,12 @@ columns."
   :type 'float
   :group 'childframe-wm)
 
-(defcustom childframe-wm-tile-gap 4
-  "Pixels left free between two tiles, and around them."
+(defcustom childframe-wm-tile-gap 8
+  "Pixels of the parent frame visible between two panes and along its edges.
+The number is what a person sees, measured between pane contents: a pane's own
+Each pane paints half of it along its own edges, so the number is what a person
+sees and the frame behind the panes stays covered.  Change it while the window
+manager runs with `childframe-wm-set-tile-gap'."
   :type 'integer
   :group 'childframe-wm)
 
@@ -1063,18 +1082,21 @@ leaves both visible."
          (h (nth 3 area)))
     (pcase style
       ('columns
-       (let ((width (/ w count)))
-         (cl-loop for i below count
-                  collect (list (+ x (* i width)) y width h))))
+       (cl-loop for i below count
+                for x0 = (+ x (/ (* i w) count))
+                for x1 = (+ x (/ (* (1+ i) w) count))
+                collect (list x0 y (- x1 x0) h)))
       ('grid
        (let* ((cols (ceiling (sqrt count)))
-              (rows (ceiling (/ count (float cols))))
-              (cw (/ w cols))
-              (ch (/ h rows)))
+              (rows (ceiling (/ count (float cols)))))
          (cl-loop for i below count
-                  collect (list (+ x (* (mod i cols) cw))
-                                (+ y (* (/ i cols) ch))
-                                cw ch))))
+                  for col = (mod i cols)
+                  for row = (/ i cols)
+                  for x0 = (+ x (/ (* col w) cols))
+                  for x1 = (+ x (/ (* (1+ col) w) cols))
+                  for y0 = (+ y (/ (* row h) rows))
+                  for y1 = (+ y (/ (* (1+ row) h) rows))
+                  collect (list x0 y0 (- x1 x0) (- y1 y0)))))
       (_
        ;; master and stack
        (if (= count 1)
@@ -1099,35 +1121,6 @@ leaves both visible."
                                        (- h (* i stack-h)))
                                cell)))))))))
 
-(defun cfwm--tile-rects (controller windows)
-  "Return (ID . RECT) for WINDOWS of CONTROLLER under its layout.
-`childframe-wm-tile-gap' separates two neighbours only: the tiles touch the
-edges of the text area, because a margin there would show the buffer of the
-parent frame in the seam."
-  (let* ((area (cfwm--tile-area controller))
-         (gap childframe-wm-tile-gap)
-         (half (/ gap 2))
-         (left (nth 0 area))
-         (top (nth 1 area))
-         (right (+ left (nth 2 area)))
-         (bottom (+ top (nth 3 area)))
-         (cells (cfwm--split-area area (length windows) childframe-wm-tile-style)))
-    (cl-loop for window in windows
-             for cell in cells
-             for x = (nth 0 cell)
-             for y = (nth 1 cell)
-             for w = (nth 2 cell)
-             for h = (nth 3 cell)
-             for x1 = (+ x w)
-             for y1 = (+ y h)
-             collect (cons (cfwm--window-id window)
-                           (list (+ x (if (> x left) half 0))
-                                 (+ y (if (> y top) half 0))
-                                 (max 120 (- w (* 2 (if (and (> x left) (< x1 right)) half
-                                                      0))))
-                                 (max 80 (- h (* 2 (if (and (> y top) (< y1 bottom)) half
-                                                     0)))))))))
-
 (defun cfwm--visible-windows (controller)
   "Return the windows of CONTROLLER that are visible in the active workspace."
   (seq-filter (lambda (window)
@@ -1136,17 +1129,58 @@ parent frame in the seam."
                          (cfwm--controller-active controller))))
               (cfwm--stable-windows controller)))
 
-(defun cfwm--tree-rects (controller windows)
-  "Return (ID . RECT) for WINDOWS of CONTROLLER under its split tree.
-`childframe-wm-tile-gap' separates two neighbours, so a seam shows the parent
-frame's own surface instead of a doubled edge."
-  (let* ((area (cfwm--tile-area controller))
-         (gap childframe-wm-tile-gap)
-         (half (/ gap 2))
+(defun cfwm--inset (cells area)
+  "Return CELLS, which tile AREA, moved in so every seam and edge equals the gap.
+A seam is shared by two panes, so each gives up half of it less its own border;
+an edge belongs to one pane, which gives up the whole gap less that border.
+Computing both halves once keeps an odd gap odd instead of losing a pixel on
+every seam.  The gaps land on the mat, never on the frame behind the panes."
+  (let* ((border 1)
+         (inner (max 0 (- childframe-wm-tile-gap (* 2 border))))
+         (lo (/ inner 2))
+         (hi (- inner lo))
+         (outer (max 0 (- childframe-wm-tile-gap border)))
          (left (nth 0 area))
          (top (nth 1 area))
          (right (+ left (nth 2 area)))
-         (bottom (+ top (nth 3 area)))
+         (bottom (+ top (nth 3 area))))
+    (mapcar
+     (lambda (cell)
+       (let* ((x (nth 0 cell))
+              (y (nth 1 cell))
+              (w (nth 2 cell))
+              (h (nth 3 cell))
+              (x1 (+ x w))
+              (y1 (+ y h))
+              (xl (cond ((<= x left) outer) ((< x right) lo) (t 0)))
+              (xr (cond ((>= x1 right) outer) ((> x1 left) hi) (t 0)))
+              (yt (cond ((<= y top) outer) ((< y bottom) lo) (t 0)))
+              (yb (cond ((>= y1 bottom) outer) ((> y1 top) hi) (t 0))))
+         (list (+ x xl) (+ y yt)
+               (max 120 (- w xl xr))
+               (max 60 (- h yt yb)))))
+     cells)))
+
+(defun cfwm--tile-rects (controller windows)
+  "Return (ID . RECT) for WINDOWS of CONTROLLER under its layout.
+The rectangles tile the area with no space between them: every pane paints
+`childframe-wm-tile-gap' of its own surface along its edges, so the gutter is
+drawn rather than left open."
+  (let* ((area (cfwm--tile-area controller))
+         (cells (cfwm--inset
+                 (cfwm--split-area area (length windows) childframe-wm-tile-style)
+                 area)))
+    (cl-loop for window in windows
+             for cell in cells
+             collect (cons (cfwm--window-id window) cell))))
+
+(defun cfwm--tree-rects (controller windows)
+  "Return (ID . RECT) for WINDOWS of CONTROLLER under its split tree.
+The tree decides the proportions, and the panes paint the gutter, so a drop and
+a split share one set of seams."
+  (let* ((area (cfwm--tile-area controller))
+         (left (nth 0 area))
+         (top (nth 1 area))
          (ids (mapcar #'cfwm--window-id windows))
          (tree (progn
                  (setf (cfwm--controller-tree controller)
@@ -1155,34 +1189,48 @@ frame's own surface instead of a doubled edge."
                            (cfwm-tree--adjust (cfwm--controller-tree controller) ids)
                          (cfwm-tree--build ids)))
                  (cfwm--controller-tree controller)))
-         (cells (cfwm-tree--rects tree left top (nth 2 area) (nth 3 area))))
-    (cl-loop for cell in cells
-             collect
-             (let* ((id (nth 0 cell))
-                    (x (nth 1 cell))
-                    (y (nth 2 cell))
-                    (w (nth 3 cell))
-                    (h (nth 4 cell))
-                    (x1 (+ x w))
-                    (y1 (+ y h))
-                    ;; the seam between two panes is shared: each side that
-                    ;; touches another pane gives up half of it, and a side on
-                    ;; the frame's own edge gives up nothing.  Deciding this per
-                    ;; side is what keeps every seam the same width; asking
-                    ;; whether both sides have a neighbour made a seam 2px where
-                    ;; a pane sat against the frame edge and 4px elsewhere.
-                    (xl (if (> x left) half 0))
-                    (xr (if (< x1 right) half 0))
-                    (yt (if (> y top) half 0))
-                    (yb (if (< y1 bottom) half 0)))
-               (cons id (list (+ x xl) (+ y yt)
-                              (max 120 (- w xl xr))
-                              (max 80 (- h yt yb))))))))
+         (cells (cfwm--inset
+                 (mapcar (lambda (cell)
+                           (list (nth 1 cell) (nth 2 cell) (nth 3 cell) (nth 4 cell)))
+                         (cfwm-tree--rects tree left top
+                                           (nth 2 area) (nth 3 area)))
+                 area)))
+    (cl-loop for id in ids
+             for cell in cells
+             collect (cons id cell))))
+
+(defun childframe-wm-set-tile-gap (gap)
+  "Set the gutter between panes to GAP pixels and place them again.
+Each pane paints half of it, so the panes sit edge to edge and the frame behind
+them stays covered.  Passing 0 falls back to the smallest padding that still
+separates two panes.  Returns GAP."
+  (interactive (list (read-number "Pane gap in pixels: " childframe-wm-tile-gap)))
+  (unless (and (integerp gap) (>= gap 0))
+    (signal 'childframe-wm-error (list "gap must be a whole number of pixels" gap)))
+  (setq childframe-wm-tile-gap gap)
+  (dolist (controller cfwm--controllers)
+    (unless (eq (cfwm--controller-layout controller) 'floating)
+      (childframe-wm-retile controller)))
+  (message "窗格间隙 %d px" gap)
+  gap)
+
+(defun cfwm--present-mat (controller)
+  "Give CONTROLLER's panes the surface they sit on, or take it away.
+Only a presenter that draws real frames needs it, and only an arrangement of
+panes needs it: a floating window is a window on a desktop, a tiled pane is part
+of a panel grid whose gaps must show one deliberate colour."
+  (when (eq (cfwm--controller-presenter controller) 'frames)
+    (let* ((parent (cfwm--controller-parent controller))
+           (area (and (memq (cfwm--controller-layout controller) '(tile tree))
+                      (cfwm--visible-windows controller)
+                      (cfwm--usable-area controller))))
+      (cfwm-surface--mat-fit parent area))))
 
 (defun childframe-wm-retile (controller)
   "Recompute the geometry of CONTROLLER's windows under its layout.
 Does nothing while the layout is `floating'.  Returns the number of windows it
 placed."
+  (cfwm--present-mat controller)
   (when (memq (cfwm--controller-layout controller) '(tile tree))
     (let ((rects (if (eq (cfwm--controller-layout controller) 'tree)
                      (cfwm--tree-rects controller (cfwm--visible-windows controller))
@@ -1985,6 +2033,7 @@ The prefix stays armed afterwards, so the arrows can be held down."
   "w" #'childframe-wm-switch-workspace-interactively
   "M" #'childframe-wm-toggle-maximize-focused
   "L" #'childframe-wm-toggle-layout
+  "g" #'childframe-wm-set-tile-gap
   "x" #'childframe-wm-swap-master-focused
   "<left>" #'childframe-wm-nudge
   "<right>" #'childframe-wm-nudge

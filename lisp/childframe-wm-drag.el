@@ -154,6 +154,7 @@ being the bottom however far along the row the pointer happens to be."
 (defun cfwm-drag--preview-make (parent accent)
   "Return a translucent frame over PARENT tinted ACCENT."
   (let* ((frame (make-frame (list (cons 'parent-frame parent)
+                                  (cons 'cfwm-role 'preview)
                                   (cons 'undecorated t)
                                   (cons 'no-accept-focus t)
                                   (cons 'no-focus-on-map t)
@@ -173,12 +174,15 @@ being the bottom however far along the row the pointer happens to be."
       (setq-local mode-line-format nil)
       (setq-local header-line-format nil))
     (set-window-buffer root buffer)
-    (dolist (face '(default internal-border mode-line mode-line-inactive))
-      (ignore-errors (set-face-attribute face frame
-                                         :background accent :foreground accent
-                                         :box nil)))
-    (ignore-errors (set-face-attribute 'header-line frame
-                                       :background accent :foreground "black"))
+    ;; a theme without an accent leaves nothing to paint, and passing nil to a
+    ;; face attribute only produces a warning in *Messages*
+    (when (stringp accent)
+      (dolist (face '(default internal-border mode-line mode-line-inactive))
+        (ignore-errors (set-face-attribute face frame
+                                           :background accent :foreground accent
+                                           :box nil)))
+      (ignore-errors (set-face-attribute 'header-line frame
+                                         :background accent :foreground "black")))
     (set-frame-parameter frame 'alpha 0.38)
     frame))
 

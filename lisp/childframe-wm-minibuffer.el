@@ -86,6 +86,7 @@ destroyed for every prompt is what stalls the window server."
         (ignore-errors (delete-frame cfwm-input--popup t)))
       (setq cfwm-input--popup
             (make-frame (list (cons 'parent-frame parent)
+                              (cons 'cfwm-role 'input)
                               ;; a frame that exists only to hold the prompt:
                               ;; without this its root window shows whatever
                               ;; buffer the selected window happens to have, and
