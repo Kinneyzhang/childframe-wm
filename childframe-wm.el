@@ -1513,7 +1513,10 @@ on from there."
 The layout decides what a drag, a drop and a split do, so it has to be visible
 wherever the user is looking; the mode line is the one bar every frame shows."
   (let ((controller (cfwm--layout-controller)))
-    (if (and controller (cfwm--controller-window-list controller))
+    ;; the name is shown even with no pane open: the layout decides what the
+    ;; next drop or split will do, so "I am in floating" is worth reading before
+    ;; there is anything to drop
+    (if controller
         ;; plain text: a symbol glyph has no face in every font and renders as
         ;; a box, which reads as a broken indicator rather than a layout name
         (propertize (format " 布局 %s " (cfwm-layout-label
@@ -1528,15 +1531,20 @@ wherever the user is looking; the mode line is the one bar every frame shows."
   "The `global-mode-string' entry that shows the layout.")
 
 (defun cfwm-layout-indicator-on ()
-  "Show the layout in the mode line."
-  (unless (member cfwm--layout-mode-line-entry global-mode-string)
-    (setq global-mode-string
-          (append global-mode-string (list cfwm--layout-mode-line-entry)))))
+  "Show the layout in the mode line.
+The entry is compared by value rather than by identity: reloading the library
+makes a fresh one, and the old one is already in `global-mode-string', so an
+identity test would add a second copy of the same name."
+  (setq global-mode-string
+        (append (seq-remove (lambda (entry) (equal entry cfwm--layout-mode-line-entry))
+                            global-mode-string)
+                (list cfwm--layout-mode-line-entry))))
 
 (defun cfwm-layout-indicator-off ()
   "Stop showing the layout in the mode line."
   (setq global-mode-string
-        (delq cfwm--layout-mode-line-entry global-mode-string)))
+        (seq-remove (lambda (entry) (equal entry cfwm--layout-mode-line-entry))
+                    global-mode-string)))
 
 (defconst cfwm-layout-cycle '(tree tile floating)
   "The layouts a user can switch between, in the order the key walks them.")
