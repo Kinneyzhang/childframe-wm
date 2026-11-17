@@ -159,6 +159,31 @@
 ;; the buffer behind the panes to show through.
 ;;
 
+;; Function: childframe-wm-palette (&optional frame)
+;; Return the palette FRAME paints with, derived from its own theme.  The plist
+;; carries `:dark', `:canvas' (the desk panes sit on), `:surface' (a pane
+;; body), `:bar' (the title strip), `:line' (the outline), `:ink', `:ink-muted'
+;; (a label that is not the current one), `:chips' and `:accent'.  Every value
+;; is a #RRGGBB string, so an application drawing its own component on a pane
+;; can use the same colours instead of guessing them.
+;;
+;; Function: childframe-wm-palette-for (background foreground &optional accent)
+;; Return a palette for an explicit BACKGROUND and FOREGROUND, ignoring any
+;; frame.  Use it to paint a surface of your own in the same language.
+;;
+;; Function: childframe-wm-palette-contrast (one other)
+;; Return the WCAG contrast ratio of two colours, from 1 to 21.  The palette
+;; keeps each label at or above 4.5 and body text at or above 7, and this is
+;; the function that measures it.
+;;
+;; Function: childframe-wm-palette-chip (palette index)
+;; Return (COLOUR . INK) for chip INDEX of PALETTE, with the ink chosen to read
+;; on that chip in that palette.
+;;
+;; Function: childframe-wm-palette-chip-index (name count)
+;; Return the chip number a pane or tab NAME keeps among COUNT chips, so a
+;; colour stays with its name instead of moving when its neighbours change.
+;;
 ;; Function: childframe-wm-set-tile-gap (gap)
 ;; Set the pane gap to GAP pixels for every controller and place the panes
 ;; again.  Interactive use asks for the number.  Signals `childframe-wm-error'
@@ -421,6 +446,7 @@
 
 (require 'cl-lib)
 (require 'childframe-wm-record)
+(require 'childframe-wm-theme)
 (require 'childframe-wm-title)
 (require 'childframe-wm-surface)
 (require 'childframe-wm-present)

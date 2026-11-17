@@ -643,3 +643,29 @@ tile the area and the panes paint the gutter themselves."
             r (if (< (nth 0 a) (nth 0 b)) b a))
       (should (= 14 (- (nth 0 r) (+ (nth 0 l) (nth 2 l)))))
       (should (= 16 childframe-wm-tile-gap)))))
+
+
+(ert-deftest childframe-wm-palette-reads-in-both-themes ()
+  "The palette keeps its relationships in a light theme and in a dark one.
+Every role is derived from the theme's own background and foreground, so the
+panes have to lift off the desk, the outline has to be visible, the chips have
+to stay readable and the muted label has to remain legible in either palette."
+  (dolist (theme '(("light" "#ffffff" "#101010") ("dark" "#1e1e1e" "#dddddd")))
+    (cl-destructuring-bind (name background foreground) theme
+      (let* ((palette (childframe-wm-palette-for background foreground))
+             (surface (plist-get palette :surface))
+             (canvas (plist-get palette :canvas))
+             (bar (plist-get palette :bar))
+             (ink (plist-get palette :ink))
+             (muted (plist-get palette :ink-muted)))
+        (should (>= (childframe-wm-palette-contrast ink surface) 7.0))
+        (should (>= (childframe-wm-palette-contrast (plist-get palette :line) surface) 1.10))
+        (should (not (equal surface canvas)))
+        (should (>= (childframe-wm-palette-contrast muted bar) 4.5))
+        (dolist (chip (plist-get palette :chips))
+          (let ((chip-ink (cdr (childframe-wm-palette-chip palette
+                                                (cl-position chip
+                                                             (plist-get palette :chips))))))
+            (should (>= (childframe-wm-palette-contrast chip-ink chip) 4.5))))
+        (should (stringp (plist-get palette :accent)))
+        (cl-assert (stringp surface) nil "%s surface" name)))))

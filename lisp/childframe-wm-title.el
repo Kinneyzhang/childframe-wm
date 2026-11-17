@@ -20,6 +20,7 @@
 ;;; Code:
 
 (require 'cl-lib)
+(declare-function cfwm-surface--palette "childframe-wm-surface" (&optional frame))
 
 (declare-function childframe-wm-title-close "childframe-wm-surface" ())
 (declare-function childframe-wm-title-minimize "childframe-wm-surface" ())
@@ -41,35 +42,25 @@ title bar, which this module reports as `tty'."
           ('w32 'w32)
           (_ (if (eq system-type 'windows-nt) 'w32 'tty)))))))
 
-(defconst cfwm-title--blocks
-  '("#e0a33c" "#3f77b5" "#7d5aa6" "#3f8f6b" "#b5533f" "#8a7a3f")
-  "One colour per pane, so a row of panes reads as separate cells.")
+(declare-function childframe-wm-palette "childframe-wm-surface" (&optional frame))
+(declare-function childframe-wm-palette-chip "childframe-wm-theme" (palette index))
+(declare-function childframe-wm-palette-chip-index "childframe-wm-theme" (name count))
 
-(defun cfwm-title--block-colour (title)
-  "Return the block colour of a pane named TITLE.
-The index comes from the name, so a pane keeps its colour for as long as it
-keeps its name instead of changing when its neighbours move."
-  (nth (mod (cl-loop for char across title sum char) (length cfwm-title--blocks))
-       cfwm-title--blocks))
-
-(defun cfwm-title--ink (colour)
-  "Return black or white, whichever reads on COLOUR.
-The weighting is the eye's, so a bright amber takes black ink while a deeper
-blue or purple keeps white ink at the same nominal brightness."
-  (let ((rgb (ignore-errors (color-name-to-rgb colour))))
-    (if (and rgb (> (+ (* 0.299 (nth 0 rgb))
-                       (* 0.587 (nth 1 rgb))
-                       (* 0.114 (nth 2 rgb)))
-                    0.62))
-        "black"
-      "white")))
+(defun cfwm-title--block (title frame)
+  "Return (COLOUR . INK) for a tab named TITLE on FRAME.
+The colour comes from the frame's palette, so the same tab keeps its hue in a
+light theme and in a dark one while the chip itself stays readable."
+  (let* ((palette (cfwm-surface--palette frame))
+         (count (length (plist-get palette :chips))))
+    (childframe-wm-palette-chip palette (childframe-wm-palette-chip-index title count))))
 
 (defun cfwm-title--dim (colour &optional frame)
   "Return COLOUR mixed most of the way to FRAME's background.
 A tab that is not the one being shown keeps its own hue, just quieter, so the
 strip still says which tabs are there without competing with the active one."
   (let* ((frame (or frame (selected-frame)))
-         (background (or (ignore-errors (face-attribute 'default :background nil frame))
+         (background (or (ignore-errors (face-attribute 'header-line :background nil frame))
+                         (ignore-errors (face-attribute 'default :background nil frame))
                          "#202020"))
          (a (ignore-errors (color-name-to-rgb colour)))
          (b (ignore-errors (color-name-to-rgb background))))
@@ -175,26 +166,30 @@ one overlay string: a separate overlay cannot be placed between them.")
 (defconst cfwm-title--tab-width 20
   "Most characters one tab keeps before its name is truncated.")
 
-(defun cfwm-title--tab-label (tab)
+(defun cfwm-title--tab-label (tab &optional frame)
   "Return TAB's name on a block, in the ink that reads on it."
   (let* ((name (truncate-string-to-width
                 (cfwm--tab-title tab) cfwm-title--tab-width nil nil "\u2026"))
-         (colour (cfwm-title--block-colour (cfwm--tab-title tab))))
+         (block (cfwm-title--block (cfwm--tab-title tab) frame))
+         (colour (car block)))
     (propertize (format " %s " name)
                 'face (list :background colour
-                            :foreground (cfwm-title--ink colour)
+                            :foreground (cdr block)
                             :weight 'bold)
                 'cfwm-tab-id (cfwm--tab-id tab)
                 'local-map cfwm-title--tab-map
                 'help-echo "点一下切到这个标签；中键关掉它")))
 
 (defun cfwm-title--idle (label frame)
-  "Return LABEL painted as a tab that is not the one being shown."
+  "Return LABEL painted as a tab that is not the one being shown.
+The chip keeps its hue and loses its insistence, and the label takes the
+palette's muted ink so it stays readable on the title strip in either theme."
   (let* ((face (get-text-property 0 'face label))
-         (colour (plist-get face :background)))
+         (colour (plist-get face :background))
+         (palette (cfwm-surface--palette frame)))
     (propertize (substring-no-properties label)
                 'face (list :background (cfwm-title--dim colour frame)
-                            :foreground (plist-get face :foreground))
+                            :foreground (plist-get palette :ink-muted))
                 'cfwm-tab-id (get-text-property 0 'cfwm-tab-id label)
                 'local-map cfwm-title--tab-map
                 'help-echo "点一下切到这个标签；中键关掉它")))
@@ -207,17 +202,21 @@ because a tab that silently vanishes is worse than one that is summarised.
 
 The row stops one cell short of COLUMNS: the caller appends a newline, and a
 line whose last cell is filled wraps, which puts a blank row under every title."
-  (let* ((columns (max 1 (1- columns)))
+  (let* ((frame (or frame (window-frame window)))
+         (palette (cfwm-surface--palette frame))
+         (columns (max 1 (1- columns)))
          (tabs (cfwm--window-tabs window))
          (active (cfwm--window-active-tab window))
          (grip (propertize (concat cfwm-title--grip " ")
-                           'face (list :foreground (if focus "gray70" "gray40"))))
+                           'face (list :foreground (if focus
+                                                       (plist-get palette :ink)
+                                                     (plist-get palette :ink-muted)))))
          (budget (max 0 (- columns (string-width grip) 5)))
          (used 0)
          (shown nil)
          (hidden 0))
     (dolist (tab tabs)
-      (let* ((label (cfwm-title--tab-label tab))
+      (let* ((label (cfwm-title--tab-label tab frame))
              (width (string-width label)))
         (if (and (zerop hidden) (<= (+ used width) budget))
             (progn (push (cons (cfwm--tab-id tab) label) shown)
@@ -226,8 +225,8 @@ line whose last cell is filled wraps, which puts a blank row under every title."
     (let* ((cells (nreverse shown))
            (tail (when (> hidden 0)
                    (propertize (format " +%d " hidden)
-                               'face (list :background "gray30"
-                                           :foreground "gray80"))))
+                               'face (list :background (plist-get palette :bar)
+                                           :foreground (plist-get palette :ink-muted)))))
            (marker (and (consp cfwm-title--pending)
                         (eq (car cfwm-title--pending) frame)
                         (cdr cfwm-title--pending)))

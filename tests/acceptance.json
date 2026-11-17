@@ -221,6 +221,11 @@
    "name": "childframe-wm-gap-separates-panes-evenly",
    "file": "tests/childframe-wm-tests.el",
    "purpose": "The pane gap is one number and it is what separates two panes."
+  },
+  {
+   "name": "childframe-wm-palette-reads-in-both-themes",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Every palette role stays readable in a light and in a dark theme."
   }
  ]
 }

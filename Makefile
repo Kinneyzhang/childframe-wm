@@ -4,7 +4,7 @@ EMACS ?= emacs
 ETAF ?= $(HOME)/emacs-taf
 LOAD_PATH = -L . -L lisp -L tests \
 	-L $(ETAF)/etaf -L $(ETAF)/etaf-ui -L $(ETAF)/ebox -L $(ETAF)/ecss -L $(ETAF)/ekp
-SOURCES = childframe-wm.el lisp/childframe-wm-record.el lisp/childframe-wm-title.el lisp/childframe-wm-surface.el lisp/childframe-wm-present.el lisp/childframe-wm-tree.el lisp/childframe-wm-drag.el lisp/childframe-wm-minibuffer.el lisp/childframe-wm-dock.el tests/childframe-wm-tests.el
+SOURCES = childframe-wm.el lisp/childframe-wm-record.el lisp/childframe-wm-theme.el lisp/childframe-wm-title.el lisp/childframe-wm-surface.el lisp/childframe-wm-present.el lisp/childframe-wm-tree.el lisp/childframe-wm-drag.el lisp/childframe-wm-minibuffer.el lisp/childframe-wm-dock.el tests/childframe-wm-tests.el
 
 .PHONY: all compile load test acceptance check clean structure-check api-check setup-hooks
 

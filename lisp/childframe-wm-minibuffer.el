@@ -30,6 +30,10 @@
 
 (require 'cl-lib)
 
+(declare-function cfwm-surface--palette "childframe-wm-surface" (&optional frame))
+
+
+
 (declare-function cfwm--top-frame "childframe-wm" (&optional frame))
 
 (defcustom childframe-wm-input-width-share 0.5
@@ -102,30 +106,19 @@ destroyed for every prompt is what stalls the window server."
                               (cons 'child-frame-border-width 3)
                               (cons 'cursor-type 'box))))
       (setq cfwm-input--parent parent)
-      ;; the prompt has to read as a layer above the panes: one step lighter
-      ;; than the frame it covers, with an accent edge.  `face-attribute' can
-      ;; answer a 48-bit colour, so the shade is computed from `color-name-to-rgb'
-      ;; and written back as plain #RRGGBB.
-      (let* ((background (or (ignore-errors
-                               (face-attribute 'default :background nil parent))
-                             (frame-parameter parent 'background-color)
-                             "#303030"))
-             (rgb (ignore-errors (color-name-to-rgb background)))
-             (light (and rgb (> (apply #'+ rgb) 1.6)))
-             (lifted (if rgb
-                         (apply #'format "#%02x%02x%02x"
-                                (mapcar (lambda (channel)
-                                          (round (* 255 (min 1.0 (+ channel (if light -0.05 0.06))))))
-                                        rgb))
-                       background))
-             (edge (if light "#a8761f" "#e0a94a")))
-        (set-face-attribute 'default cfwm-input--popup :background lifted)
-        (set-face-attribute 'internal-border cfwm-input--popup :background edge)
-        (set-face-attribute 'child-frame-border cfwm-input--popup
-                            :background edge :foreground edge)
+      ;; the prompt reads as a layer above the panes: the palette's bar colour
+      ;; for the body and its accent for the edge, so it belongs to the same
+      ;; object in a light theme and in a dark one
+      (let* ((palette (cfwm-surface--palette parent))
+             (body (plist-get palette :surface))
+             (edge (plist-get palette :accent)))
+        (set-face-attribute 'default cfwm-input--popup
+                            :background body :foreground (plist-get palette :ink))
         (set-face-attribute 'internal-border cfwm-input--popup
                             :background edge :foreground edge)
-        (set-frame-parameter cfwm-input--popup 'background-color lifted))
+        (set-face-attribute 'child-frame-border cfwm-input--popup
+                            :background edge :foreground edge)
+        (set-frame-parameter cfwm-input--popup 'background-color body))
       (let ((geometry (cfwm-input--geometry parent)))
         (set-frame-position cfwm-input--popup (nth 0 geometry) (nth 1 geometry))
         (set-frame-size cfwm-input--popup (nth 2 geometry) (nth 3 geometry) t))
