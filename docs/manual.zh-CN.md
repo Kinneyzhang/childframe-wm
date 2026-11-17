@@ -392,6 +392,7 @@ minor mode 的键图，会让 `C-x` 前缀里只剩一个 `2`。
 | 报 `Wrong type argument: cfwm--window, nil` | 把别的控制器的窗格 id 传进来了 | 控制器和 id 一起传 |
 | 窗格还是上一套主题的颜色 | 换主题时钩子没跑到 | 开关一次主题就会重画；否则重开这个窗格 |
 | 一个窗格里出现两行标题 | 绕过了合并守卫 | 守卫挂在每个窗格缓冲区的 `post-command-hook` 上，确认 `cfwm-surface--pane-mode` 是开着的 |
+| 回显区一直报 `Wrong type argument: cfwm--window, nil` | 重载后旧窗格的 frame 还在，记录已经没了 | 已修：窗格的标题行遇到没有记录的 frame 就不画，窗格在自己缓冲区的下一条命令里自动退场并关掉那块 frame |
 | 提示出现在主 frame | 窗格比浮层早建，或浮层 frame 被删了 | 重开这个窗格：交接只发生在建 frame 时 |
 | 缝里露出文字 | 垫层 frame 被删了（reload 会重置它） | 任何一次重排都会重建；`C-c w g` 也能触发 |
 | `C-c w g` 不接受这个值 | 缝宽必须是整数像素 | 给整数 |

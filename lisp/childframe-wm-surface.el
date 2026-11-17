@@ -302,33 +302,41 @@ The row is buffer content shown through an overlay rather than a header line:
 a header line is the window system's, and on macOS a press there never reached
 the drag command, while buffer text properties always do."
   (let* ((buffer (window-buffer root))
+         ;; a frame can outlive the record that described it: a reload makes a
+         ;; fresh controller while the frames of the old one are still on the
+         ;; screen.  Such a frame has no tabs to draw, and asking for them would
+         ;; signal on every command that repaints the row
+         (record (cfwm--window-record (frame-parameter frame 'cfwm-controller)
+                                      (frame-parameter frame 'cfwm-window-id)))
          ;; the drawn row carries its own newline so the last cell of the line
          ;; is part of the bar; the plain title fallback still needs one
-         (text (if (eq style 'tty)
-                   (concat title "\n")
-                 (cfwm-title-string (cfwm--window-record
-                                     (frame-parameter frame 'cfwm-controller)
-                                     (frame-parameter frame 'cfwm-window-id))
-                                    (window-body-width root)
-                                    focus frame))))
+         (text (cond ((and record (eq style 'tty)) (concat title "\n"))
+                     (record (cfwm-title-string record (window-body-width root)
+                                                focus frame))
+                     ((eq style 'tty) (concat title "\n"))
+                     (t nil))))
     (with-current-buffer buffer
-      (unless (overlayp cfwm-surface--title-overlay)
-        (setq cfwm-surface--title-overlay
-              (make-overlay (point-min)
-                            (if (> (point-max) (point-min))
-                                (1+ (point-min))
-                              (point-min))
-                            buffer)))
-      ;; the row is rebuilt whenever anything asks, and the selected frame
-      ;; follows the pointer across panes, so the redraw is skipped unless the
-      ;; text actually changed: a forced update per ask repaints the pane for
-      ;; nothing and reads as a flicker under the pointer.
-      ;; the comparison includes text properties: `equal' on strings compares
-      ;; characters only, so a change of colour alone would be skipped
-      (unless (equal-including-properties
-               text (overlay-get cfwm-surface--title-overlay 'before-string))
-        (overlay-put cfwm-surface--title-overlay 'before-string text)
-        (force-window-update root)))))
+      (if (null text)
+          (when (overlayp cfwm-surface--title-overlay)
+            (delete-overlay cfwm-surface--title-overlay)
+            (setq cfwm-surface--title-overlay nil))
+        (unless (overlayp cfwm-surface--title-overlay)
+          (setq cfwm-surface--title-overlay
+                (make-overlay (point-min)
+                              (if (> (point-max) (point-min))
+                                  (1+ (point-min))
+                                (point-min))
+                              buffer)))
+        ;; the row is rebuilt whenever anything asks, and the selected frame
+        ;; follows the pointer across panes, so the redraw is skipped unless the
+        ;; text actually changed: a forced update per ask repaints the pane for
+        ;; nothing and reads as a flicker under the pointer.
+        ;; the comparison includes text properties: `equal' on strings compares
+        ;; characters only, so a change of colour alone would be skipped
+        (unless (equal-including-properties
+                 text (overlay-get cfwm-surface--title-overlay 'before-string))
+          (overlay-put cfwm-surface--title-overlay 'before-string text)
+          (force-window-update root))))))
 
 (defun cfwm-surface--title-bar (&optional frame)
   "Rebuild FRAME's header line from its title and width.
@@ -553,8 +561,30 @@ commands keep their keys and change their meaning."
   ;; in one pane, and the row would be drawn once per window; the guard runs
   ;; after every command in a pane buffer and costs one `window-list'
   (if cfwm-surface--pane-mode
-      (add-hook 'post-command-hook #'cfwm-surface--keep-single-window nil t)
+      (progn
+        (add-hook 'post-command-hook #'cfwm-surface--retire-if-stale nil t)
+        (add-hook 'post-command-hook #'cfwm-surface--keep-single-window nil t))
+    (remove-hook 'post-command-hook #'cfwm-surface--retire-if-stale t)
     (remove-hook 'post-command-hook #'cfwm-surface--keep-single-window t)))
+
+(defun cfwm-surface--retire-if-stale ()
+  "Turn a pane off when the record that described it is gone.
+A reload builds a fresh controller while the frames of the old one are still on
+the screen; such a buffer would keep answering pane keys that can no longer be
+carried out.  The pane's frame goes with it, because nothing else can close it.
+This runs from the pane buffer's own `post-command-hook', so it costs one hash
+lookup per command in a pane."
+  (when (boundp 'cfwm-surface--controller)
+    (let ((controller cfwm-surface--controller)
+          (id cfwm-surface--pane-id))
+      (when (and controller id
+                 (not (cfwm--window-record controller id)))
+        (let ((frame (selected-frame)))
+          (cfwm-surface--pane-mode -1)
+          (setq cfwm-surface--controller nil
+                cfwm-surface--pane-id nil)
+          (when (and (frame-live-p frame) (frame-parent frame))
+            (ignore-errors (delete-frame frame t))))))))
 
 (defun cfwm-surface--keep-single-window ()
   "Merge any extra window in a pane back into its only window.
@@ -640,7 +670,14 @@ nothing at all until the selected frame is actually a different one."
         ;; child frame changes the selection, which runs this hook again.  Only
         ;; the row of the pane that took the keyboard is repainted.
         (when (frame-parameter selected 'cfwm-window-id)
-          (cfwm-surface--title-bar selected))))))
+          ;; a pane whose record is gone, after a reload or a failed presenter
+          ;; call, has nothing left to draw and nothing that can close it, so it
+          ;; is closed here rather than left covering the frame it sits on
+          (if (cfwm--window-record (frame-parameter selected 'cfwm-controller)
+                                   (frame-parameter selected 'cfwm-window-id))
+              (cfwm-surface--title-bar selected)
+            (ignore-errors (delete-frame selected t))
+            (setq cfwm-surface--painted-selection nil)))))))
 
 (defun cfwm-surface--start-tracking ()
   "Watch the selected frame while any window is open."

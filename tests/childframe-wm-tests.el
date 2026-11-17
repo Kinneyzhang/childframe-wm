@@ -778,3 +778,21 @@ contents that come back in their neighbours' places."
                                (sort (copy-sequence restored)
                                      (lambda (one other) (string< (car one) (car other))))))))))
       (set-frame-size (selected-frame) (car size) (cdr size)))))
+
+(ert-deftest childframe-wm-a-pane-without-a-record-does-nothing ()
+  "A command aimed at a pane that is gone answers, it does not crash.
+A reload builds a fresh controller while the frames of the old one are still on
+screen, so a command can name a window the controller no longer knows.  The
+answer has to be the package's own error, not a signal from inside a record
+accessor, and the calls that only report a state say nil."
+  (let* ((controller (cfwm-tests--controller))
+         (buffer (cfwm-tests--buffer "*gone*"))
+         (id (childframe-wm-open controller :buffer buffer :title "gone")))
+    (ignore id)
+    (childframe-wm-close controller id)
+    (should (null (childframe-wm-close controller id)))
+    (should (null (childframe-wm-minimize controller id)))
+    (dolist (call (list (lambda () (childframe-wm-focus controller id))
+                        (lambda () (childframe-wm-maximize controller id))
+                        (lambda () (childframe-wm-move controller id 1 1))))
+      (should-error (funcall call) :type 'childframe-wm-error))))

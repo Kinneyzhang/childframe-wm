@@ -422,6 +422,7 @@ touches a frame, which is how the test suite runs:
 | `Wrong type argument: cfwm--window, nil` | a command was given a pane id from another controller | pass the controller and the id together |
 | a pane shows the previous theme's colours | the theme was changed without the hooks running | `(puthash ... )` is not needed: enabling or disabling a theme repaints; otherwise reopen the pane |
 | two title rows in one pane | something bypassed the merge guard | it runs on `post-command-hook` in every pane buffer; check that `cfwm-surface--pane-mode` is on |
+| `Wrong type argument: cfwm--window, nil` after a reload | the old panes' frames outlived the records a new controller made | fixed: a title row for a frame with no record draws nothing, and such a pane retires itself and its frame on its next command |
 | the prompt appears in the parent frame | the pane predates the popup, or the popup frame was deleted | reopen the pane; the handover happens at frame creation |
 | seams show text from behind | the mat frame was deleted (a reload resets it) | any retile recreates it; `C-c w g` forces one |
 | `C-c w g` refuses a value | gap must be a whole number of pixels | pass an integer |

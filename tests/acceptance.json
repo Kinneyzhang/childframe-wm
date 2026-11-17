@@ -236,6 +236,11 @@
    "name": "childframe-wm-restore-keeps-each-pane-in-its-place",
    "file": "tests/childframe-wm-tests.el",
    "purpose": "Restoring a tree puts every pane back in its own place."
+  },
+  {
+   "name": "childframe-wm-a-pane-without-a-record-does-nothing",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "A command aimed at a pane that no longer exists signals childframe-wm-error."
   }
  ]
 }
