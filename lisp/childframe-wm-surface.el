@@ -18,6 +18,7 @@
 (require 'color)
 (require 'childframe-wm-record)
 (require 'childframe-wm-title)
+(require 'childframe-wm-minibuffer)
 (require 'childframe-wm-drag)
 
 (declare-function childframe-wm-split-below "childframe-wm" ())
@@ -120,13 +121,14 @@ the one piece of state the page does not have to be told twice."
   "Create the frame for WINDOW of CONTROLLER and return it."
   (unless (childframe-wm-surface-supported-p)
     (signal 'childframe-wm-error (list "this display cannot show child frames")))
+  (childframe-wm-input-enable)
   (let* ((parent (or (cfwm--controller-parent controller) (selected-frame)))
          (rect (cfwm--window-rect window))
          (params `((parent-frame . ,parent)
                    (undecorated . t)
                    (left . ,(nth 0 rect))
                    (top . ,(nth 1 rect))
-                   (minibuffer . nil)
+                   (minibuffer . ,(or (cfwm-input-window parent) nil))
                    (internal-border-width . 1)
                    (child-frame-border-width . 1)
                    (tab-bar-lines . 0)

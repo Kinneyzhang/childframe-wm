@@ -161,6 +161,22 @@
 ;; places the windows immediately; leaving it keeps the last tiled geometry.
 ;; Signals `childframe-wm-error' for an unknown layout.
 ;;
+;; Function: childframe-wm-tree-drop (controller dragged target side)
+;; Put DRAGGED on SIDE of TARGET and lay the panes out again.  SIDE is `left',
+;; `right', `top' or `bottom' and names the half DRAGGED takes; TARGET keeps the
+;; other.  Returns the new tree, or nil when the drop cannot be placed.  This is
+;; what a drag calls on release, and what a caller uses to arrange panes from
+;; Lisp.
+;;
+;; Function: childframe-wm-split (controller id side)
+;; Split pane ID along SIDE, showing the same buffer in both halves.  SIDE names
+;; where the new pane goes.  Returns the new pane's id.  Signals
+;; `childframe-wm-error' for an unknown id.
+;;
+;; Function: childframe-wm-undo ()
+;; Put the layout back the way it was before the last change.  Signals a
+;; `user-error' when there is nothing to undo.
+;;
 ;; Function: childframe-wm-retile (controller)
 ;; Recompute the geometry under the current layout and return how many windows
 ;; were placed.  Does nothing while the layout is `floating'.
