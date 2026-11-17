@@ -109,24 +109,23 @@ frame and a dark one each get a tint that stays visible on it."
 
 (defun cfwm-drag--half-at (window x y)
   "Return which half of WINDOW the pixel position X Y is over.
-X and Y are pixels from the frame's own top left corner, the space a position
-event reports.  The outer third of each axis takes that side, so all four halves
-are equally easy to reach; a pointer in the middle third of both falls back to
-the axis it sits furthest off centre on.  Ranking the raw distance to each edge
-instead made the top and bottom win every tie and left the sides unreachable."
+X and Y are pixels from the frame's own top left corner.  The axis the pointer
+sits further off centre on decides which pair of halves is in play, and the
+outer third of that axis takes the side: aiming at the bottom of a pane keeps
+being the bottom however far along the row the pointer happens to be."
   (let* ((frame (window-frame window))
          (width (max 1 (frame-pixel-width frame)))
          (height (max 1 (frame-pixel-height frame)))
          (rx (/ (float x) width))
          (ry (/ (float y) height))
-         (third (/ 1.0 3)))
+         (ax (abs (- rx 0.5)))
+         (ay (abs (- ry 0.5))))
     (cond
-     ((< rx third) 'left)
-     ((> rx (- 1 third)) 'right)
-     ((< ry third) 'top)
-     ((> ry (- 1 third)) 'bottom)
-     ((< (abs (- ry 0.5)) (abs (- rx 0.5)))
-      (if (< rx 0.5) 'left 'right))
+     ((and (> ax ay) (< rx (/ 1.0 3))) 'left)
+     ((and (> ax ay) (> rx (/ 2.0 3))) 'right)
+     ((< ry (/ 1.0 3)) 'top)
+     ((> ry (/ 2.0 3)) 'bottom)
+     ((> ax ay) (if (< rx 0.5) 'left 'right))
      (t (if (< ry 0.5) 'top 'bottom)))))
 
 ;;;; The preview frame
@@ -241,6 +240,22 @@ the drag that made it, however that drag ends."
                      (frame-parameter frame 'cfwm-window-id)))
               (frame-list)))
 
+(defun cfwm-drag--pointer-pane ()
+  "Return (CONTROLLER ID WINDOW SIDE) for the pane under the pointer, or nil.
+`mouse-pixel-position' reports the frame the pointer is over and the position
+inside that frame, not a screen position, so the frame's own origin is added
+back before the panes are scanned.  The frame it names can trail the pointer by
+one sample while it crosses child frames; that costs one poll interval, where
+subtracting an origin from an already frame-relative position would put the
+pointer in the wrong pane."
+  (let* ((reading (mouse-pixel-position))
+         (frame (car reading))
+         (x (cadr reading))
+         (y (cddr reading)))
+    (when (and (framep frame) (numberp x) (numberp y))
+      (let ((origin (frame-position frame)))
+        (cfwm-drag--pane-at (+ (car origin) x) (+ (cdr origin) y))))))
+
 (defun cfwm-drag--pane-at (x y)
   "Return (CONTROLLER ID WINDOW SIDE) for the pane holding screen pixels X Y.
 The panes are scanned here rather than asking the pointer which frame it is
@@ -279,10 +294,7 @@ guard against dragging a pane onto itself pass."
   "Show the preview for the half under the pointer, naming DRAGGED.
 Motion events stop at a child frame's border, so the pointer's position is read
 directly and the pane under it is found by scanning the panes."
-  (let* ((position (mouse-pixel-position))
-         (x (cadr position))
-         (y (cddr position))
-         (pane (and (numberp x) (numberp y) (cfwm-drag--pane-at x y))))
+  (let ((pane (cfwm-drag--pointer-pane)))
     (cond
      ((null pane)
       (cfwm-drag--preview-hide)
@@ -298,10 +310,7 @@ directly and the pane under it is found by scanning the panes."
 
 (defun cfwm-drag--release (dragged)
   "Split the pane the drag was over, putting DRAGGED on its half."
-  (let* ((position (mouse-pixel-position))
-         (x (cadr position))
-         (y (cddr position))
-         (here (and (numberp x) (numberp y) (cfwm-drag--pane-at x y)))
+  (let* ((here (cfwm-drag--pointer-pane))
          (target (if (and here (not (cfwm-drag--same-pane (nth 1 here) dragged)))
                      here
                    cfwm-drag--hover)))

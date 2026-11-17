@@ -726,7 +726,8 @@ frame's own surface instead of a doubled edge."
          (ids (mapcar #'cfwm--window-id windows))
          (tree (progn
                  (setf (cfwm--controller-tree controller)
-                       (if (cfwm--controller-tree-locked controller)
+                       (if (and (cfwm--controller-tree-locked controller)
+                                (cfwm--controller-tree controller))
                            (cfwm-tree--adjust (cfwm--controller-tree controller) ids)
                          (cfwm-tree--build ids)))
                  (cfwm--controller-tree controller)))
@@ -790,7 +791,11 @@ on from there."
     (signal 'childframe-wm-error (list "unknown layout" layout)))
   (setf (cfwm--controller-layout controller) layout)
   (when (eq layout 'tree)
-    (setf (cfwm--controller-tree controller) nil))
+    ;; asking for the tree layout again is how a user gets a clean, balanced
+    ;; arrangement back; keeping the lock would rebuild the arrangement they
+    ;; are asking to be rid of
+    (setf (cfwm--controller-tree controller) nil
+          (cfwm--controller-tree-locked controller) nil))
   (childframe-wm-retile controller)
   (cfwm--refresh-dock)
   layout)
