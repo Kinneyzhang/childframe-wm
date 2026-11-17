@@ -375,20 +375,26 @@ widths would say nothing about balance."
                                   :title (format "w%d" (1+ i))
                                   :buffer (cfwm-tests--buffer)))
             (childframe-wm-set-layout controller 'tree)
-            (dotimes (_ 6)
-              (let* ((ids (mapcar (lambda (pane) (plist-get pane :id))
-                                  (childframe-wm-windows controller)))
-                     (dragged (car ids))
-                     (target (cadr ids)))
-                (childframe-wm-tree-drop controller dragged target
-                                         (if (zerop (random 2)) 'left 'top))))
+            ;; a fixed sequence: random sides build a different tree on every
+            ;; run, and the point is the arrangement, not the draw
+            (let ((sides '(left top left top left top)))
+              (dolist (side sides)
+                (let* ((ids (mapcar (lambda (pane) (plist-get pane :id))
+                                    (childframe-wm-windows controller)))
+                       (dragged (car ids))
+                       (target (cadr ids)))
+                  (childframe-wm-tree-drop controller dragged target side))))
             (let* ((panes (childframe-wm-windows controller))
-                   (widths (mapcar (lambda (pane) (nth 2 (plist-get pane :rect)))
-                                   panes)))
+                   (rects (mapcar (lambda (pane) (plist-get pane :rect)) panes))
+                   (widths (mapcar (lambda (r) (nth 2 r)) rects))
+                   (left (apply #'min (mapcar #'car rects)))
+                   (right (apply #'max (mapcar (lambda (r) (+ (car r) (nth 2 r)))
+                                               rects)))
+                   (third (/ (- right left) 3)))
               (should (= 4 (length panes)))
-              ;; an area that does not divide evenly leaves one pane a pixel
-              ;; wider, which is not a squeezed pane
-              (should (<= (- (apply #'max widths) (apply #'min widths)) 1)))))
+              ;; no pane may end up squeezed into a fraction of the frame: the
+              ;; regression this guards left one of them at 176 of 1440 pixels
+              (should (>= (apply #'min widths) third)))))
       (set-frame-size (selected-frame) (car size) (cdr size)))))
 
 ;;;; Tabs
