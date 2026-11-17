@@ -31,6 +31,9 @@
 (declare-function childframe-wm-focus-right "childframe-wm" ())
 (declare-function childframe-wm-focus-up "childframe-wm" ())
 (declare-function childframe-wm-focus-down "childframe-wm" ())
+(declare-function childframe-wm-tab-new "childframe-wm" ())
+(declare-function childframe-wm-tab-close-focused "childframe-wm" ())
+(declare-function childframe-wm-tab-next-focused "childframe-wm" (&optional n))
 (declare-function etaf-mount "etaf" (buffer-or-name view &optional options))
 (declare-function etaf-runtime-for-buffer "etaf" (buffer-or-name))
 (declare-function etaf-runtime-refit "etaf" (runtime viewport-width &optional viewport-height))
@@ -488,6 +491,15 @@ when its first window opens to notice later that one of its frames vanished.")
     (define-key map [remap windmove-right] #'childframe-wm-focus-right)
     (define-key map [remap windmove-up] #'childframe-wm-focus-up)
     (define-key map [remap windmove-down] #'childframe-wm-focus-down)
+    ;; the tab commands a user already knows answer with the pane's own strip.
+    ;; The names are the ones `C-x t' binds: `tab-new', not `tab-bar-new-tab'
+    (define-key map [remap tab-new] #'childframe-wm-tab-new)
+    (define-key map [remap tab-close] #'childframe-wm-tab-close-focused)
+    (define-key map [remap tab-next] #'childframe-wm-tab-next-focused)
+    (define-key map [remap tab-previous]
+                (lambda () (interactive) (childframe-wm-tab-next-focused -1)))
+    (define-key map [remap tab-bar-new-tab] #'childframe-wm-tab-new)
+    (define-key map [remap tab-bar-close-tab] #'childframe-wm-tab-close-focused)
     map)
   "Key map that answers window commands with pane commands inside a pane.")
 

@@ -177,6 +177,13 @@
 ;; Add NAME to CONTROLLER's workspaces when it is new, then switch to it.
 ;; Returns NAME.  Signals `childframe-wm-error' when NAME is not a symbol.
 ;;
+;; Function: childframe-wm-tab-new ()
+;; Add a tab to the focused pane showing the buffer it already shows, the way
+;; `tab-new' does for a frame.  Returns the new tab.
+;;
+;; Function: childframe-wm-tab-new-buffer ()
+;; Ask for a buffer and show it as a new tab of the focused pane.
+;;
 ;; Function: childframe-wm-tab-add (controller id buffer &optional title)
 ;; Show BUFFER as a new tab of pane ID and make it the active one.  Returns the
 ;; tab.  Signals `childframe-wm-error' for an unknown pane or a dead buffer.
@@ -568,6 +575,21 @@ should do."
         buffer))))
 
 (defun childframe-wm-tab-new ()
+  "Add a tab to the focused pane showing what it shows now.
+This is what `tab-new' does for a frame, and a pane answers the same key the
+same way: a second view of the same buffer, not a prompt."
+  (interactive)
+  (let* ((controller (cfwm--active-controller))
+         (id (cfwm--current-pane controller))
+         (window (and id (cfwm--window-record controller id)))
+         (tab (and window (cfwm--window-active window)))
+         (buffer (and tab (cfwm--tab-buffer tab))))
+    (if (and id (buffer-live-p buffer))
+        (childframe-wm-tab-add controller id buffer
+                               (cfwm--tab-title tab))
+      (user-error "No pane to add a tab to"))))
+
+(defun childframe-wm-tab-new-buffer ()
   "Ask for a buffer and show it as a new tab of the focused pane."
   (interactive)
   (let* ((controller (cfwm--active-controller))
@@ -1643,7 +1665,7 @@ The prefix stays armed afterwards, so the arrows can be held down."
   "l" #'childframe-wm-focus-right
   "2" #'childframe-wm-split-below
   "3" #'childframe-wm-split-right
-  "t" #'childframe-wm-tab-new
+  "t" #'childframe-wm-tab-new-buffer
   "T" #'childframe-wm-tab-close-focused
   "V" #'childframe-wm-move-focused-to-workspace
   "]" #'childframe-wm-tab-next-focused
