@@ -42,8 +42,13 @@
 (declare-function childframe-wm-close "childframe-wm" (controller id))
 (declare-function cfwm--visible-windows "childframe-wm" (controller))
 (declare-function childframe-wm-tab-select "childframe-wm" (controller id tab-id))
+(declare-function childframe-wm-tab-move "childframe-wm"
+                  (from-controller from-id tab-id to-controller to-id index))
 (declare-function cfwm--controller-tree "childframe-wm" (controller))
 (declare-function cfwm--controller-tree-locked "childframe-wm" (controller))
+(declare-function cfwm--controller-layout "childframe-wm" (controller))
+(declare-function cfwm--window-rect "childframe-wm-record" (window))
+(declare-function childframe-wm-retile "childframe-wm" (controller))
 (declare-function childframe-wm-retile "childframe-wm" (controller))
 (declare-function childframe-wm-tree-drop "childframe-wm" (controller dragged target side))
 
@@ -349,6 +354,40 @@ that arrive are only inspected for the release that ends the drag."
                     (and (numberp event) (memq event (list 27 7))))
             (setq finished t)))))))
 
+(defun cfwm-drag--move-loop (window)
+  "Move WINDOW's frame with the pointer until the drag ends.
+The floating layout places panes where the user put them, so a grip drag there
+slides the pane instead of splitting one: the same gesture has to do what the
+current layout can honour."
+  (let* ((frame (window-frame window))
+         (grab (mouse-pixel-position))
+         (gx (or (cadr grab) 0))
+         (gy (or (cddr grab) 0))
+         (start (float-time))
+         (finished nil))
+    (while (and (not finished) (< (- (float-time) start) cfwm-drag--timeout))
+      (sit-for cfwm-drag--poll-interval)
+      (let* ((reading (mouse-pixel-position))
+             (at (car reading))
+             (x (cadr reading))
+             (y (cddr reading)))
+        (when (and (framep at) (numberp x) (numberp y))
+          (let* ((origin (frame-position at))
+                 (left (- (+ (car origin) x) gx))
+                 (top (- (+ (cdr origin) y) gy)))
+            (set-frame-position frame left top)
+            (setf (cfwm--window-rect window)
+                  (list left top
+                        (frame-pixel-width frame)
+                        (frame-pixel-height frame))))))
+      (when (input-pending-p)
+        (let ((event (read-event)))
+          (when (or (and (consp event)
+                         (memq (car event) '(mouse-1 drag-mouse-1 mouse-2 mouse-3)))
+                    (and (numberp event) (memq event (list 27 7))))
+            (setq finished t)))))
+    (cfwm--window-id window)))
+
 (defun cfwm-drag-pane (event)
   "Drag the pane whose title EVENT pressed, and split the half it lands on."
   (interactive "e")
@@ -362,7 +401,11 @@ that arrive are only inspected for the release that ends the drag."
     (when (and pane (not cfwm-drag--active))
       (setq cfwm-drag--active t)
       (unwind-protect
-          (progn
+          (if (eq (cfwm--controller-layout
+                   (frame-parameter (selected-frame) 'cfwm-controller))
+                  'floating)
+              ;; floating: slide the pane, there is no arrangement to split
+              (cfwm-drag--move-loop (frame-root-window (window-frame window)))
             (cfwm-drag--loop (cdr pane))
             (cfwm-drag--release (cdr pane)))
         (cfwm-drag--forget))
@@ -404,31 +447,6 @@ precise target and the body is the forgiving one."
             (let ((hit (cfwm-title--tab-at window dx)))
               (list :tabs controller id (if hit (cdr hit) 99)))
           (list :content controller id (cfwm-drag--half-at window dx dy)))))))
-
-(defun cfwm-drag--tab-move (from-controller from-pane tab to-controller to-pane index)
-  "Move TAB from one pane to INDEX of another pane's strip.
-The tab leaves the source pane; when that was its last tab the pane closes,
-which is what moving the only thing a pane shows has to mean."
-  (let* ((source (cfwm--window-record from-controller from-pane))
-         (target (cfwm--window-record to-controller to-pane))
-         (record (and source (cfwm--window-tab source tab))))
-    (when (and record target (not (and (eq from-pane to-pane) (eq from-controller to-controller))))
-      (let ((tabs (cfwm--window-tabs target))
-            (index (min index (length (cfwm--window-tabs target)))))
-        (unless (cdr (cfwm--window-tabs source))
-          (user-error "A pane keeps at least one tab"))
-        (cfwm--tab-remove source tab)
-        (setf (cfwm--window-tabs target)
-              (append (cl-subseq tabs 0 index) (list record)
-                      (cl-subseq tabs index))
-              (cfwm--window-active-tab target) tab
-              (cfwm--window-title target) (cfwm--tab-title record))
-        (cfwm--tab-show target)
-        (when (= 1 (length (cfwm--window-tabs source)))
-          (ignore-errors (childframe-wm-close from-controller from-pane)))
-        (cfwm--tab-show source)
-        (childframe-wm-retile to-controller)
-        t))))
 
 (defun cfwm-drag--tab-split (controller pane tab side)
   "Move TAB out of PANE and show it in a new pane on SIDE of PANE."
@@ -500,8 +518,8 @@ rather than a click, which is how one press can do both."
              ;; a press that did not travel is a click: switch to that tab
              ((not moved) (childframe-wm-tab-select controller pane tab))
              ((eq (car-safe target) :tabs)
-              (cfwm-drag--tab-move controller pane tab
-                                   (nth 1 target) (nth 2 target) (nth 3 target)))
+              (childframe-wm-tab-move controller pane tab
+                                      (nth 1 target) (nth 2 target) (nth 3 target)))
              ((eq (car-safe target) :content)
               (cfwm-drag--tab-split controller pane tab (nth 3 target)))
              (t nil)))

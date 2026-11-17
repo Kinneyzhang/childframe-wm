@@ -195,6 +195,11 @@
 ;; Move N tabs forward in pane ID, backward when N is negative.  The movement
 ;; wraps.
 ;;
+;; Function: childframe-wm-tab-move (from-controller from-id tab-id
+;;                                    to-controller to-id index)
+;; Move tab TAB-ID of pane FROM-ID into pane TO-ID at INDEX.  Returns the tab.
+;; A pane left with no tab closes.
+;;
 ;; Function: childframe-wm-tab-close (controller id &optional tab-id)
 ;; Close TAB-ID of pane ID, or the active one.  Closing the last tab closes the
 ;; pane, because a pane with nothing to show has no reason to stay.
@@ -212,6 +217,22 @@
 ;; Function: childframe-wm-retile (controller)
 ;; Recompute the geometry under the current layout and return how many windows
 ;; were placed.  Does nothing while the layout is `floating'.
+;;
+;; Variable: cfwm-layout-mode-line-map
+;; Key map of the mode line's layout indicator; a left click cycles the layout.
+;;
+;; Function: cfwm-layout-indicator-on ()
+;; Show the current layout in the mode line.  `childframe-wm-mode' turns it on.
+;;
+;; Function: cfwm-layout-indicator-off ()
+;; Stop showing it.
+;;
+;; Function: childframe-wm-layout-cycle ()
+;; Switch the active controller to the next layout, in the order
+;; `cfwm-layout-cycle' gives, and return it.
+;;
+;; Function: cfwm-layout-label (layout &optional style)
+;; Return the short name the mode line shows for LAYOUT.
 ;;
 ;; Function: childframe-wm-toggle-layout ()
 ;;;###autoload (autoload 'childframe-wm-toggle-layout "childframe-wm" t)
@@ -303,6 +324,89 @@
 ;; child frame needs a graphical display or Emacs 31's `tty-child-frames'; the
 ;; `frames' presenter signals `childframe-wm-error' where neither exists, and
 ;; the `null' presenter always works.
+
+
+
+;;; Public interface, continued
+
+;; Function: childframe-wm-tab-by-number(controller id number)
+;; Show the NUMBERth tab of pane ID, counting from one.
+
+;; Function: childframe-wm-tab-previous-focused()
+;; Move to the previous tab of the focused pane.
+
+;; Function: childframe-wm-tab-next-focused(&optional n)
+;; Move to another tab of the focused pane, N steps forward.
+
+;; Function: childframe-wm-tab-close-focused()
+;; Close the active tab of the focused pane.
+
+;; Function: childframe-wm-tab-select-focused(number)
+;; Show the NUMBERth tab of the focused pane.
+
+;; Function: childframe-wm-rename-workspace(controller from to)
+;; Rename workspace FROM to TO in CONTROLLER, taking its panes with it.
+
+;; Function: childframe-wm-rename-current-workspace(name)
+;; Rename the active workspace to NAME.
+
+;; Function: childframe-wm-new-workspace(name)
+;; Add workspace NAME and switch to it.
+
+;; Function: childframe-wm-tab-goto(number)
+;; Show the NUMBERth tab of the focused pane.
+
+;; Function: childframe-wm-move-focused-to-workspace(workspace)
+;; Move the focused pane to WORKSPACE.
+
+;; Function: childframe-wm-split-focused(side)
+;; Split the focused pane along SIDE.
+
+;; Function: childframe-wm-split-below()
+;; Split the focused pane, putting the new pane below it.
+
+;; Function: childframe-wm-split-right()
+;; Split the focused pane, putting the new pane to its right.
+
+;; Function: childframe-wm-focus-direction(directory)
+;; Focus the pane next to the current one in DIRECTION.
+
+;; Function: childframe-wm-focus-left ()
+;; Focus the pane to the left of the current one.
+;;
+
+;; Function: childframe-wm-focus-right ()
+;; Focus the pane to the right of the current one.
+;;
+
+;; Function: childframe-wm-focus-up ()
+;; Focus the pane above the current one.
+;;
+
+;; Function: childframe-wm-focus-down ()
+;; Focus the pane below the current one.
+;;
+
+;; Function: childframe-wm-focus-main-frame()
+;; Give the keyboard back to the frame the panes float over.
+
+;; Function: childframe-wm-controller()
+;; Return the default controller, creating it on first use.
+
+;; Function: childframe-wm-switch-workspace-interactively()
+;; Prompt for a workspace of the default controller and switch to it.
+
+;; Function: childframe-wm-toggle-maximize-focused()
+;; Maximize the focused window, or give it back its previous size.
+
+;; Function: childframe-wm-move-focused(dx dy)
+;; Move the focused window of the default controller by DX and DY pixels.
+
+;; Function: childframe-wm-resize-focused(dw dh)
+;; Resize the focused window of the default controller by DW and DH pixels.
+
+;; Variable: childframe-wm-command-map
+;; Key map.
 
 ;;; Code:
 
@@ -554,9 +658,42 @@ The movement wraps, so one key walks the whole strip."
       (signal 'childframe-wm-error (list "unknown window" id)))
     (unless (buffer-live-p buffer)
       (signal 'childframe-wm-error (list "buffer is not live" buffer)))
+    (cfwm--push-undo controller)
     (let ((tab (cfwm--tab-add window buffer title)))
       (cfwm--tab-show window)
       tab)))
+
+(defun childframe-wm-tab-move (from-controller from-id tab-id to-controller to-id index)
+  "Move tab TAB-ID out of pane FROM-ID into pane TO-ID at INDEX.
+The tab leaves the source pane; a pane that would be left with no tab at all
+closes, which is what moving the only thing it shows has to mean.  Returns the
+tab, or nil when the move cannot happen."
+  (let* ((source (cfwm--window-record from-controller from-id))
+         (target (cfwm--window-record to-controller to-id))
+         (tab (and source (cfwm--window-tab source tab-id)))
+         (same (and (eq from-controller to-controller) (eq from-id to-id))))
+    (when (and tab target (not same))
+      (cfwm--push-undo from-controller)
+      (let* ((tabs (cfwm--window-tabs target))
+             (index (min (max 0 index) (length tabs)))
+             ;; `cfwm--tab-remove' keeps the last tab, because a pane with
+             ;; nothing to show is closed instead; taking the last tab is that
+             ;; case, so it is handled here
+             (last (null (cdr (cfwm--window-tabs source)))))
+        (unless last (cfwm--tab-remove source tab-id))
+        (setf (cfwm--window-tabs target)
+              (append (cl-subseq tabs 0 index) (list tab)
+                      (cl-subseq tabs index))
+              (cfwm--window-active-tab target) tab-id
+              (cfwm--window-title target) (cfwm--tab-title tab))
+        (cfwm--tab-show target)
+        ;; a pane left with nothing to show closes: moving its only tab means
+        ;; the pane itself has no reason to stay
+        (if last
+            (ignore-errors (childframe-wm-close from-controller from-id))
+          (cfwm--tab-show source))
+        (childframe-wm-retile to-controller)
+        tab))))
 
 (defun childframe-wm-tab-close (controller id &optional tab-id)
   "Close tab TAB-ID of pane ID, or the active one.
@@ -566,6 +703,7 @@ should do."
          (tab-id (or tab-id (and window (cfwm--window-active-tab window))))
          (tab (and window (cfwm--window-tab window tab-id))))
     (when tab
+      (cfwm--push-undo controller)
       (let ((buffer (cfwm--tab-buffer tab)))
         (if (cdr (cfwm--window-tabs window))
             (progn
@@ -598,6 +736,11 @@ same way: a second view of the same buffer, not a prompt."
     (when (and id buffer)
       (childframe-wm-tab-add controller id buffer))))
 
+(defun childframe-wm-tab-previous-focused ()
+  "Move to the previous tab of the focused pane."
+  (interactive)
+  (childframe-wm-tab-next-focused -1))
+
 (defun childframe-wm-tab-next-focused (&optional n)
   "Move to another tab of the focused pane, N steps forward."
   (interactive "p")
@@ -621,6 +764,54 @@ same way: a second view of the same buffer, not a prompt."
          (id (cfwm--current-pane controller)))
     (when id
       (childframe-wm-tab-by-number controller id number))))
+
+(defun childframe-wm-rename-workspace (controller from to)
+  "Rename workspace FROM to TO in CONTROLLER, taking its panes with it.
+Returns TO.  Signals `childframe-wm-error' when FROM is unknown, TO is taken,
+or TO is not a symbol: a rename that silently merged two workspaces would lose
+the arrangement of one of them."
+  (unless (symbolp to)
+    (signal 'childframe-wm-error (list "workspace name must be a symbol" to)))
+  (unless (memq from (cfwm--controller-workspaces controller))
+    (signal 'childframe-wm-error (list "unknown workspace" from)))
+  (when (and (not (eq from to))
+             (memq to (cfwm--controller-workspaces controller)))
+    (signal 'childframe-wm-error (list "workspace already exists" to)))
+  (setf (cfwm--controller-workspaces controller)
+        (mapcar (lambda (name) (if (eq name from) to name))
+                (cfwm--controller-workspaces controller)))
+  (dolist (window (cfwm--controller-window-list controller))
+    (when (eq (cfwm--window-workspace window) from)
+      (setf (cfwm--window-workspace window) to)))
+  (when (eq (cfwm--controller-active controller) from)
+    (setf (cfwm--controller-active controller) to))
+  to)
+
+(defun childframe-wm-rename-current-workspace (name)
+  "Rename the active workspace to NAME."
+  (interactive
+   (list (intern (read-string "New workspace name: "
+                              (symbol-name (cfwm--controller-active
+                                            (cfwm--active-controller)))))))
+  (let* ((controller (cfwm--active-controller))
+         (from (cfwm--controller-active controller)))
+    (childframe-wm-rename-workspace controller from name)
+    (childframe-wm-retile controller)))
+
+(defun childframe-wm-new-workspace (name)
+  "Add workspace NAME and switch to it."
+  (interactive "sNew workspace name: ")
+  (let ((controller (cfwm--active-controller)))
+    (childframe-wm-add-workspace controller (intern name))
+    (childframe-wm-retile controller)))
+
+(defun childframe-wm-tab-goto (number)
+  "Show the NUMBERth tab of the focused pane."
+  (interactive "nTab number: ")
+  (let* ((controller (cfwm--active-controller))
+         (id (cfwm--current-pane controller)))
+    (unless id (user-error "No pane is focused"))
+    (childframe-wm-tab-by-number controller id number)))
 
 (defun childframe-wm-move-workspace (controller id workspace)
   "Move pane ID to WORKSPACE and lay the rest out again.
@@ -1006,9 +1197,18 @@ placed."
                                      frame rect)))))))
       (length rects))))
 
+(defun cfwm--ensure-tree-layout (controller)
+  "Put CONTROLLER into the tree layout when it is not already.
+A split arrangement is what the tree layout is; leaving the controller in
+`floating' would accept the drop and then place nothing, because that layout has
+no tree to place from."
+  (unless (eq (cfwm--controller-layout controller) 'tree)
+    (setf (cfwm--controller-layout controller) 'tree)))
+
 (defun childframe-wm-tree-drop (controller dragged target side)
   "Release DRAGGED on TARGET's SIDE and lay the panes out again.
 Returns the new tree.  TARGET keeps the half the preview left uncovered."
+  (cfwm--ensure-tree-layout controller)
   (let* ((ids (mapcar #'cfwm--window-id (cfwm--visible-windows controller)))
          (tree (or (cfwm--controller-tree controller) (cfwm-tree--build ids)))
          (placed (cfwm-tree--split-at tree target dragged side))
@@ -1029,10 +1229,17 @@ A snapshot is the split tree: the arrangement is what a user means to take
 back, and the buffers a pane shows are not something an undo should touch.")
 
 (defun cfwm--push-undo (controller)
-  "Remember CONTROLLER's layout before it changes."
+  "Remember CONTROLLER's layout and tabs before they change.
+The tabs are kept as the records themselves: undoing a closed tab has to bring
+the tab back, and a list of ids would only describe tabs that already exist."
   (when (cfwm--controller-tree controller)
-    (push (cons (cfwm--controller-tree controller)
-                (mapcar #'cfwm--window-id (cfwm--visible-windows controller)))
+    (push (list :tree (cfwm--controller-tree controller)
+                :ids (mapcar #'cfwm--window-id (cfwm--visible-windows controller))
+                :tabs (mapcar (lambda (window)
+                                (cons (cfwm--window-id window)
+                                      (list (copy-sequence (cfwm--window-tabs window))
+                                            (cfwm--window-active-tab window))))
+                              (cfwm--controller-window-list controller)))
           cfwm--undo-stack)
     (when (> (length cfwm--undo-stack) cfwm-undo-limit)
       (setq cfwm--undo-stack (cl-subseq cfwm--undo-stack 0 cfwm-undo-limit)))))
@@ -1045,17 +1252,25 @@ CONTROLLER defaults to the one whose pane holds the keyboard."
     (if (null cfwm--undo-stack)
         (user-error "Nothing to undo")
       (let* ((snapshot (pop cfwm--undo-stack))
-             (tree (car snapshot))
-             (known (cdr snapshot))
+             (tree (plist-get snapshot :tree))
+             (known (plist-get snapshot :ids))
              (now (mapcar #'cfwm--window-id (cfwm--visible-windows controller))))
         ;; a pane the snapshot never knew came from the change being undone
         (dolist (id now)
           (unless (memq id known)
             (ignore-errors (childframe-wm-close controller id))))
+        ;; the tabs come back as they were, including a tab that was closed
+        (dolist (entry (plist-get snapshot :tabs))
+          (let ((window (cfwm--window-record controller (car entry))))
+            (when window
+              (setf (cfwm--window-tabs window) (copy-sequence (nth 0 (cdr entry)))
+                    (cfwm--window-active-tab window) (nth 1 (cdr entry))))))
         (let* ((ids (mapcar #'cfwm--window-id (cfwm--visible-windows controller)))
                (kept (cfwm-tree--keep tree ids)))
           (setf (cfwm--controller-tree controller) kept
                 (cfwm--controller-tree-locked controller) (and kept t))
+          (dolist (window (cfwm--controller-window-list controller))
+            (ignore-errors (cfwm--tab-show window)))
           (childframe-wm-retile controller)
           (message "Layout undone"))))))
 
@@ -1067,6 +1282,7 @@ split makes a second pane and hands its geometry to the layout."
   (let ((record (cfwm--window-record controller id)))
     (unless record
       (signal 'childframe-wm-error (list "unknown window" id)))
+    (cfwm--ensure-tree-layout controller)
     (cfwm--push-undo controller)
     (let* ((host (cfwm--window-host record))
            (new-id (childframe-wm-open controller
@@ -1145,10 +1361,25 @@ not the same size."
           (childframe-wm-focus controller best)
         (user-error "No pane to the %s" directory)))))
 
-(defun childframe-wm-focus-left () (interactive) (childframe-wm-focus-direction 'left))
-(defun childframe-wm-focus-right () (interactive) (childframe-wm-focus-direction 'right))
-(defun childframe-wm-focus-up () (interactive) (childframe-wm-focus-direction 'up))
-(defun childframe-wm-focus-down () (interactive) (childframe-wm-focus-direction 'down))
+(defun childframe-wm-focus-left ()
+  "Focus the pane to the left of the current one."
+  (interactive)
+  (childframe-wm-focus-direction 'left))
+
+(defun childframe-wm-focus-right ()
+  "Focus the pane to the right of the current one."
+  (interactive)
+  (childframe-wm-focus-direction 'right))
+
+(defun childframe-wm-focus-up ()
+  "Focus the pane above the current one."
+  (interactive)
+  (childframe-wm-focus-direction 'up))
+
+(defun childframe-wm-focus-down ()
+  "Focus the pane below the current one."
+  (interactive)
+  (childframe-wm-focus-direction 'down))
 
 (defun childframe-wm-focus-main-frame ()
   "Give the keyboard back to the frame the panes float over."
@@ -1175,14 +1406,85 @@ on from there."
   (cfwm--refresh-dock)
   layout)
 
-(defun childframe-wm-toggle-layout ()
-  "Switch the default controller between `floating' and `tile'."
+(defvar cfwm-layout-mode-line-map
+  (let ((map (make-sparse-keymap)))
+    (define-key map [mode-line mouse-1] #'cfwm--mode-line-layout-click)
+    map)
+  "Key map that turns a click on the layout indicator into a layout switch.")
+
+(defun cfwm--mode-line-layout-click (event)
+  "Switch the layout when the mode line indicator is clicked."
+  (interactive "e")
+  (ignore event)
+  (childframe-wm-layout-cycle))
+
+(defun cfwm--layout-controller ()
+  "Return the controller drawn on the frame the mode line belongs to."
+  (or (frame-parameter (cfwm--top-frame (selected-frame)) 'cfwm-controller)
+      (frame-parameter (selected-frame) 'cfwm-controller)
+      (and (boundp 'childframe-wm-default-controller)
+           childframe-wm-default-controller)))
+
+(defun cfwm--layout-mode-line ()
+  "Return the mode line indicator of the current layout, or an empty string.
+The layout decides what a drag, a drop and a split do, so it has to be visible
+wherever the user is looking; the mode line is the one bar every frame shows."
+  (let ((controller (cfwm--layout-controller)))
+    (if (and controller (cfwm--controller-window-list controller))
+        ;; plain text: a symbol glyph has no face in every font and renders as
+        ;; a box, which reads as a broken indicator rather than a layout name
+        (propertize (format " 布局 %s " (cfwm-layout-label
+                                          (cfwm--controller-layout controller)))
+                    'face 'mode-line-emphasis
+                    'mouse-face 'mode-line-highlight
+                    'help-echo "当前布局，点一下切换（C-c w L）"
+                    'local-map cfwm-layout-mode-line-map)
+      "")))
+
+(defconst cfwm--layout-mode-line-entry '(:eval (cfwm--layout-mode-line))
+  "The `global-mode-string' entry that shows the layout.")
+
+(defun cfwm-layout-indicator-on ()
+  "Show the layout in the mode line."
+  (unless (member cfwm--layout-mode-line-entry global-mode-string)
+    (setq global-mode-string
+          (append global-mode-string (list cfwm--layout-mode-line-entry)))))
+
+(defun cfwm-layout-indicator-off ()
+  "Stop showing the layout in the mode line."
+  (setq global-mode-string
+        (delq cfwm--layout-mode-line-entry global-mode-string)))
+
+(defconst cfwm-layout-cycle '(tree tile floating)
+  "The layouts a user can switch between, in the order the key walks them.")
+
+(defun cfwm-layout-label (layout &optional style)
+  "Return the short name of LAYOUT as the mode line shows it.
+STYLE names the tiling arrangement when LAYOUT is `tile', because `master' and
+`columns' behave differently and the label has to say which one is in force."
+  (pcase layout
+    ('tree "tree")
+    ('tile (format "tile:%s" (or style childframe-wm-tile-style)))
+    ('floating "float")
+    (_ (format "%s" layout))))
+
+(defun childframe-wm-layout-cycle ()
+  "Switch the active controller to the next layout and say which one it is.
+Dropping a pane and splitting one both mean an arrangement, so the tree layout
+is what those commands switch to; this command is how a user chooses otherwise."
   (interactive)
   (let* ((controller (cfwm--active-controller))
-         (next (if (eq (cfwm--controller-layout controller) 'tile) 'floating 'tile)))
+         (current (cfwm--controller-layout controller))
+         (index (or (cl-position current cfwm-layout-cycle) 0))
+         (next (nth (mod (1+ index) (length cfwm-layout-cycle)) cfwm-layout-cycle)))
     (childframe-wm-set-layout controller next)
-    (message "%s" (if (eq next 'tile) "平铺布局" "浮动布局"))
+    (message "Layout: %s" (cfwm-layout-label next))
     next))
+
+(defun childframe-wm-toggle-layout ()
+  "Switch the active controller to its next layout."
+  (interactive)
+  (childframe-wm-layout-cycle))
 
 (defun childframe-wm-swap-master (controller id)
   "Make window ID the first one the `master' style places.
@@ -1645,7 +1947,7 @@ The prefix stays armed afterwards, so the arrows can be held down."
   "c" #'childframe-wm-close-focused
   "r" #'childframe-wm-restore-window
   "m" #'childframe-wm-minimize-focused
-  "s" #'childframe-wm-switch-workspace-interactively
+  "w" #'childframe-wm-switch-workspace-interactively
   "M" #'childframe-wm-toggle-maximize-focused
   "L" #'childframe-wm-toggle-layout
   "x" #'childframe-wm-swap-master-focused
@@ -1663,13 +1965,25 @@ The prefix stays armed afterwards, so the arrows can be held down."
   "j" #'childframe-wm-focus-down
   "k" #'childframe-wm-focus-up
   "l" #'childframe-wm-focus-right
-  "2" #'childframe-wm-split-below
-  "3" #'childframe-wm-split-right
   "t" #'childframe-wm-tab-new-buffer
   "T" #'childframe-wm-tab-close-focused
-  "V" #'childframe-wm-move-focused-to-workspace
   "]" #'childframe-wm-tab-next-focused
-  "[" #'childframe-wm-tab-next-focused)
+  "[" #'childframe-wm-tab-previous-focused
+  ;; splitting keeps its familiar keys, which the pane mode remaps
+  "s" #'childframe-wm-split-below
+  "v" #'childframe-wm-split-right
+  "V" #'childframe-wm-move-focused-to-workspace
+  "S" #'childframe-wm-new-workspace
+  "R" #'childframe-wm-rename-current-workspace
+  "1" #'childframe-wm-tab-goto
+  "2" #'childframe-wm-tab-goto
+  "3" #'childframe-wm-tab-goto
+  "4" #'childframe-wm-tab-goto
+  "5" #'childframe-wm-tab-goto
+  "6" #'childframe-wm-tab-goto
+  "7" #'childframe-wm-tab-goto
+  "8" #'childframe-wm-tab-goto
+  "9" #'childframe-wm-tab-goto)
 
 (defvar-keymap childframe-wm-mode-map
   :doc "Key map of `childframe-wm-mode'."
@@ -1701,10 +2015,13 @@ The prefix stays armed afterwards, so the arrows can be held down."
     (childframe-wm-dock-disable)))
 
 (define-minor-mode childframe-wm-mode
-  "Install the floating-window key map."
+  "Install the window manager's key map and its layout indicator."
   :global t
   :group 'childframe-wm
-  :keymap childframe-wm-mode-map)
+  :keymap childframe-wm-mode-map
+  (if childframe-wm-mode
+      (cfwm-layout-indicator-on)
+    (cfwm-layout-indicator-off)))
 
 (provide 'childframe-wm)
 ;;; childframe-wm.el ends here

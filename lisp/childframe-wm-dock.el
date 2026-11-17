@@ -29,6 +29,8 @@
 (declare-function cfwm--window-id "childframe-wm-record" (window))
 (declare-function cfwm--window-title "childframe-wm-record" (window))
 (declare-function cfwm--window-state "childframe-wm-record" (window))
+(declare-function cfwm--window-tabs "childframe-wm-record" (window))
+(declare-function cfwm--current-pane "childframe-wm" (controller))
 (defvar childframe-wm-default-controller)
 (declare-function cfwm--controller-active "childframe-wm" (controller))
 (declare-function cfwm--controller-workspaces "childframe-wm" (controller))
@@ -183,10 +185,14 @@ way has no visible way out."
   "Return the tab-bar button for WINDOW of CONTROLLER."
   (let* ((id (cfwm--window-id window))
          (title (cfwm--window-title window))
-         (focused (eq id (cfwm--focused controller)))
+         (focused (eq id (cfwm--current-pane controller)))
          (minimized (eq (cfwm--window-state window) 'minimized))
-         (label (truncate-string-to-width
-                 title childframe-wm-dock--title-width nil nil "…")))
+         (extra (1- (length (cfwm--window-tabs window))))
+         (name (truncate-string-to-width
+                title childframe-wm-dock--title-width nil nil "…"))
+         ;; a pane holding more than one view says so: the title alone would
+         ;; claim the pane shows only that one
+         (label (if (> extra 0) (format "%s +%d" name extra) name)))
     (list (intern (format "cfwm-dock-%s" id))
           'menu-item
           (propertize (format " %s %s " (if minimized "◦" "•") label)

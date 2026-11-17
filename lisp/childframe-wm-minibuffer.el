@@ -97,7 +97,7 @@ destroyed for every prompt is what stalls the window server."
                               (cons 'tab-bar-lines 0)
                               (cons 'tab-line-lines 0)
                               (cons 'mode-line-format nil)
-                              (cons 'internal-border-width 2)
+                              (cons 'internal-border-width 3)
                               (cons 'child-frame-border-width 3)
                               (cons 'cursor-type 'box))))
       (setq cfwm-input--parent parent)
@@ -117,10 +117,12 @@ destroyed for every prompt is what stalls the window server."
                                           (round (* 255 (min 1.0 (+ channel (if light -0.05 0.06))))))
                                         rgb))
                        background))
-             (edge (if light "#b07a2a" "#d69a45")))
+             (edge (if light "#a8761f" "#e0a94a")))
         (set-face-attribute 'default cfwm-input--popup :background lifted)
         (set-face-attribute 'internal-border cfwm-input--popup :background edge)
         (set-face-attribute 'child-frame-border cfwm-input--popup
+                            :background edge :foreground edge)
+        (set-face-attribute 'internal-border cfwm-input--popup
                             :background edge :foreground edge)
         (set-frame-parameter cfwm-input--popup 'background-color lifted))
       (let ((geometry (cfwm-input--geometry parent)))

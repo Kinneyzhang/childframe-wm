@@ -196,6 +196,21 @@
    "name": "childframe-wm-restore-rebuilds-tabs-and-geometry",
    "file": "tests/childframe-wm-tests.el",
    "purpose": "Restoring puts every tab and the geometry back."
+  },
+  {
+   "name": "childframe-wm-undo-brings-back-a-closed-tab",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Undo restores a closed tab with its buffer."
+  },
+  {
+   "name": "childframe-wm-tab-move-keeps-both-panes-tabs-right",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Moving one tab leaves the rest; moving the last closes the pane."
+  },
+  {
+   "name": "childframe-wm-rename-workspace-moves-its-panes",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Renaming a workspace takes its panes and refuses duplicates."
   }
  ]
 }

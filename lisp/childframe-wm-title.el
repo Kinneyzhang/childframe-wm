@@ -101,6 +101,7 @@ colour as the text underneath look like text rather than controls."
 (declare-function cfwm--tab-id "childframe-wm-record" (tab))
 (declare-function cfwm--tab-title "childframe-wm-record" (tab))
 (declare-function childframe-wm-tab-select "childframe-wm" (controller id tab-id))
+(declare-function childframe-wm-tab-close "childframe-wm" (controller id &optional tab-id))
 (declare-function cfwm--window-record "childframe-wm" (controller id))
 (declare-function cfwm-surface--title-bar "childframe-wm-surface" (&optional frame))
 (declare-function cfwm-drag-tab "childframe-wm-drag" (event))
@@ -132,6 +133,7 @@ part of the row, which is where a pane drag starts instead."
 (defvar cfwm-title--tab-map
   (let ((map (make-sparse-keymap)))
     (define-key map [down-mouse-1] #'cfwm-drag-tab)
+    (define-key map [mouse-2] #'cfwm-title--tab-close)
     map)
   "Key map that turns a press on a tab into a switch to that tab.")
 
@@ -150,6 +152,20 @@ with, so the hit test and the drawing cannot disagree."
          (pane (and frame (frame-parameter frame 'cfwm-window-id))))
     (when (and id controller pane)
       (childframe-wm-tab-select controller pane id))))
+
+(defun cfwm-title--tab-close (event)
+  "Close the tab EVENT pressed, the way a middle click closes a browser tab."
+  (interactive "e")
+  (let* ((start (event-start event))
+         (window (posn-window start))
+         (string (car (posn-string start)))
+         (index (cdr (posn-string start)))
+         (id (and (stringp string) (get-text-property index 'cfwm-tab-id string)))
+         (frame (and (window-live-p window) (window-frame window)))
+         (controller (and frame (frame-parameter frame 'cfwm-controller)))
+         (pane (and frame (frame-parameter frame 'cfwm-window-id))))
+    (when (and id controller pane)
+      (childframe-wm-tab-close controller pane id))))
 
 (defconst cfwm-title--tab-width 20
   "Most characters one tab keeps before its name is truncated.")
