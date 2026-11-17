@@ -148,7 +148,18 @@ minimized and sits in that workspace."
         :dismiss (cfwm--window-dismiss window)
         :dedicated (cfwm--window-dedicated window)
         :keys (cfwm--window-keys window)
-        :fit (cfwm--window-fit window)))
+        :fit (cfwm--window-fit window)
+        ;; what the pane shows now, which is the active tab's buffer rather
+        ;; than the one it was opened with
+        :buffer (let ((tab (cfwm--window-active window)))
+                  (or (and tab (cfwm--tab-buffer tab))
+                      (plist-get (cfwm--window-host window) :buffer)))
+        :active-tab (cfwm--window-active-tab window)
+        :tabs (mapcar (lambda (tab)
+                        (list :id (cfwm--tab-id tab)
+                              :title (cfwm--tab-title tab)
+                              :buffer (cfwm--tab-buffer tab)))
+                      (cfwm--window-tabs window))))
 
 (provide 'childframe-wm-record)
 ;;; childframe-wm-record.el ends here

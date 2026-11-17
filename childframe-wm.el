@@ -168,6 +168,11 @@
 ;; what a drag calls on release, and what a caller uses to arrange panes from
 ;; Lisp.
 ;;
+;; Function: childframe-wm-move-workspace (controller id workspace)
+;; Move pane ID to WORKSPACE.  Returns WORKSPACE.  Signals
+;; `childframe-wm-error' for an unknown pane or an unknown workspace; the pane
+;; keeps its tabs.
+;;
 ;; Function: childframe-wm-add-workspace (controller name)
 ;; Add NAME to CONTROLLER's workspaces when it is new, then switch to it.
 ;; Returns NAME.  Signals `childframe-wm-error' when NAME is not a symbol.
@@ -192,9 +197,10 @@
 ;; where the new pane goes.  Returns the new pane's id.  Signals
 ;; `childframe-wm-error' for an unknown id.
 ;;
-;; Function: childframe-wm-undo ()
-;; Put the layout back the way it was before the last change.  Signals a
-;; `user-error' when there is nothing to undo.
+;; Function: childframe-wm-undo (&optional controller)
+;; Put the layout back the way it was before the last change.  CONTROLLER
+;; defaults to the one whose pane holds the keyboard.  Signals a `user-error'
+;; when there is nothing to undo.
 ;;
 ;; Function: childframe-wm-retile (controller)
 ;; Recompute the geometry under the current layout and return how many windows
@@ -594,6 +600,38 @@ should do."
     (when id
       (childframe-wm-tab-by-number controller id number))))
 
+(defun childframe-wm-move-workspace (controller id workspace)
+  "Move pane ID to WORKSPACE and lay the rest out again.
+A pane that leaves takes its tabs with it; the layout it left behind closes up
+because the tree no longer holds it."
+  (let ((window (cfwm--window-record controller id)))
+    (unless window
+      (signal 'childframe-wm-error (list "unknown window" id)))
+    (unless (memq workspace (cfwm--controller-workspaces controller))
+      (signal 'childframe-wm-error (list "unknown workspace" workspace)))
+    (cfwm--push-undo controller)
+    (setf (cfwm--window-workspace window) workspace)
+    (let ((tree (cfwm--controller-tree controller)))
+      (when tree
+        (let* ((ids (mapcar #'cfwm--window-id (cfwm--visible-windows controller)))
+               (kept (cfwm-tree--keep tree ids)))
+          (setf (cfwm--controller-tree controller) (and kept (cfwm-tree--balance kept))
+                (cfwm--controller-tree-locked controller) (and kept t)))))
+    (childframe-wm-retile controller)
+    workspace))
+
+(defun childframe-wm-move-focused-to-workspace (workspace)
+  "Move the focused pane to WORKSPACE."
+  (interactive
+   (list (intern (completing-read "Workspace: "
+                                  (mapcar #'symbol-name
+                                          (cfwm--controller-workspaces
+                                           (cfwm--active-controller)))))))
+  (let* ((controller (cfwm--active-controller))
+         (id (cfwm--current-pane controller)))
+    (unless id (user-error "No pane is focused"))
+    (childframe-wm-move-workspace controller id workspace)))
+
 (defun childframe-wm-add-workspace (controller name)
   "Add NAME to CONTROLLER's workspaces if it is new, and switch to it.
 Returns NAME.  Signals `childframe-wm-error' when NAME is not a symbol, which
@@ -977,10 +1015,11 @@ back, and the buffers a pane shows are not something an undo should touch.")
     (when (> (length cfwm--undo-stack) cfwm-undo-limit)
       (setq cfwm--undo-stack (cl-subseq cfwm--undo-stack 0 cfwm-undo-limit)))))
 
-(defun childframe-wm-undo ()
-  "Put the layout back the way it was before the last change."
+(defun childframe-wm-undo (&optional controller)
+  "Put the layout back the way it was before the last change.
+CONTROLLER defaults to the one whose pane holds the keyboard."
   (interactive)
-  (let ((controller (cfwm--active-controller)))
+  (let ((controller (or controller (cfwm--active-controller))))
     (if (null cfwm--undo-stack)
         (user-error "Nothing to undo")
       (let* ((snapshot (pop cfwm--undo-stack))
@@ -1236,22 +1275,64 @@ that has the keyboard."
 
 ;;;; Sessions
 
+(defun cfwm--tree-to-index (tree ids)
+  "Return TREE with each leaf id replaced by its position in IDS.
+A restored session allocates fresh ids, so a tree that named them would point
+at the wrong panes.  The index survives: it is the order the panes were saved
+in, which is the order they are created again."
+  (cond
+   ((null tree) nil)
+   ((cfwm-tree--leaf-p tree)
+    (cfwm-tree--leaf (or (cl-position (cdr tree) ids) 0)))
+   (t (cfwm-tree--split (cfwm-tree--axis tree) (cfwm-tree--ratio tree)
+                        (cfwm--tree-to-index (cfwm-tree--first tree) ids)
+                        (cfwm--tree-to-index (cfwm-tree--second tree) ids)))))
+
+(defun cfwm--tree-from-index (tree ids)
+  "Return TREE with each numeric leaf replaced by the id at that index in IDS."
+  (cond
+   ((null tree) nil)
+   ((cfwm-tree--leaf-p tree)
+    (cfwm-tree--leaf (or (nth (cdr tree) ids) (car ids))))
+   (t (cfwm-tree--split (cfwm-tree--axis tree) (cfwm-tree--ratio tree)
+                        (cfwm--tree-from-index (cfwm-tree--first tree) ids)
+                        (cfwm--tree-from-index (cfwm-tree--second tree) ids)))))
+
 (defun childframe-wm-session (controller)
   "Return a saved form of CONTROLLER's windows."
-  (list :version 1
+  (list :version 2
         :active (cfwm--controller-active controller)
         :workspaces (copy-sequence (cfwm--controller-workspaces controller))
+        :layout (cfwm--controller-layout controller)
+        ;; the tree is the arrangement; the rectangles are only a fallback for
+        ;; the floating layout, which has no tree
+        :order (mapcar #'cfwm--window-id (cfwm--controller-window-list controller))
+        :tree (let ((tree (cfwm--controller-tree controller)))
+                (and tree
+                     (cfwm--tree-to-index
+                      tree
+                      (mapcar #'cfwm--window-id
+                              (cfwm--controller-window-list controller)))))
         :windows (mapcar
                   (lambda (window)
-                    (let ((buffer (plist-get (cfwm--window-host window) :buffer)))
-                      (list :title (cfwm--window-title window)
-                            :workspace (cfwm--window-workspace window)
-                            :rect (copy-sequence (cfwm--window-rect window))
-                            :minimized (eq (cfwm--window-state window) 'minimized)
-                            :file (and (buffer-live-p buffer)
-                                       (buffer-file-name buffer))
-                            :buffer (and (buffer-live-p buffer)
-                                         (buffer-name buffer)))))
+                    (list :title (cfwm--window-title window)
+                          :workspace (cfwm--window-workspace window)
+                          :rect (copy-sequence (cfwm--window-rect window))
+                          :minimized (eq (cfwm--window-state window) 'minimized)
+                          :active-tab (cfwm--window-active-tab window)
+                          :tabs (mapcar
+                                 (lambda (tab)
+                                   (let ((buffer (cfwm--tab-buffer tab)))
+                                     (list :id (cfwm--tab-id tab)
+                                           :title (cfwm--tab-title tab)
+                                           :point (and (buffer-live-p buffer)
+                                                       (with-current-buffer buffer
+                                                         (point)))
+                                           :file (and (buffer-live-p buffer)
+                                                      (buffer-file-name buffer))
+                                           :buffer (and (buffer-live-p buffer)
+                                                        (buffer-name buffer)))))
+                                 (cfwm--window-tabs window))))
                   (cfwm--controller-window-list controller))))
 
 (defun childframe-wm-save-session (controller &optional file)
@@ -1267,32 +1348,71 @@ that has the keyboard."
         (pp (childframe-wm-session controller) (current-buffer))))
     file))
 
-(defun childframe-wm-restore-session (&optional file)
+(defun childframe-wm-restore-session (&optional file controller)
   "Reopen the windows saved by `childframe-wm-save-session'.
-Return the number of windows reopened."
+FILE defaults to `childframe-wm-session-file', CONTROLLER to the one whose pane
+holds the keyboard.  Returns the number of windows reopened."
   (interactive)
   (let* ((file (or file childframe-wm-session-file))
-         (controller (cfwm--active-controller)))
+         (controller (or controller (cfwm--active-controller))))
     (unless (file-readable-p file)
       (user-error "没有保存的会话：%s" file))
     (with-temp-buffer
       (insert-file-contents file)
       (goto-char (point-min))
       (let* ((saved (read (current-buffer)))
-             (count 0))
+             (count 0)
+             (created nil))
         (dolist (entry (plist-get saved :windows))
-          (let* ((buffer (or (and (plist-get entry :file)
-                                  (find-file-noselect (plist-get entry :file)))
-                             (get-buffer (plist-get entry :buffer)))))
-            (when buffer
-              (let ((id (childframe-wm-open controller
-                                            :buffer buffer
-                                            :title (plist-get entry :title)
-                                            :workspace (plist-get entry :workspace)
-                                            :intent (cons 'rect (plist-get entry :rect)))))
-                (when (plist-get entry :minimized)
-                  (childframe-wm-minimize controller id))
-                (setq count (1+ count))))))
+          (let* ((tabs (or (plist-get entry :tabs) (list entry)))
+                 (opened nil))
+            (dolist (tab tabs)
+              (let ((buffer (or (and (plist-get tab :file)
+                                     (find-file-noselect (plist-get tab :file)))
+                                (get-buffer (plist-get tab :buffer)))))
+                (when buffer
+                  (let ((id (if (null opened)
+                                (childframe-wm-open
+                                 controller
+                                 :buffer buffer
+                                 :title (plist-get tab :title)
+                                 :workspace (plist-get entry :workspace)
+                                 :intent (cons 'rect (plist-get entry :rect)))
+                              (childframe-wm-tab-add controller opened buffer
+                                                     (plist-get tab :title)))))
+                    (unless opened
+                      (setq opened id)
+                      ;; the saved tree names panes by the order they were
+                      ;; saved in, so the order they are made in is what the
+                      ;; indices have to be translated against
+                      (push id created))
+                    (when (and (plist-get tab :point) (buffer-live-p buffer))
+                      (with-current-buffer buffer
+                        (goto-char (min (plist-get tab :point) (point-max)))))))))
+            (when opened
+              (let ((wanted (plist-get entry :active-tab)))
+                (when wanted
+                  (ignore-errors (childframe-wm-tab-select controller opened wanted))))
+              (when (plist-get entry :minimized)
+                (childframe-wm-minimize controller opened))
+              (setq count (1+ count)))))
+        ;; the arrangement is restored as a whole: reopening panes builds a
+        ;; fresh balanced tree, which is not the one the user left.  The saved
+        ;; tree names panes by their saved position, so it is translated to the
+        ;; ids the reopening just handed out.
+        (let* ((fresh (nreverse created))
+               (tree (let ((saved-tree (plist-get saved :tree)))
+                       (and saved-tree (cfwm--tree-from-index saved-tree fresh)))))
+          (when tree
+            (setf (cfwm--controller-tree controller) tree
+                  (cfwm--controller-tree-locked controller) t))
+          (when (memq (plist-get saved :layout) '(tile tree))
+            (childframe-wm-set-layout controller (plist-get saved :layout))
+            (when tree
+              ;; set-layout clears the tree it was just given; put it back
+              (setf (cfwm--controller-tree controller) tree
+                    (cfwm--controller-tree-locked controller) t)
+              (childframe-wm-retile controller))))
         count))))
 
 (defun cfwm--save-default-session ()
@@ -1525,6 +1645,7 @@ The prefix stays armed afterwards, so the arrows can be held down."
   "3" #'childframe-wm-split-right
   "t" #'childframe-wm-tab-new
   "T" #'childframe-wm-tab-close-focused
+  "V" #'childframe-wm-move-focused-to-workspace
   "]" #'childframe-wm-tab-next-focused
   "[" #'childframe-wm-tab-next-focused)
 

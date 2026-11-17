@@ -281,14 +281,15 @@ The row is buffer content shown through an overlay rather than a header line:
 a header line is the window system's, and on macOS a press there never reached
 the drag command, while buffer text properties always do."
   (let* ((buffer (window-buffer root))
-         (text (concat (if (eq style 'tty)
-                           title
-                         (cfwm-title-string (cfwm--window-record
-                                             (frame-parameter frame 'cfwm-controller)
-                                             (frame-parameter frame 'cfwm-window-id))
-                                            (window-body-width root)
-                                            focus frame))
-                       "\n")))
+         ;; the drawn row carries its own newline so the last cell of the line
+         ;; is part of the bar; the plain title fallback still needs one
+         (text (if (eq style 'tty)
+                   (concat title "\n")
+                 (cfwm-title-string (cfwm--window-record
+                                     (frame-parameter frame 'cfwm-controller)
+                                     (frame-parameter frame 'cfwm-window-id))
+                                    (window-body-width root)
+                                    focus frame))))
     (with-current-buffer buffer
       (unless (overlayp cfwm-surface--title-overlay)
         (setq cfwm-surface--title-overlay

@@ -141,6 +141,61 @@
    "name": "childframe-wm-drops-keep-every-pane-the-same-width",
    "file": "tests/childframe-wm-tests.el",
    "purpose": "Dropping panes on each other never squeezes one of them narrower."
+  },
+  {
+   "name": "childframe-wm-open-starts-with-one-tab",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "A new pane shows one tab named after the buffer."
+  },
+  {
+   "name": "childframe-wm-tab-add-appends-and-shows",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Adding a tab makes it the one the pane shows."
+  },
+  {
+   "name": "childframe-wm-tab-next-wraps",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Walking the tab strip wraps at both ends."
+  },
+  {
+   "name": "childframe-wm-tab-close-keeps-the-pane-alive",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Closing one of several tabs shows another."
+  },
+  {
+   "name": "childframe-wm-tab-close-last-closes-the-pane",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "A pane with no tab left closes."
+  },
+  {
+   "name": "childframe-wm-split-shows-the-same-buffer",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Splitting makes a second pane with the same content."
+  },
+  {
+   "name": "childframe-wm-undo-closes-the-pane-a-split-made",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Undo removes the pane a split added."
+  },
+  {
+   "name": "childframe-wm-add-workspace-appends-and-switches",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "A new workspace becomes active and keeps the old one."
+  },
+  {
+   "name": "childframe-wm-move-workspace-keeps-tabs",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Moving a pane to another workspace takes its tabs."
+  },
+  {
+   "name": "childframe-wm-session-carries-the-tree-and-tabs",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "A saved session records the arrangement and every tab."
+  },
+  {
+   "name": "childframe-wm-restore-rebuilds-tabs-and-geometry",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Restoring puts every tab and the geometry back."
   }
  ]
 }

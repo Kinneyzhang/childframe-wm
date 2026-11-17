@@ -380,3 +380,151 @@ column 176 pixels wide out of 1440."
            (widths (mapcar (lambda (pane) (nth 2 (plist-get pane :rect))) panes)))
       (should (= 4 (length panes)))
       (should (= 1 (length (delete-dups widths)))))))
+
+;;;; Tabs
+
+(defun cfwm-tests--pane (controller id)
+  "Return the state plist of pane ID."
+  (cl-find id (childframe-wm-windows controller) :key (lambda (p) (plist-get p :id))))
+
+(defun cfwm-tests--titles (controller &optional id)
+  "Return the tab titles of pane ID, or of the only pane."
+  (let* ((panes (childframe-wm-windows controller))
+         (id (or id (plist-get (car panes) :id)))
+         (pane (cfwm-tests--pane controller id)))
+    (mapcar (lambda (tab) (plist-get tab :title))
+            (plist-get pane :tabs))))
+
+(ert-deftest childframe-wm-open-starts-with-one-tab ()
+  "A new pane shows one tab, named after the buffer."
+  (let* ((controller (cfwm-tests--controller))
+         (buffer (cfwm-tests--buffer "*first*")))
+    (childframe-wm-open controller :buffer buffer :title "first")
+    (should (equal '("first") (cfwm-tests--titles controller)))
+    (should (equal '("first")
+                   (mapcar (lambda (tab) (plist-get tab :title))
+                           (plist-get (car (childframe-wm-windows controller))
+                                      :tabs))))))
+
+(ert-deftest childframe-wm-tab-add-appends-and-shows ()
+  "Adding a tab makes it the one the pane shows."
+  (let* ((controller (cfwm-tests--controller))
+         (first (cfwm-tests--buffer "*one*"))
+         (second (cfwm-tests--buffer "*two*"))
+         (id (childframe-wm-open controller :buffer first :title "one")))
+    (childframe-wm-tab-add controller id second "two")
+    (should (equal '("one" "two") (cfwm-tests--titles controller id)))
+    (should (equal "two" (plist-get (cfwm-tests--pane controller id) :title)))
+    (should (eq second (plist-get (cfwm-tests--pane controller id) :buffer)))))
+
+(ert-deftest childframe-wm-tab-next-wraps ()
+  "Walking the strip wraps at both ends."
+  (let* ((controller (cfwm-tests--controller))
+         (id (childframe-wm-open controller :buffer (cfwm-tests--buffer) :title "a")))
+    (childframe-wm-tab-add controller id (cfwm-tests--buffer) "b")
+    (childframe-wm-tab-add controller id (cfwm-tests--buffer) "c")
+    (should (equal "c" (plist-get (cfwm-tests--pane controller id) :title)))
+    (childframe-wm-tab-next controller id 1)
+    (should (equal "a" (plist-get (cfwm-tests--pane controller id) :title)))
+    (childframe-wm-tab-next controller id -1)
+    (should (equal "c" (plist-get (cfwm-tests--pane controller id) :title)))))
+
+(ert-deftest childframe-wm-tab-close-keeps-the-pane-alive ()
+  "Closing one of several tabs shows another tab, not an empty pane."
+  (let* ((controller (cfwm-tests--controller))
+         (id (childframe-wm-open controller :buffer (cfwm-tests--buffer) :title "a")))
+    (childframe-wm-tab-add controller id (cfwm-tests--buffer) "b")
+    (childframe-wm-tab-close controller id)
+    (should (equal '("a") (cfwm-tests--titles controller id)))
+    (should (= 1 (length (childframe-wm-windows controller))))))
+
+(ert-deftest childframe-wm-tab-close-last-closes-the-pane ()
+  "A pane with no tab left closes."
+  (let* ((controller (cfwm-tests--controller))
+         (id (childframe-wm-open controller :buffer (cfwm-tests--buffer) :title "a")))
+    (childframe-wm-tab-close controller id)
+    (should (null (childframe-wm-windows controller)))))
+
+;;;; Splitting and undo
+
+(ert-deftest childframe-wm-split-shows-the-same-buffer ()
+  "Splitting a pane makes a second pane with the same content and its own id."
+  (let* ((controller (cfwm-tests--controller))
+         (buffer (cfwm-tests--buffer))
+         (id (childframe-wm-open controller :buffer buffer :title "notes")))
+    (childframe-wm-set-layout controller 'tree)
+    (let ((new (childframe-wm-split controller id 'right)))
+      (should (not (eq id new)))
+      (should (= 2 (length (childframe-wm-windows controller))))
+      (should (eq buffer (plist-get (cfwm-tests--pane controller new) :buffer)))
+      (should (equal "notes" (plist-get (cfwm-tests--pane controller new) :title))))))
+
+(ert-deftest childframe-wm-undo-closes-the-pane-a-split-made ()
+  "Undo takes the layout back and removes the pane the split added."
+  (let* ((controller (cfwm-tests--controller))
+         (id (childframe-wm-open controller :buffer (cfwm-tests--buffer) :title "a"))
+         (id2 (childframe-wm-open controller :buffer (cfwm-tests--buffer) :title "b")))
+    (ignore id2)
+    (childframe-wm-set-layout controller 'tree)
+    (childframe-wm-split controller id 'bottom)
+    (should (= 3 (length (childframe-wm-windows controller))))
+    (childframe-wm-undo controller)
+    (should (= 2 (length (childframe-wm-windows controller))))))
+
+;;;; Workspaces
+
+(ert-deftest childframe-wm-add-workspace-appends-and-switches ()
+  "A new workspace becomes the active one and keeps the old one."
+  (let ((controller (cfwm-tests--controller)))
+    (childframe-wm-add-workspace controller 'docs)
+    (let ((state (childframe-wm-state controller)))
+      (should (member 'docs (plist-get state :workspaces)))
+      (should (eq 'docs (plist-get state :active))))))
+
+(ert-deftest childframe-wm-move-workspace-keeps-tabs ()
+  "Moving a pane to another workspace takes its tabs and leaves the layout."
+  (let* ((controller (cfwm-tests--controller))
+         (id (childframe-wm-open controller :buffer (cfwm-tests--buffer) :title "a"))
+         (other (childframe-wm-open controller :buffer (cfwm-tests--buffer) :title "b")))
+    (ignore other)
+    (childframe-wm-set-layout controller 'tree)
+    (childframe-wm-move-workspace controller id 'work)
+    (should (eq 'work (plist-get (cfwm-tests--pane controller id) :workspace)))
+    (should (equal '("a") (cfwm-tests--titles controller id)))))
+
+;;;; Session
+
+(ert-deftest childframe-wm-session-carries-the-tree-and-tabs ()
+  "A saved session records the arrangement and every tab."
+  (let* ((controller (cfwm-tests--controller))
+         (id (childframe-wm-open controller :buffer (cfwm-tests--buffer) :title "one")))
+    (childframe-wm-tab-add controller id (cfwm-tests--buffer) "two")
+    (childframe-wm-set-layout controller 'tree)
+    (let ((saved (childframe-wm-session controller)))
+      (should (= 2 (plist-get saved :version)))
+      (should (equal 'tree (plist-get saved :layout)))
+      (should (plist-get saved :tree))
+      (should (equal '("one" "two")
+                     (mapcar (lambda (tab) (plist-get tab :title))
+                             (plist-get (car (plist-get saved :windows)) :tabs)))))))
+
+(ert-deftest childframe-wm-restore-rebuilds-tabs-and-geometry ()
+  "Restoring a session puts every tab back where it was."
+  (let* ((controller (cfwm-tests--controller))
+         (file (make-temp-file "cfwm-session" nil ".el"))
+         (first (cfwm-tests--buffer "*alpha*"))
+         (second (cfwm-tests--buffer "*beta*"))
+         (id (childframe-wm-open controller :buffer first :title "alpha"
+                                 :intent '(rect 0 0 300 300))))
+    (childframe-wm-tab-add controller id second "beta")
+    (childframe-wm-set-layout controller 'tree)
+    (let ((rect-before (plist-get (cfwm-tests--pane controller id) :rect)))
+      (childframe-wm-save-session controller file)
+      (let ((fresh (cfwm-tests--controller)))
+        (childframe-wm-restore-session file fresh)
+        (let ((panes (childframe-wm-windows fresh)))
+          (should (= 1 (length panes)))
+          (should (equal '("alpha" "beta")
+                         (mapcar (lambda (tab) (plist-get tab :title))
+                                 (plist-get (car panes) :tabs))))
+          (should (equal rect-before (plist-get (car panes) :rect))))))))

@@ -182,8 +182,12 @@ with, so the hit test and the drawing cannot disagree."
   "Return the tab row for WINDOW in COLUMNS cells.
 The row is the pane's control surface: the grip that moves the pane, then one
 block per tab with the active one lit.  Tabs that do not fit fold into a count,
-because a tab that silently vanishes is worse than one that is summarised."
-  (let* ((tabs (cfwm--window-tabs window))
+because a tab that silently vanishes is worse than one that is summarised.
+
+The row stops one cell short of COLUMNS: the caller appends a newline, and a
+line whose last cell is filled wraps, which puts a blank row under every title."
+  (let* ((columns (max 1 (1- columns)))
+         (tabs (cfwm--window-tabs window))
          (active (cfwm--window-active-tab window))
          (grip (propertize (concat cfwm-title--grip " ")
                            'face (list :foreground (if focus "gray70" "gray40"))))
@@ -209,6 +213,10 @@ because a tab that silently vanishes is worse than one that is summarised."
                                 (cfwm-title--idle (cdr cell) frame)))
                             cells "")))
       (cfwm-title--grabbable
+       ;; the newline belongs to the row: a face fills the cell its characters
+       ;; occupy, so a newline without the face leaves one cell at the right
+       ;; edge painted in the frame's own background, which reads as a stray
+       ;; light block closing every title bar
        (propertize (concat grip
                            body
                            (or tail "")
@@ -216,7 +224,8 @@ because a tab that silently vanishes is worse than one that is summarised."
                                                   (string-width grip)
                                                   (string-width body)
                                                   (string-width (or tail ""))))
-                                        ?\s))
+                                        ?\s)
+                           "\n")
                    'face (list :background (cfwm-title--bar frame)
                                :foreground (if focus "gray85" "gray55")
                                :extend t))))))
