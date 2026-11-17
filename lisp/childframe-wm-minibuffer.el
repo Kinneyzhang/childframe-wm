@@ -55,6 +55,9 @@
 (defvar cfwm-input--popup nil
   "The shared input frame, or nil when none was made yet.")
 
+(defvar cfwm-input--parked nil
+  "Non-nil while the input frame is moved out of sight.")
+
 (defvar cfwm-input--parent nil
   "The frame the input frame sits over, so a second parent makes a new one.")
 
@@ -95,6 +98,7 @@ destroyed for every prompt is what stalls the window server."
                               (cons 'tab-line-lines 0)
                               (cons 'mode-line-format nil)
                               (cons 'internal-border-width 2)
+                              (cons 'child-frame-border-width 3)
                               (cons 'cursor-type 'box))))
       (setq cfwm-input--parent parent)
       ;; the prompt has to read as a layer above the panes: one step lighter
@@ -116,10 +120,15 @@ destroyed for every prompt is what stalls the window server."
              (edge (if light "#b07a2a" "#d69a45")))
         (set-face-attribute 'default cfwm-input--popup :background lifted)
         (set-face-attribute 'internal-border cfwm-input--popup :background edge)
+        (set-face-attribute 'child-frame-border cfwm-input--popup
+                            :background edge :foreground edge)
         (set-frame-parameter cfwm-input--popup 'background-color lifted))
       (let ((geometry (cfwm-input--geometry parent)))
         (set-frame-position cfwm-input--popup (nth 0 geometry) (nth 1 geometry))
-        (set-frame-size cfwm-input--popup (nth 2 geometry) (nth 3 geometry) t)))
+        (set-frame-size cfwm-input--popup (nth 2 geometry) (nth 3 geometry) t))
+      ;; parked until a prompt asks for it
+      (set-frame-position cfwm-input--popup 0 -4000)
+      (setq cfwm-input--parked t))
     cfwm-input--popup))
 
 (defun cfwm-input-window (parent)
@@ -132,13 +141,21 @@ stays inside the pane instead."
 (defun cfwm-input--reveal (&rest _)
   "Bring the input frame up while a prompt is open."
   (when (frame-live-p cfwm-input--popup)
+    (when cfwm-input--parked
+      (let ((geometry (cfwm-input--geometry cfwm-input--parent)))
+        (set-frame-position cfwm-input--popup (nth 0 geometry) (nth 1 geometry))
+        (setq cfwm-input--parked nil)))
     (raise-frame cfwm-input--popup)))
 
 (defun cfwm-input--conceal (&rest _)
-  "Put the input frame back under the pane once the prompt closes.
-It stays alive; only its place in the stacking order changes."
+  "Move the input frame out of sight once the prompt closes.
+Lowering is not enough: a child frame that sits under the panes still shows its
+bottom edge between them, which reads as a stray coloured line.  It stays alive
+so the next prompt does not pay for a new window."
   (when (frame-live-p cfwm-input--popup)
-    (ignore-errors (lower-frame cfwm-input--popup))))
+    (unless cfwm-input--parked
+      (set-frame-position cfwm-input--popup 0 -4000)
+      (setq cfwm-input--parked t))))
 
 (defun childframe-wm-input-enable ()
   "Keep the input frame above the panes while a prompt is open."

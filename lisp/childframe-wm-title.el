@@ -64,12 +64,13 @@ blue or purple keeps white ink at the same nominal brightness."
         "black"
       "white")))
 
-(defun cfwm-title--dim (colour)
-  "Return COLOUR mixed halfway to the frame's background.
-A pane that does not hold the keyboard keeps its own hue, just quieter, so the
-row still says which pane it is."
-  (let* ((background (or (face-attribute 'default :background
-                                         (selected-frame) t) "#202020"))
+(defun cfwm-title--dim (colour &optional frame)
+  "Return COLOUR mixed most of the way to FRAME's background.
+A tab that is not the one being shown keeps its own hue, just quieter, so the
+strip still says which tabs are there without competing with the active one."
+  (let* ((frame (or frame (selected-frame)))
+         (background (or (ignore-errors (face-attribute 'default :background nil frame))
+                         "#202020"))
          (a (ignore-errors (color-name-to-rgb colour)))
          (b (ignore-errors (color-name-to-rgb background))))
     (if (not (and a b))
@@ -77,7 +78,23 @@ row still says which pane it is."
       (apply #'format "#%02x%02x%02x"
              (cl-loop for x in a
                       for y in b
-                      collect (round (+ (* 0.85 x) (* 0.15 y))))))))
+                      collect (round (+ (* 0.72 x) (* 0.28 y))))))))
+
+(defun cfwm-title--bar (frame)
+  "Return the colour of FRAME's title bar, one step off the body.
+The row has to read as a bar of its own: tabs on a strip that is the same
+colour as the text underneath look like text rather than controls."
+  (let* ((background (or (ignore-errors (face-attribute 'default :background nil frame))
+                         "#303030"))
+         (rgb (ignore-errors (color-name-to-rgb background)))
+         (light (and rgb (> (apply #'+ rgb) 1.6))))
+    (if rgb
+        (apply #'format "#%02x%02x%02x"
+               (mapcar (lambda (channel)
+                         (round (* 255 (max 0.0 (min 1.0
+                                                    (+ channel (if light -0.06 0.05)))))))
+                       rgb))
+      background)))
 
 (declare-function cfwm--window-tabs "childframe-wm-record" (window))
 (declare-function cfwm--window-active-tab "childframe-wm-record" (window))
@@ -86,15 +103,35 @@ row still says which pane it is."
 (declare-function childframe-wm-tab-select "childframe-wm" (controller id tab-id))
 (declare-function cfwm--window-record "childframe-wm" (controller id))
 (declare-function cfwm-surface--title-bar "childframe-wm-surface" (&optional frame))
+(declare-function cfwm-drag-tab "childframe-wm-drag" (event))
 
-(defconst cfwm-title--grip "\u283f"
+(defconst cfwm-title--grip "\u2261"
   "The handle that moves the whole pane, left of the tabs.
 A single-tab pane has almost no blank space beside its tab, so the two drags the
 row has to offer need a piece of the row that belongs to neither of them.")
 
+(defun cfwm-title--tab-at (window x)
+  "Return (TAB-ID . INDEX) for the tab at pixel X in WINDOW's title row.
+INDEX counts from zero among the tabs that are actually drawn, so a drop can
+ask where between them the pointer is.  Returns nil on the grip or on the blank
+part of the row, which is where a pane drag starts instead."
+  (let* ((tabs (cfwm--window-tabs window))
+         (char (frame-char-width (window-frame window)))
+         (cursor (* char (1+ (string-width cfwm-title--grip))))
+         (found nil))
+    (cl-loop for tab in tabs
+             for index from 0
+             for label = (cfwm-title--tab-label tab)
+             for width = (* char (string-width label))
+             when (and (<= cursor x) (< x (+ cursor width)))
+             do (setq found (cons (cfwm--tab-id tab) index))
+             while (not found)
+             do (setq cursor (+ cursor width)))
+    found))
+
 (defvar cfwm-title--tab-map
   (let ((map (make-sparse-keymap)))
-    (define-key map [down-mouse-1] #'cfwm-title--tab-press)
+    (define-key map [down-mouse-1] #'cfwm-drag-tab)
     map)
   "Key map that turns a press on a tab into a switch to that tab.")
 
@@ -130,12 +167,12 @@ with, so the hit test and the drawing cannot disagree."
                 'local-map cfwm-title--tab-map
                 'help-echo "点一下切到这个标签；中键关掉它")))
 
-(defun cfwm-title--idle (label)
+(defun cfwm-title--idle (label frame)
   "Return LABEL painted as a tab that is not the one being shown."
   (let* ((face (get-text-property 0 'face label))
          (colour (plist-get face :background)))
     (propertize (substring-no-properties label)
-                'face (list :background (cfwm-title--dim colour)
+                'face (list :background (cfwm-title--dim colour frame)
                             :foreground (plist-get face :foreground))
                 'cfwm-tab-id (get-text-property 0 'cfwm-tab-id label)
                 'local-map cfwm-title--tab-map
@@ -146,7 +183,6 @@ with, so the hit test and the drawing cannot disagree."
 The row is the pane's control surface: the grip that moves the pane, then one
 block per tab with the active one lit.  Tabs that do not fit fold into a count,
 because a tab that silently vanishes is worse than one that is summarised."
-  (ignore frame)
   (let* ((tabs (cfwm--window-tabs window))
          (active (cfwm--window-active-tab window))
          (grip (propertize (concat cfwm-title--grip " ")
@@ -170,17 +206,20 @@ because a tab that silently vanishes is worse than one that is summarised."
            (body (mapconcat (lambda (cell)
                               (if (eq (car cell) active)
                                   (cdr cell)
-                                (cfwm-title--idle (cdr cell))))
+                                (cfwm-title--idle (cdr cell) frame)))
                             cells "")))
       (cfwm-title--grabbable
-       (concat grip
-               body
-               (or tail "")
-               (make-string (max 0 (- columns
-                                      (string-width grip)
-                                      (string-width body)
-                                      (string-width (or tail ""))))
-                            ?\s))))))
+       (propertize (concat grip
+                           body
+                           (or tail "")
+                           (make-string (max 0 (- columns
+                                                  (string-width grip)
+                                                  (string-width body)
+                                                  (string-width (or tail ""))))
+                                        ?\s))
+                   'face (list :background (cfwm-title--bar frame)
+                               :foreground (if focus "gray85" "gray55")
+                               :extend t))))))
 
 (defvar cfwm-title--drag-map
   (let ((map (make-sparse-keymap)))

@@ -487,6 +487,8 @@ Return WORKSPACE.  Signals `childframe-wm-error' for an unknown workspace."
   (delq nil (mapcar (lambda (id) (gethash id (cfwm--controller-windows controller)))
                     (cfwm--controller-stack controller))))
 
+(declare-function cfwm-surface--hide-mode-line "childframe-wm-surface" (buffer))
+
 (defun cfwm--tab-show (window)
   "Show the active tab of WINDOW, or the first one that still has a buffer.
 Returns the tab it managed to show, or nil."
@@ -497,7 +499,10 @@ Returns the tab it managed to show, or nil."
         (when (frame-live-p frame)
           (let ((root (frame-root-window frame)))
             (unless (eq (window-buffer root) (cfwm--tab-buffer tab))
-              (set-window-buffer root (cfwm--tab-buffer tab)))))
+              (set-window-buffer root (cfwm--tab-buffer tab))
+              ;; a pane has no mode line, and a buffer that has just been put
+              ;; in one has not been told that yet
+              (cfwm-surface--hide-mode-line (cfwm--tab-buffer tab)))))
         (setf (cfwm--window-title window) (cfwm--tab-title tab))
         (when (frame-live-p (cfwm--window-frame window))
           (cfwm-surface--title-bar (cfwm--window-frame window)))
