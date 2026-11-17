@@ -136,6 +136,11 @@
    "name": "childframe-wm-open-records-the-input-and-fit-policies",
    "file": "tests/childframe-wm-tests.el",
    "purpose": "KEYS nil and FIT are recorded in the public window state."
+  },
+  {
+   "name": "childframe-wm-drops-keep-every-pane-the-same-width",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Dropping panes on each other never squeezes one of them narrower."
   }
  ]
 }

@@ -123,6 +123,24 @@ is the half the preview left uncovered."
          ('top (cfwm-tree--split 'v 0.5 dragged-node target-node))
          ('bottom (cfwm-tree--split 'v 0.5 target-node dragged-node)))))))
 
+(defun cfwm-tree--balance (node)
+  "Return NODE with every split dividing its length by its leaf count.
+A drop turns a leaf into a split, and a split nested inside a split on the same
+axis keeps halving one pane's share: four panes dropped in a row leave a column
+176 pixels wide.  Setting each ratio from the number of leaves below it gives
+every pane an equal share and leaves the arrangement exactly as the user made
+it, which is why this rescales instead of rebuilding."
+  (cond
+   ((null node) nil)
+   ((cfwm-tree--leaf-p node) node)
+   (t (let* ((first (cfwm-tree--balance (cfwm-tree--first node)))
+             (second (cfwm-tree--balance (cfwm-tree--second node)))
+             (n1 (length (cfwm-tree--leaves first)))
+             (n2 (length (cfwm-tree--leaves second))))
+        (cfwm-tree--split (cfwm-tree--axis node)
+                          (/ (float n1) (max 1 (+ n1 n2)))
+                          first second)))))
+
 (defun cfwm-tree--build (ids &optional axis)
   "Return a balanced tree of IDS, splitting on AXIS and then alternating."
   (cond

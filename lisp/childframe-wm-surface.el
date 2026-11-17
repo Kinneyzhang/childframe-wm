@@ -20,6 +20,16 @@
 (require 'childframe-wm-title)
 (require 'childframe-wm-drag)
 
+(declare-function childframe-wm-split-below "childframe-wm" ())
+(declare-function childframe-wm-split-right "childframe-wm" ())
+(declare-function childframe-wm-close-focused "childframe-wm" ())
+(declare-function childframe-wm-toggle-maximize-focused "childframe-wm" ())
+(declare-function childframe-wm-cycle "childframe-wm" (&optional n))
+(declare-function childframe-wm-focus-main-frame "childframe-wm" ())
+(declare-function childframe-wm-focus-left "childframe-wm" ())
+(declare-function childframe-wm-focus-right "childframe-wm" ())
+(declare-function childframe-wm-focus-up "childframe-wm" ())
+(declare-function childframe-wm-focus-down "childframe-wm" ())
 (declare-function etaf-mount "etaf" (buffer-or-name view &optional options))
 (declare-function etaf-runtime-for-buffer "etaf" (buffer-or-name))
 (declare-function etaf-runtime-refit "etaf" (runtime viewport-width &optional viewport-height))
@@ -157,7 +167,8 @@ the one piece of state the page does not have to be told twice."
               (id (frame-parameter frame 'cfwm-window-id)))
           (cfwm-surface--hide-mode-line buffer)
           (cfwm-drag-bind-edges buffer id)
-          (cfwm-drag-bind-grip buffer))))
+          (cfwm-drag-bind-grip buffer)
+          (cfwm-surface--pane-mode 1))))
     ;; Focus first: the title row paints its controls from the focus state.
     ;; `select-frame' alone leaves the window system's keyboard where it was,
     ;; so the next keystroke would still reach the frame underneath.
@@ -454,6 +465,43 @@ would be rebuilt on every focus event, which reads as a flicker."
   "Controllers this presenter has drawn windows for.
 A dead frame is gone from `frame-list', so the controller has to be remembered
 when its first window opens to notice later that one of its frames vanished.")
+
+(defvar cfwm-surface--pane-map
+  (let ((map (make-sparse-keymap)))
+    ;; remap, not rebind: the keys keep their own prefix maps, and a command a
+    ;; pane cannot honour is answered by the layout instead.  Rebinding
+    ;; "C-x 2" in a minor mode map would make a C-x prefix holding only "2",
+    ;; and C-x C-f would stop working inside a pane.
+    (define-key map [remap split-window-below] #'childframe-wm-split-below)
+    (define-key map [remap split-window-right] #'childframe-wm-split-right)
+    (define-key map [remap delete-window] #'childframe-wm-close-focused)
+    (define-key map [remap delete-other-windows] #'childframe-wm-toggle-maximize-focused)
+    (define-key map [remap other-window] #'childframe-wm-cycle)
+    (define-key map [remap other-frame] #'childframe-wm-focus-main-frame)
+    (define-key map [remap windmove-left] #'childframe-wm-focus-left)
+    (define-key map [remap windmove-right] #'childframe-wm-focus-right)
+    (define-key map [remap windmove-up] #'childframe-wm-focus-up)
+    (define-key map [remap windmove-down] #'childframe-wm-focus-down)
+    map)
+  "Key map that answers window commands with pane commands inside a pane.")
+
+(define-minor-mode cfwm-surface--pane-mode
+  "Answer Emacs's window commands with the layout's own operations.
+Every pane is a frame holding one window, so a window split inside it would put
+the title row in both halves and let the split change the pane's own size.  The
+commands keep their keys and change their meaning."
+  :lighter nil
+  :keymap cfwm-surface--pane-map)
+
+(defun cfwm-surface--keep-single-window ()
+  "Merge any extra window in a pane back into its only window.
+A command that reaches `split-window' without going through the remapped one
+would otherwise leave a window tree the layout cannot see."
+  (dolist (frame (cfwm-surface--frames))
+    (when (and (frame-live-p frame)
+               (cdr (window-list frame)))
+      (with-selected-frame frame
+        (ignore-errors (delete-other-windows (frame-root-window frame)))))))
 
 (defun cfwm-surface--remember (controller)
   "Remember CONTROLLER as one this presenter draws."

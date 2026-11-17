@@ -357,3 +357,26 @@
 
 (provide 'childframe-wm-tests)
 ;;; childframe-wm-tests.el ends here
+
+(ert-deftest childframe-wm-drops-keep-every-pane-the-same-width ()
+  "Dropping panes on each other never squeezes one of them narrower.
+A drop turns the target into a split, and a split nested in a split on the same
+axis divides that pane's share again; four drops in a row used to leave a
+column 176 pixels wide out of 1440."
+  (let ((controller (cfwm-tests--controller)))
+    (dotimes (i 4)
+      (childframe-wm-open controller
+                          :title (format "w%d" (1+ i))
+                          :buffer (cfwm-tests--buffer)))
+    (childframe-wm-set-layout controller 'tree)
+    (dotimes (_ 6)
+      (let* ((ids (mapcar (lambda (pane) (plist-get pane :id))
+                          (childframe-wm-windows controller)))
+             (dragged (car ids))
+             (target (cadr ids)))
+        (childframe-wm-tree-drop controller dragged target
+                                 (if (zerop (random 2)) 'left 'top))))
+    (let* ((panes (childframe-wm-windows controller))
+           (widths (mapcar (lambda (pane) (nth 2 (plist-get pane :rect))) panes)))
+      (should (= 4 (length panes)))
+      (should (= 1 (length (delete-dups widths)))))))

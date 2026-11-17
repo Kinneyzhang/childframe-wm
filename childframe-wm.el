@@ -789,12 +789,150 @@ placed."
 Returns the new tree.  TARGET keeps the half the preview left uncovered."
   (let* ((ids (mapcar #'cfwm--window-id (cfwm--visible-windows controller)))
          (tree (or (cfwm--controller-tree controller) (cfwm-tree--build ids)))
-         (placed (cfwm-tree--split-at tree target dragged side)))
+         (placed (cfwm-tree--split-at tree target dragged side))
+         (placed (when placed (cfwm-tree--balance placed))))
     (when placed
+      (cfwm--push-undo controller)
       (setf (cfwm--controller-tree controller) placed
             (cfwm--controller-tree-locked controller) t)
       (childframe-wm-retile controller))
     (cfwm--controller-tree controller)))
+
+(defvar cfwm-undo-limit 20
+  "How many layout changes the undo history keeps.")
+
+(defvar cfwm--undo-stack nil
+  "Snapshots of the layout, newest first.
+A snapshot is the split tree: the arrangement is what a user means to take
+back, and the buffers a pane shows are not something an undo should touch.")
+
+(defun cfwm--push-undo (controller)
+  "Remember CONTROLLER's layout before it changes."
+  (when (cfwm--controller-tree controller)
+    (push (cons (cfwm--controller-tree controller)
+                (mapcar #'cfwm--window-id (cfwm--visible-windows controller)))
+          cfwm--undo-stack)
+    (when (> (length cfwm--undo-stack) cfwm-undo-limit)
+      (setq cfwm--undo-stack (cl-subseq cfwm--undo-stack 0 cfwm-undo-limit)))))
+
+(defun childframe-wm-undo ()
+  "Put the layout back the way it was before the last change."
+  (interactive)
+  (let ((controller (cfwm--active-controller)))
+    (if (null cfwm--undo-stack)
+        (user-error "Nothing to undo")
+      (let* ((snapshot (pop cfwm--undo-stack))
+             (tree (car snapshot))
+             (known (cdr snapshot))
+             (now (mapcar #'cfwm--window-id (cfwm--visible-windows controller))))
+        ;; a pane the snapshot never knew came from the change being undone
+        (dolist (id now)
+          (unless (memq id known)
+            (ignore-errors (childframe-wm-close controller id))))
+        (let* ((ids (mapcar #'cfwm--window-id (cfwm--visible-windows controller)))
+               (kept (cfwm-tree--keep tree ids)))
+          (setf (cfwm--controller-tree controller) kept
+                (cfwm--controller-tree-locked controller) (and kept t))
+          (childframe-wm-retile controller)
+          (message "Layout undone"))))))
+
+(defun childframe-wm-split (controller id side)
+  "Split pane ID along SIDE, showing the same buffer in both halves.
+SIDE is `left', `right', `top' or `bottom' and names where the new pane goes.
+This is what a window split means here: a pane holds exactly one window, so a
+split makes a second pane and hands its geometry to the layout."
+  (let ((record (cfwm--window-record controller id)))
+    (unless record
+      (signal 'childframe-wm-error (list "unknown window" id)))
+    (cfwm--push-undo controller)
+    (let* ((host (cfwm--window-host record))
+           (new-id (childframe-wm-open controller
+                                       :title (cfwm--window-title record)
+                                       :buffer (plist-get host :buffer)
+                                       :workspace (cfwm--window-workspace record)))
+           (ids (mapcar #'cfwm--window-id (cfwm--visible-windows controller)))
+           (tree (or (cfwm--controller-tree controller) (cfwm-tree--build ids)))
+           (placed (cfwm-tree--split-at tree id new-id side)))
+      (when placed
+        (setf (cfwm--controller-tree controller) (cfwm-tree--balance placed)
+              (cfwm--controller-tree-locked controller) t))
+      (childframe-wm-retile controller)
+      new-id)))
+
+(defun childframe-wm-split-focused (side)
+  "Split the focused pane along SIDE."
+  (interactive
+   (list (intern (completing-read "Side: " '("left" "right" "top" "bottom")))))
+  (let* ((controller (cfwm--active-controller))
+         (id (cfwm--current-pane controller)))
+    (unless id
+      (user-error "No pane to split"))
+    (childframe-wm-split controller id side)))
+
+(defun childframe-wm-split-below ()
+  "Split the focused pane, putting the new pane below it."
+  (interactive)
+  (childframe-wm-split-focused 'bottom))
+
+(defun childframe-wm-split-right ()
+  "Split the focused pane, putting the new pane to its right."
+  (interactive)
+  (childframe-wm-split-focused 'right))
+
+(defun cfwm--rect-centre (rect)
+  "Return the centre of RECT as a cons."
+  (cons (+ (nth 0 rect) (/ (nth 2 rect) 2))
+        (+ (nth 1 rect) (/ (nth 3 rect) 2))))
+
+(defun childframe-wm-focus-direction (directory)
+  "Focus the pane next to the current one in DIRECTION.
+DIRECTION is `left', `right', `up' or `down'.  The nearest pane whose centre
+lies that way wins, so a pane beside the cursor is chosen even when the two are
+not the same size."
+  (interactive
+   (list (intern (completing-read "Direction: "
+                                  '("left" "right" "up" "down")))))
+  (let* ((controller (cfwm--active-controller))
+         (current (cfwm--current-pane controller))
+         (record (and current (cfwm--window-record controller current)))
+         (rect (and record (cfwm--window-rect record))))
+    (unless rect
+      (user-error "No pane is focused"))
+    (let* ((centre (cfwm--rect-centre rect))
+           (cx (car centre))
+           (cy (cdr centre))
+           (best nil)
+           (best-distance most-positive-fixnum))
+      (dolist (window (cfwm--visible-windows controller))
+        (unless (eq (cfwm--window-id window) current)
+          (let* ((other (cfwm--window-rect window))
+                 (oc (cfwm--rect-centre other))
+                 (dx (- (car oc) cx))
+                 (dy (- (cdr oc) cy))
+                 (along (pcase directory
+                          ('left (- dx))
+                          ('right dx)
+                          ('up (- dy))
+                          ('down dy)))
+                 (across (if (memq directory '(left right)) (abs dy) (abs dx))))
+            (when (and (> along 0) (< (+ along across) best-distance))
+              (setq best-distance (+ along across)
+                    best (cfwm--window-id window))))))
+      (if best
+          (childframe-wm-focus controller best)
+        (user-error "No pane to the %s" directory)))))
+
+(defun childframe-wm-focus-left () (interactive) (childframe-wm-focus-direction 'left))
+(defun childframe-wm-focus-right () (interactive) (childframe-wm-focus-direction 'right))
+(defun childframe-wm-focus-up () (interactive) (childframe-wm-focus-direction 'up))
+(defun childframe-wm-focus-down () (interactive) (childframe-wm-focus-direction 'down))
+
+(defun childframe-wm-focus-main-frame ()
+  "Give the keyboard back to the frame the panes float over."
+  (interactive)
+  (let ((main (cfwm--top-frame (selected-frame))))
+    (when (frame-live-p main)
+      (select-frame-set-input-focus main))))
 
 (defun childframe-wm-set-layout (controller layout)
   "Switch CONTROLLER to LAYOUT, either `floating' or `tile'.
@@ -817,7 +955,7 @@ on from there."
 (defun childframe-wm-toggle-layout ()
   "Switch the default controller between `floating' and `tile'."
   (interactive)
-  (let* ((controller (childframe-wm-controller))
+  (let* ((controller (cfwm--active-controller))
          (next (if (eq (cfwm--controller-layout controller) 'tile) 'floating 'tile)))
     (childframe-wm-set-layout controller next)
     (message "%s" (if (eq next 'tile) "平铺布局" "浮动布局"))
@@ -839,7 +977,7 @@ brought forward without dragging it.  Returns ID."
 (defun childframe-wm-swap-master-focused ()
   "Bring the focused window of the default controller to the master slot."
   (interactive)
-  (let* ((controller (childframe-wm-controller))
+  (let* ((controller (cfwm--active-controller))
          (id (cfwm--focused controller)))
     (and id (childframe-wm-swap-master controller id))))
 
@@ -848,8 +986,20 @@ brought forward without dragging it.  Returns ID."
   (interactive
    (list (intern (completing-read "Tile style: " '("master" "grid" "columns") nil t))))
   (setq childframe-wm-tile-style style)
-  (childframe-wm-retile (childframe-wm-controller))
+  (childframe-wm-retile (cfwm--active-controller))
   style)
+
+(defun cfwm--current-pane (controller)
+  "Return the pane holding the keyboard, or the newest visible one.
+`cfwm--focused' answers the newest window, which after a split is the new pane
+rather than the one the user is typing in; a direction key has to move from the
+pane the keyboard is actually in."
+  (let ((selected (frame-parameter (selected-frame) 'cfwm-window-id)))
+    (if (and selected
+             (eq (frame-parameter (selected-frame) 'cfwm-controller) controller)
+             (cfwm--window-record controller selected))
+        selected
+      (cfwm--focused controller))))
 
 (defun cfwm--focused (controller)
   "Return the newest window of CONTROLLER that is not minimized, or nil."
@@ -960,7 +1110,7 @@ that has the keyboard."
 Return the number of windows reopened."
   (interactive)
   (let* ((file (or file childframe-wm-session-file))
-         (controller (childframe-wm-controller)))
+         (controller (cfwm--active-controller)))
     (unless (file-readable-p file)
       (user-error "没有保存的会话：%s" file))
     (with-temp-buffer
@@ -1051,6 +1201,13 @@ Nil means they create one on first use, with a single `main' workspace and the
 (defconst childframe-wm--cascade-step 24
   "Offset in pixels between two windows opened by the interactive commands.")
 
+(defun cfwm--active-controller ()
+  "Return the controller of the pane holding the keyboard.
+Commands that act on the focused pane must follow that pane; the default
+controller is only the one a bare `childframe-wm-mode' command creates."
+  (or (frame-parameter (selected-frame) 'cfwm-controller)
+      (childframe-wm-controller)))
+
 (defun childframe-wm-controller ()
   "Return the default controller, creating it on first use."
   (or childframe-wm-default-controller
@@ -1067,7 +1224,7 @@ Nil means they create one on first use, with a single `main' workspace and the
 (defun childframe-wm-open-buffer (buffer)
   "Show BUFFER in a new window of the default controller and focus it."
   (interactive "bBuffer: ")
-  (let* ((controller (childframe-wm-controller))
+  (let* ((controller (cfwm--active-controller))
          (id (childframe-wm-open controller
                                  :buffer buffer
                                  :title (buffer-name buffer)
@@ -1083,7 +1240,7 @@ Nil means they create one on first use, with a single `main' workspace and the
 (defun childframe-wm-cycle (&optional n)
   "Focus the next window in the stack, N times."
   (interactive "p")
-  (let* ((controller (childframe-wm-controller))
+  (let* ((controller (cfwm--active-controller))
          (stack (cfwm--controller-stack controller)))
     (when stack
       (let* ((steps (or n 1))
@@ -1094,14 +1251,14 @@ Nil means they create one on first use, with a single `main' workspace and the
 (defun childframe-wm-minimize-focused ()
   "Minimize the focused window of the default controller."
   (interactive)
-  (let* ((controller (childframe-wm-controller))
+  (let* ((controller (cfwm--active-controller))
          (id (cfwm--focused controller)))
     (and id (childframe-wm-minimize controller id))))
 
 (defun childframe-wm-restore-window ()
   "Pick a minimized window of the default controller and show it again."
   (interactive)
-  (let* ((controller (childframe-wm-controller))
+  (let* ((controller (cfwm--active-controller))
          (minimized (cl-remove-if-not
                      (lambda (id)
                        (let ((window (cfwm--window-record controller id)))
@@ -1121,7 +1278,7 @@ Nil means they create one on first use, with a single `main' workspace and the
 (defun childframe-wm-switch-workspace-interactively ()
   "Prompt for a workspace of the default controller and switch to it."
   (interactive)
-  (let* ((controller (childframe-wm-controller))
+  (let* ((controller (cfwm--active-controller))
          (workspaces (cfwm--controller-workspaces controller))
          (name (completing-read "Workspace: " (mapcar #'symbol-name workspaces)
                                 nil t nil nil
@@ -1131,19 +1288,19 @@ Nil means they create one on first use, with a single `main' workspace and the
 (defun childframe-wm-toggle-maximize-focused ()
   "Maximize the focused window, or give it back its previous size."
   (interactive)
-  (let* ((controller (childframe-wm-controller))
+  (let* ((controller (cfwm--active-controller))
          (id (cfwm--focused controller)))
     (and id (childframe-wm-toggle-maximize controller id))))
 
 (defun childframe-wm-move-focused (dx dy)
   "Move the focused window of the default controller by DX and DY pixels."
-  (let* ((controller (childframe-wm-controller))
+  (let* ((controller (cfwm--active-controller))
          (id (cfwm--focused controller)))
     (and id (childframe-wm-move controller id dx dy))))
 
 (defun childframe-wm-resize-focused (dw dh)
   "Resize the focused window of the default controller by DW and DH pixels."
-  (let* ((controller (childframe-wm-controller))
+  (let* ((controller (cfwm--active-controller))
          (id (cfwm--focused controller)))
     (and id (childframe-wm-resize controller id dw dh))))
 
@@ -1172,7 +1329,7 @@ The prefix stays armed afterwards, so the arrows can be held down."
 (defun childframe-wm-close-focused ()
   "Close the focused window of the default controller."
   (interactive)
-  (let* ((controller (childframe-wm-controller))
+  (let* ((controller (cfwm--active-controller))
          (id (cfwm--focused controller)))
     (and id (childframe-wm-close controller id))))
 
@@ -1186,7 +1343,7 @@ The prefix stays armed afterwards, so the arrows can be held down."
   "m" #'childframe-wm-minimize-focused
   "s" #'childframe-wm-switch-workspace-interactively
   "M" #'childframe-wm-toggle-maximize-focused
-  "l" #'childframe-wm-toggle-layout
+  "L" #'childframe-wm-toggle-layout
   "x" #'childframe-wm-swap-master-focused
   "<left>" #'childframe-wm-nudge
   "<right>" #'childframe-wm-nudge
@@ -1195,7 +1352,15 @@ The prefix stays armed afterwards, so the arrows can be held down."
   "S-<left>" #'childframe-wm-nudge
   "S-<right>" #'childframe-wm-nudge
   "S-<up>" #'childframe-wm-nudge
-  "S-<down>" #'childframe-wm-nudge)
+  "S-<down>" #'childframe-wm-nudge
+  "u" #'childframe-wm-undo
+  "o" #'childframe-wm-focus-main-frame
+  "h" #'childframe-wm-focus-left
+  "j" #'childframe-wm-focus-down
+  "k" #'childframe-wm-focus-up
+  "l" #'childframe-wm-focus-right
+  "2" #'childframe-wm-split-below
+  "3" #'childframe-wm-split-right)
 
 (defvar-keymap childframe-wm-mode-map
   :doc "Key map of `childframe-wm-mode'."
