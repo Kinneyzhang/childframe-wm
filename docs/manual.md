@@ -222,6 +222,10 @@ same buffer), `C-x 3` adds a pane.
 
 ## 8. Dragging
 
+The drag handle is the `≡` grip at the left of a pane's title row; a tab moves by
+gripping the tab itself. Both are the row you already see, so there is nothing
+hidden to discover.
+
 | Grab | Drop on | Result |
 | --- | --- | --- |
 | the grip `≡` | half of another pane | that pane splits; the arrangement re-tiles |
