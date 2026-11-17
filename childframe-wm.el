@@ -168,6 +168,10 @@
 ;; what a drag calls on release, and what a caller uses to arrange panes from
 ;; Lisp.
 ;;
+;; Function: childframe-wm-add-workspace (controller name)
+;; Add NAME to CONTROLLER's workspaces when it is new, then switch to it.
+;; Returns NAME.  Signals `childframe-wm-error' when NAME is not a symbol.
+;;
 ;; Function: childframe-wm-split (controller id side)
 ;; Split pane ID along SIDE, showing the same buffer in both halves.  SIDE names
 ;; where the new pane goes.  Returns the new pane's id.  Signals
@@ -293,7 +297,8 @@
     (unless (and (listp spaces) spaces (cl-every #'symbolp spaces)
                  (= (length spaces) (length (delete-dups (copy-sequence spaces)))))
       (signal 'childframe-wm-error (list "workspaces must be a nonempty list of unique symbols" spaces)))
-    (cfwm--controller-create
+    (let ((controller
+           (cfwm--controller-create
      :name (or name "*childframe-wm*")
      :workspaces spaces
      :active (car spaces)
@@ -309,6 +314,12 @@
      :tree nil
      :tree-locked nil
      :serial 0)))
+      ;; the frame knows which controller draws on it, so the taskbar and the
+      ;; focused commands find it without being told
+      (let ((parent (cfwm--controller-parent controller)))
+        (when (frame-live-p parent)
+          (set-frame-parameter parent 'cfwm-controller controller)))
+      controller)))
 
 (defun childframe-wm-windows (controller)
   "Return detached public state for every window, newest first."
@@ -460,6 +471,19 @@ Return WORKSPACE.  Signals `childframe-wm-error' for an unknown workspace."
   "Return CONTROLLER's records, newest first."
   (delq nil (mapcar (lambda (id) (gethash id (cfwm--controller-windows controller)))
                     (cfwm--controller-stack controller))))
+
+(defun childframe-wm-add-workspace (controller name)
+  "Add NAME to CONTROLLER's workspaces if it is new, and switch to it.
+Returns NAME.  Signals `childframe-wm-error' when NAME is not a symbol, which
+is what keeps a typo from silently making a second workspace that looks the
+same."
+  (unless (symbolp name)
+    (signal 'childframe-wm-error (list "workspace name must be a symbol" name)))
+  (unless (memq name (cfwm--controller-workspaces controller))
+    (setf (cfwm--controller-workspaces controller)
+          (append (cfwm--controller-workspaces controller) (list name))))
+  (childframe-wm-switch-workspace controller name)
+  name)
 
 (defun childframe-wm-move (controller id dx dy)
   "Move window ID in CONTROLLER by DX and DY pixels.  Return its new rect."

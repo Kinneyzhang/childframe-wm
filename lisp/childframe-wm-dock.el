@@ -29,6 +29,12 @@
 (declare-function cfwm--window-id "childframe-wm-record" (window))
 (declare-function cfwm--window-title "childframe-wm-record" (window))
 (declare-function cfwm--window-state "childframe-wm-record" (window))
+(defvar childframe-wm-default-controller)
+(declare-function cfwm--controller-active "childframe-wm" (controller))
+(declare-function cfwm--controller-workspaces "childframe-wm" (controller))
+(declare-function childframe-wm-switch-workspace "childframe-wm" (controller workspace))
+(declare-function childframe-wm-add-workspace "childframe-wm" (controller name))
+(declare-function childframe-wm-focus-main-frame "childframe-wm" ())
 
 (defface cfwm-dock-entry
   '((t :inherit tab-bar-tab-inactive))
@@ -70,10 +76,12 @@ Empty when no window is open."
 (defun cfwm-dock-tabs ()
   "Return the dock of the selected frame's tab bar as `tab-bar-format' entries.
 Empty when no window is open, so the tab bar looks exactly as it did before."
-  (let ((controller (and (boundp 'childframe-wm-default-controller)
-                         childframe-wm-default-controller)))
+  (let* ((frame (or (frame-parent (selected-frame)) (selected-frame)))
+         (controller (or (frame-parameter frame 'cfwm-controller)
+                         (and (boundp 'childframe-wm-default-controller)
+                              childframe-wm-default-controller))))
     (when controller
-      (let* ((frame (or (frame-parent (selected-frame)) (selected-frame)))
+      (let* (
              ;; Stable order: a button must not move when the focus moves.
              (windows (seq-filter
                        (lambda (window)
@@ -90,8 +98,74 @@ Empty when no window is open, so the tab bar looks exactly as it did before."
             (when (<= (+ used width) budget)
               (push entry entries)
               (setq used (+ used width)))))
-        (when entries
-          (cons (cfwm-dock--separator) (nreverse entries)))))))
+        (append (cfwm-dock--home frame)
+                (cfwm-dock--workspaces controller)
+                (when entries (list (cfwm-dock--separator)))
+                (nreverse entries))))))
+
+(defun cfwm-dock--home (frame)
+  "Return the entry that gives the keyboard back to FRAME's own buffer.
+The button is always there: without it a user who closed every pane the mouse
+way has no visible way out."
+  (ignore frame)
+  (list (list 'cfwm-dock-home 'menu-item
+              (propertize " ⌂ " 'face 'cfwm-dock-entry)
+              #'childframe-wm-focus-main-frame
+              :help "回到主窗口")))
+
+(defun cfwm-dock--workspaces (controller)
+  "Return one button per workspace of CONTROLLER, plus the one that adds one."
+  (let ((active (cfwm--controller-active controller)))
+    (append
+     (mapcar (lambda (workspace)
+               (let ((count (length (seq-filter
+                                     (lambda (window)
+                                       (eq (cfwm--window-workspace window) workspace))
+                                     (cfwm--stable-windows controller)))))
+                 (list (intern (format "cfwm-dock-ws-%s" workspace))
+                       'menu-item
+                       (propertize (format " %s%s(%d) "
+                                           (if (eq workspace active) "◆" " ")
+                                           workspace count)
+                                   'face (if (eq workspace active)
+                                             'cfwm-dock-entry-focused
+                                           'cfwm-dock-entry)
+                                   'cfwm-controller controller
+                                   'cfwm-workspace workspace)
+                       #'childframe-wm-dock-switch-workspace
+                       :help (format "切到工作区 %s（%d 个窗格）" workspace count))))
+             (cfwm--controller-workspaces controller))
+     (list (list 'cfwm-dock-ws-add 'menu-item
+                 (propertize " + " 'face 'cfwm-dock-entry)
+                 #'childframe-wm-dock-new-workspace
+                 :help "新建工作区")))))
+
+(defun cfwm-dock--workspace-target ()
+  "Return (CONTROLLER . WORKSPACE) for the workspace button under the click."
+  (let* ((posn (event-start last-command-event))
+         (string (car (posn-string posn)))
+         (index (cdr (posn-string posn))))
+    (when (stringp string)
+      (cons (get-text-property index 'cfwm-controller string)
+            (get-text-property index 'cfwm-workspace string)))))
+
+(defun childframe-wm-dock-switch-workspace ()
+  "Switch to the workspace whose button was clicked."
+  (interactive)
+  (let ((target (cfwm-dock--workspace-target)))
+    (when (and (car target) (cdr target))
+      (childframe-wm-switch-workspace (car target) (cdr target)))))
+
+(defun childframe-wm-dock-new-workspace ()
+  "Add a workspace and switch to it."
+  (interactive)
+  (let* ((frame (or (frame-parent (selected-frame)) (selected-frame)))
+         (controller (or (frame-parameter frame 'cfwm-controller)
+                         childframe-wm-default-controller)))
+    (when controller
+      (let ((name (intern (format "work%d"
+                                  (1+ (length (cfwm--controller-workspaces controller)))))))
+        (childframe-wm-add-workspace controller name)))))
 
 (defun cfwm-dock--reserved-width (frame)
   "Return the pixels the real tabs and the add button need on FRAME."
