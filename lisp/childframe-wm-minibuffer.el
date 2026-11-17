@@ -118,7 +118,17 @@ destroyed for every prompt is what stalls the window server."
                             :background edge :foreground edge)
         (set-face-attribute 'child-frame-border cfwm-input--popup
                             :background edge :foreground edge)
-        (set-frame-parameter cfwm-input--popup 'background-color body))
+        (set-frame-parameter cfwm-input--popup 'background-color body)
+        ;; the prompt has to sit inside the frame, not against its edge: a bar
+        ;; of the strip colour on top and one column of margin on each side is
+        ;; what makes the popup read as a layer rather than a cropped buffer
+        (set-face-attribute 'header-line cfwm-input--popup
+                            :background (plist-get palette :bar)
+                            :foreground (plist-get palette :ink-muted))
+        (let ((root (frame-root-window cfwm-input--popup)))
+          (set-window-parameter root 'header-line-format " ")
+          (set-window-margins root 1 1)
+          (set-window-fringes root 0 0)))
       (let ((geometry (cfwm-input--geometry parent)))
         (set-frame-position cfwm-input--popup (nth 0 geometry) (nth 1 geometry))
         (set-frame-size cfwm-input--popup (nth 2 geometry) (nth 3 geometry) t))

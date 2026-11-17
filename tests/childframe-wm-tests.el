@@ -669,3 +669,112 @@ to stay readable and the muted label has to remain legible in either palette."
             (should (>= (childframe-wm-palette-contrast chip-ink chip) 4.5))))
         (should (stringp (plist-get palette :accent)))
         (cl-assert (stringp surface) nil "%s surface" name)))))
+
+
+
+(defun cfwm-tests--place (controller id rect)
+  "Put pane ID at RECT through the public geometry commands."
+  (let* ((pane (cfwm-tests--pane controller id))
+         (now (plist-get pane :rect)))
+    (childframe-wm-move controller id (- (nth 0 rect) (nth 0 now))
+                        (- (nth 1 rect) (nth 1 now)))
+    (childframe-wm-resize controller id (- (nth 2 rect) (nth 2 now))
+                          (- (nth 3 rect) (nth 3 now)))
+    (plist-get (cfwm-tests--pane controller id) :rect)))
+
+(ert-deftest childframe-wm-focus-goes-the-way-it-is-told ()
+  "A direction command lands on the pane whose centre lies that way.
+The nearest centre wins, so a pane beside the current one is chosen even when
+the two are different sizes, which is what `windmove' does for real windows."
+  (let ((size (cons (frame-width) (frame-height))))
+    (unwind-protect
+        (progn
+          (set-frame-size (selected-frame) 300 120)
+          (let* ((controller (cfwm-tests--controller))
+                 (buffer (cfwm-tests--buffer))
+                 (middle (childframe-wm-open controller :buffer buffer :title "middle"))
+                 (right (childframe-wm-open controller :buffer buffer :title "right"))
+                 (left (childframe-wm-open controller :buffer buffer :title "left"))
+                 (below (childframe-wm-open controller :buffer buffer :title "below"))
+                 (above (childframe-wm-open controller :buffer buffer :title "above"))
+                 (focused (lambda () (plist-get (childframe-wm-state controller) :focused))))
+            (cfwm-tests--place controller middle '(100 40 80 40))
+            (cfwm-tests--place controller right '(180 40 80 40))
+            (cfwm-tests--place controller left '(20 40 80 40))
+            (cfwm-tests--place controller below '(100 80 80 40))
+            (cfwm-tests--place controller above '(100 0 80 40))
+            (childframe-wm-focus controller middle)
+            (childframe-wm-focus-right)
+            (should (eq (funcall focused) right))
+            (childframe-wm-focus controller middle)
+            (childframe-wm-focus-left)
+            (should (eq (funcall focused) left))
+            (childframe-wm-focus controller middle)
+            (childframe-wm-focus-down)
+            (should (eq (funcall focused) below))
+            (childframe-wm-focus controller middle)
+            (childframe-wm-focus-up)
+            (should (eq (funcall focused) above))
+            ;; nothing lies beyond the right pane, and saying so beats moving
+            (childframe-wm-focus controller right)
+            (should-error (childframe-wm-focus-right) :type 'user-error)))
+      (set-frame-size (selected-frame) (car size) (cdr size)))))
+
+
+(ert-deftest childframe-wm-restore-replaces-what-is-open ()
+  "Restoring into a controller that still has panes does not double them.
+A session is the arrangement the user left, so the panes that come back are the
+saved ones, not the saved ones plus whatever happened to be open."
+  (let* ((controller (cfwm-tests--controller))
+         (file (make-temp-file "cfwm-session" nil ".el"))
+         (buffer (cfwm-tests--buffer "*saved*"))
+         (id (childframe-wm-open controller :buffer buffer :title "saved")))
+    (ignore id)
+    (childframe-wm-set-layout controller 'tree)
+    (childframe-wm-save-session controller file)
+    (let ((live (cfwm-tests--controller)))
+      (childframe-wm-open live :buffer (cfwm-tests--buffer "*live*") :title "live")
+      (childframe-wm-restore-session file live)
+      (let ((panes (childframe-wm-windows live)))
+        (should (= 1 (length panes)))
+        (should (equal '("saved")
+                       (mapcar (lambda (tab) (plist-get tab :title))
+                               (plist-get (car panes) :tabs))))))))
+
+
+(ert-deftest childframe-wm-restore-keeps-each-pane-in-its-place ()
+  "Restoring a tree puts every pane back where it was, not just every title.
+The arrangement is built by splitting, so the tree and the rectangles describe
+the same thing; a saved index counted in a different order would then show up as
+contents that come back in their neighbours' places."
+  (let ((size (cons (frame-width) (frame-height))))
+    (unwind-protect
+        (progn
+          (set-frame-size (selected-frame) 300 120)
+          (let* ((controller (cfwm-tests--controller))
+                 (file (make-temp-file "cfwm-tree" nil ".el"))
+                 (buffer (cfwm-tests--buffer))
+                 (a (childframe-wm-open controller :buffer buffer :title "a"))
+                 (b (childframe-wm-split controller a 'right))
+                 (c (childframe-wm-split controller a 'bottom))
+                 (d (childframe-wm-split controller b 'bottom))
+                 (places nil))
+            (ignore c d)
+            (childframe-wm-set-layout controller 'tree)
+            (childframe-wm-retile controller)
+            (setq places (mapcar (lambda (pane)
+                                   (cons (plist-get pane :title) (plist-get pane :rect)))
+                                 (childframe-wm-windows controller)))
+            (should (= 4 (length places)))
+            (childframe-wm-save-session controller file)
+            (let ((fresh (cfwm-tests--controller)))
+              (childframe-wm-restore-session file fresh)
+              (let ((restored (mapcar (lambda (pane)
+                                        (cons (plist-get pane :title)
+                                              (plist-get pane :rect)))
+                                      (childframe-wm-windows fresh))))
+                (should (equal (sort (copy-sequence places)
+                                     (lambda (one other) (string< (car one) (car other))))
+                               (sort (copy-sequence restored)
+                                     (lambda (one other) (string< (car one) (car other))))))))))
+      (set-frame-size (selected-frame) (car size) (cdr size)))))

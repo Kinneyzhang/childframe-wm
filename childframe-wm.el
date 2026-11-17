@@ -1608,8 +1608,11 @@ brought forward without dragging it.  Returns ID."
 `cfwm--focused' answers the newest window, which after a split is the new pane
 rather than the one the user is typing in; a direction key has to move from the
 pane the keyboard is actually in."
-  (let ((selected (or (and (boundp 'cfwm-surface--pane-id) cfwm-surface--pane-id)
-                      (frame-parameter (selected-frame) 'cfwm-window-id))))
+  ;; the selected frame answers first: a split shows one buffer in two panes,
+  ;; and a buffer-local value would name whichever pane set it last, which is
+  ;; how a command run in the left pane could act on the right one
+  (let ((selected (or (frame-parameter (selected-frame) 'cfwm-window-id)
+                      (and (boundp 'cfwm-surface--pane-id) cfwm-surface--pane-id))))
     (if (and selected (cfwm--window-record controller selected))
         selected
       (cfwm--focused controller))))
@@ -1718,13 +1721,16 @@ in, which is the order they are created again."
         :layout (cfwm--controller-layout controller)
         ;; the tree is the arrangement; the rectangles are only a fallback for
         ;; the floating layout, which has no tree
-        :order (mapcar #'cfwm--window-id (cfwm--controller-window-list controller))
+        ;; the tree was built from the order the panes were opened in, so the
+        ;; indices have to be counted in that order: the hash order the records
+        ;; happen to sit in would name a different pane for every leaf
+        :order (mapcar #'cfwm--window-id (cfwm--stable-windows controller))
         :tree (let ((tree (cfwm--controller-tree controller)))
                 (and tree
                      (cfwm--tree-to-index
                       tree
                       (mapcar #'cfwm--window-id
-                              (cfwm--controller-window-list controller)))))
+                              (cfwm--stable-windows controller)))))
         :windows (mapcar
                   (lambda (window)
                     (list :title (cfwm--window-title window)
@@ -1745,7 +1751,9 @@ in, which is the order they are created again."
                                            :buffer (and (buffer-live-p buffer)
                                                         (buffer-name buffer)))))
                                  (cfwm--window-tabs window))))
-                  (cfwm--controller-window-list controller))))
+                  ;; the same order as `:order', so a saved index means the
+                  ;; pane it was computed from
+                  (cfwm--stable-windows controller))))
 
 (defun childframe-wm-save-session (controller &optional file)
   "Write CONTROLLER's windows to FILE."
@@ -1763,7 +1771,9 @@ in, which is the order they are created again."
 (defun childframe-wm-restore-session (&optional file controller)
   "Reopen the windows saved by `childframe-wm-save-session'.
 FILE defaults to `childframe-wm-session-file', CONTROLLER to the one whose pane
-holds the keyboard.  Returns the number of windows reopened."
+holds the keyboard.  Panes that are open in CONTROLLER are closed first: a
+session is the arrangement the user left, so restoring it replaces what is
+there instead of adding a second copy.  Returns the number of windows reopened."
   (interactive)
   (let* ((file (or file childframe-wm-session-file))
          (controller (or controller (cfwm--active-controller))))
@@ -1775,6 +1785,10 @@ holds the keyboard.  Returns the number of windows reopened."
       (let* ((saved (read (current-buffer)))
              (count 0)
              (created nil))
+        ;; the arrangement that comes back has to be the saved one, so what is
+        ;; open now goes first instead of standing next to it
+        (dolist (pane (cfwm--controller-window-list controller))
+          (childframe-wm-close controller (cfwm--window-id pane)))
         (dolist (entry (plist-get saved :windows))
           (let* ((tabs (or (plist-get entry :tabs) (list entry)))
                  (opened nil))
@@ -1903,12 +1917,12 @@ Nil means they create one on first use, with a single `main' workspace and the
 
 (defun cfwm--active-controller ()
   "Return the controller of the pane holding the keyboard.
-The pane's own buffer answers first: a focused command runs there while the
-selected frame may still be the parent, and the parent names no controller.
-The default controller is only the one a bare `childframe-wm-mode' command
-creates, so it is the last resort."
-  (or (and (boundp 'cfwm-surface--controller) cfwm-surface--controller)
-      (frame-parameter (selected-frame) 'cfwm-controller)
+The selected frame answers first, then the buffer the command runs in: a command
+started from the parent frame has no pane frame selected, and a buffer shown in
+two panes carries only the last pane's name.  The default controller is only the
+one a bare `childframe-wm-mode' command creates, so it is the last resort."
+  (or (frame-parameter (selected-frame) 'cfwm-controller)
+      (and (boundp 'cfwm-surface--controller) cfwm-surface--controller)
       (frame-parameter (cfwm--top-frame (selected-frame)) 'cfwm-controller)
       (childframe-wm-controller)))
 

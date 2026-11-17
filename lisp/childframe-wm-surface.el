@@ -612,7 +612,13 @@ Every pane is a frame holding one window, so a window split inside it would put
 the title row in both halves and let the split change the pane's own size.  The
 commands keep their keys and change their meaning."
   :lighter nil
-  :keymap cfwm-surface--pane-map)
+  :keymap cfwm-surface--pane-map
+  ;; a user binding that reaches `split-window' directly would put two windows
+  ;; in one pane, and the row would be drawn once per window; the guard runs
+  ;; after every command in a pane buffer and costs one `window-list'
+  (if cfwm-surface--pane-mode
+      (add-hook 'post-command-hook #'cfwm-surface--keep-single-window nil t)
+    (remove-hook 'post-command-hook #'cfwm-surface--keep-single-window t)))
 
 (defun cfwm-surface--keep-single-window ()
   "Merge any extra window in a pane back into its only window.
@@ -623,8 +629,12 @@ whole, so the common case costs one `window-list' per frame."
   (catch 'done
     (dolist (frame (cfwm-surface--frames))
       (when (and (frame-live-p frame) (cdr (window-list frame)))
+        ;; the frame's root window is a window tree, not a live one, so the
+        ;; merge has to start from the selected window of that frame
         (with-selected-frame frame
-          (ignore-errors (delete-other-windows (frame-root-window frame))))
+          (let ((win (frame-selected-window frame)))
+            (when (window-live-p win)
+              (ignore-errors (delete-other-windows win)))))
         (throw 'done nil)))))
 
 (defun cfwm-surface--remember (controller)

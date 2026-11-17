@@ -226,6 +226,21 @@
    "name": "childframe-wm-palette-reads-in-both-themes",
    "file": "tests/childframe-wm-tests.el",
    "purpose": "Every palette role stays readable in a light and in a dark theme."
+  },
+  {
+   "name": "childframe-wm-focus-goes-the-way-it-is-told",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "A direction command focuses the nearest pane whose centre lies that way."
+  },
+  {
+   "name": "childframe-wm-restore-replaces-what-is-open",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Restoring a session replaces the panes that were open."
+  },
+  {
+   "name": "childframe-wm-restore-keeps-each-pane-in-its-place",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Restoring a tree puts every pane back in its own place."
   }
  ]
 }
