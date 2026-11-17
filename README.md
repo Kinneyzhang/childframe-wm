@@ -10,9 +10,9 @@ geometry; the frames are only how a controller draws itself.
   ┌──────────────────────────────────────────────┐
   │ ●  ●  ●            notes.org                 │  ← title bar, dragged with the mouse
   ├──────────────────────────────────────────────┤
-  │ * TODO  finish the taskbar                   │
+  │ * [X]   the taskbar and its buttons          │
   │   - [X] floating and tiled layouts           │
-  │   - [ ] remember where windows were          │
+  │   - [X] remember where windows were          │
   └──────────────────────────────────────────────┘
 ```
 
@@ -41,8 +41,10 @@ geometry; the frames are only how a controller draws itself.
 
 Emacs 30.1 or newer for the mouse-driven frame geometry. A graphical display is
 needed for the `frames` presenter; Emacs 31 can also draw child frames in a
-terminal. Everything else, including the controller and the layouts, runs in
-batch with the `null` presenter.
+terminal. Nothing else is required: a pane shows an ordinary buffer, so a package
+that draws into one (ETAF, for instance) appears in a pane without being asked.
+Everything else, including the controller and the layouts, runs in batch with the
+`null` presenter.
 
 ## Install
 
@@ -62,17 +64,21 @@ one that turned it on.
 
 | Key | What it does |
 | --- | --- |
-| `C-c w f` | open a file in a window |
-| `C-c w b` | open a buffer in a window |
-| `C-c w n` | move to the next window |
-| `C-c w c` | close the focused window |
-| `C-c w m` | minimize it |
-| `C-c w r` | bring a minimized window back |
-| `C-c w l` | switch between floating and tiled |
-| `C-c w x` | send the focused window to the master slot |
-| `C-c w M` | maximize, or give the old size back |
-| `C-c w <arrow>` | move the focused window by 10 pixels |
-| `C-c w S-<arrow>` | resize it by 10 pixels |
+| `C-c w f` | open a file in a pane |
+| `C-c w b` | open a buffer in a pane |
+| `C-c w n` | next pane (`C-x o` does the same inside a pane) |
+| `C-c w c` | close the focused pane (`C-x 0`) |
+| `C-c w m` / `r` | minimize it, or bring a minimized pane back |
+| `C-c w h` `j` `k` `l` | focus the pane in that direction |
+| `C-c w s` / `v` | split the focused pane below or right (`C-x 2` / `C-x 3`) |
+| `C-c w L` | cycle the layout: tree, tile, floating |
+| `C-c w g` | set the gap between panes |
+| `C-c w u` | undo the last layout or tab change |
+| `C-c w o` | back to the parent frame (`C-x 5 o`) |
+| `C-c w T` / `]` / `[` | close, next or previous tab |
+| `C-c w <arrow>` | move the pane by 10 pixels; with Shift, resize it |
+
+The manual lists every command and every variable.
 
 Drag a window by its title bar. Drag its edge to resize it; the new geometry is
 written back into the record, so the next command starts from where the window

@@ -29,12 +29,11 @@
 ;; is `frames' (the default) to draw real child frames, or `null' to record
 ;; operations without creating a frame, which is what batch tests use.
 ;;
-;; Function: childframe-wm-open (controller &key title buffer view intent close dismiss dedicated workspace (keys t) fit)
+;; Function: childframe-wm-open (controller &key title buffer intent close dismiss dedicated workspace (keys t) fit)
 ;;;###autoload (autoload 'childframe-wm-open "childframe-wm" nil nil)
-;; Open BUFFER, or an ETAF VIEW, in a window and return its id, a symbol.  A
-;; VIEW is an ETAF View or the lambda returning one; the window mounts it in a
-;; hidden buffer of its own and the frame shows that page, so the window draws
-;; with the ETAF catalog instead of plain buffer text.  TITLE defaults to the
+;; Open BUFFER in a window and return its id, a symbol.  The pane shows the
+;; buffer as it is, so anything that draws into one, ETAF included, appears in
+;; the pane without being told about it.  TITLE defaults to the
 ;; buffer name and is the text of the window's title bar.  INTENT is
 ;; `(rect X Y W H)' in pixels relative to the parent frame, or nil for the
 ;; default rectangle.  CLOSE is `bury' (default, keep the buffer), `kill' or
@@ -228,8 +227,7 @@
 ;; Move N tabs forward in pane ID, backward when N is negative.  The movement
 ;; wraps.
 ;;
-;; Function: childframe-wm-tab-move (from-controller from-id tab-id
-;;                                    to-controller to-id index)
+;; Function: childframe-wm-tab-move (from-controller from-id tab-id to-controller to-id index)
 ;; Move tab TAB-ID of pane FROM-ID into pane TO-ID at INDEX.  Returns the tab.
 ;; A pane left with no tab closes.
 ;;
@@ -316,15 +314,11 @@
 ;; Write CONTROLLER's windows to FILE, `childframe-wm-session-file' by default.
 ;; The default controller saves itself when Emacs exits.
 ;;
-;; Function: childframe-wm-restore-session (&optional file)
+;; Function: childframe-wm-restore-session (&optional file controller)
 ;;;###autoload (autoload 'childframe-wm-restore-session "childframe-wm" t)
 ;; Reopen the windows from FILE and return how many came back.  A buffer comes
 ;; back from its file; a buffer without a file comes back only while it is still
 ;; alive in the session.
-;;
-;; Variable: childframe-wm-dot-scale
-;; Diameter of a round title-bar control as a fraction of the row's line height
-;; (default 0.62).  Raise it for heavier dots, lower it for lighter ones.
 ;;
 ;; Variable: childframe-wm-status-line
 ;; Non-nil (the default) echoes the focused window's mode line in the echo area
@@ -521,8 +515,8 @@ under the pointer is a button the user misses."
 
 ;;;; Windows
 
-(cl-defun childframe-wm-open (controller &key title buffer view intent close dismiss dedicated workspace (keys t) fit)
-  "Open BUFFER, or an ETAF VIEW, as a floating window and return its id."
+(cl-defun childframe-wm-open (controller &key title buffer intent close dismiss dedicated workspace (keys t) fit)
+  "Open BUFFER as a floating window and return its id."
   (let* ((id (cfwm--fresh-id controller))
          (controller (prog1 controller
                        (setf (cfwm--controller-serial controller)
@@ -531,7 +525,7 @@ under the pointer is a button the user misses."
                                    (cfwm--controller-workspaces controller)
                                    (cfwm--controller-active controller)
                                    (cfwm--controller-serial controller)
-                                   :title title :buffer buffer :view view
+                                   :title title :buffer buffer
                                    :intent intent
                                    :close close :dismiss dismiss :dedicated dedicated
                                    :workspace workspace :keys keys :fit fit)))
@@ -1065,10 +1059,10 @@ columns."
 
 (defcustom childframe-wm-tile-gap 8
   "Pixels of the parent frame visible between two panes and along its edges.
-The number is what a person sees, measured between pane contents: a pane's own
-Each pane paints half of it along its own edges, so the number is what a person
-sees and the frame behind the panes stays covered.  Change it while the window
-manager runs with `childframe-wm-set-tile-gap'."
+The number is what a person sees: each pane paints half of it along its own
+edges, so the frame behind the panes stays covered and the gap is the same on a
+seam and at the edge.  Change it while the window manager runs with
+`childframe-wm-set-tile-gap'."
   :type 'integer
   :group 'childframe-wm)
 

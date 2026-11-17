@@ -41,7 +41,7 @@
                   ("Macro" (macrop symbol))
                   ((or "Variable" "Hook") (boundp symbol))
                   ("Error" (get symbol 'error-conditions))
-                  ("Component" (boundp (intern (format "%s--etaf-component-definition" symbol)))))))
+                  ("Component" (boundp (intern (format "%s--component-definition" symbol)))))))
           (unless valid (error "Declared %s %s is unavailable after loading the entry" kind symbol))
           (when-let* ((definition (gethash symbol signatures)))
             (when (member kind '("Function" "Macro"))

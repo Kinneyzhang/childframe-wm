@@ -19,21 +19,21 @@
 (defconst cfwm--default-title "window")
 
 (cl-defstruct (cfwm--tab (:constructor cfwm--tab-create))
-  "One view inside a pane: a buffer and where the reading was left."
-  id title buffer view point mark)
+  "One tab inside a pane: a buffer and where the reading was left."
+  id title buffer point mark)
 
 (cl-defstruct (cfwm--window (:constructor cfwm--window-create))
   id title host keys close dismiss dedicated workspace intent rect saved state frame timer fit order
   tabs active-tab)
 
-(cl-defun cfwm--make-window (id spaces active order &key title buffer view intent close dismiss dedicated workspace (keys t) fit)
+(cl-defun cfwm--make-window (id spaces active order &key title buffer intent close dismiss dedicated workspace (keys t) fit)
   "Validate the arguments for window ID and return its record.
 SPACES and ACTIVE come from the controller; a window may only join a workspace
 the controller already owns.  A window shows BUFFER, or an ETAF VIEW mounted
 in a hidden buffer this record creates."
   (unless (symbolp id)
     (signal 'childframe-wm-error (list "window id must be a symbol" id)))
-  (unless (or (buffer-live-p buffer) view)
+  (unless (buffer-live-p buffer)
     (signal 'childframe-wm-error (list "buffer is not live" buffer)))
   (let ((policy (or close 'bury))
         (space (or workspace active))
@@ -50,7 +50,7 @@ in a hidden buffer this record creates."
      :id id
      :order order
      :title (or (and title (format "%s" title)) (buffer-name buffer))
-     :host (if view (list :view view :buffer buffer) (list :buffer buffer))
+     :host (list :buffer buffer)
      :keys (and keys t)
      :fit (and fit t)
      :close policy
@@ -63,8 +63,7 @@ in a hidden buffer this record creates."
      :tabs (list (cfwm--tab-create :id 't1
                                    :title (or (and title (format "%s" title))
                                               (buffer-name buffer))
-                                   :buffer buffer
-                                   :view view))
+                                   :buffer buffer))
      :active-tab 't1)))
 
 (defun cfwm--window-tab (window &optional id)
@@ -76,7 +75,7 @@ in a hidden buffer this record creates."
   "Return the tab WINDOW is showing."
   (cfwm--window-tab window))
 
-(defun cfwm--tab-add (window buffer &optional title view)
+(defun cfwm--tab-add (window buffer &optional title)
   "Add a tab showing BUFFER to WINDOW and make it the active one.
 Returns the new tab.  The id counts from the tabs already there, so a pane that
 loses a tab and gains one does not reuse an id that a pending event still
@@ -90,8 +89,7 @@ names."
     (let ((tab (cfwm--tab-create
                 :id id
                 :title (or (and title (format "%s" title)) (buffer-name buffer))
-                :buffer buffer
-                :view view)))
+                :buffer buffer)))
       (setf (cfwm--window-tabs window) (append tabs (list tab))
             (cfwm--window-active-tab window) id
             (cfwm--window-title window) (cfwm--tab-title tab))

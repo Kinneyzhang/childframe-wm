@@ -3,12 +3,7 @@
  "load_path": [
   ".",
   "lisp",
-  "tests",
-  "~/emacs-taf/etaf",
-  "~/emacs-taf/etaf-ui",
-  "~/emacs-taf/ebox",
-  "~/emacs-taf/ecss",
-  "~/emacs-taf/ekp"
+  "tests"
  ],
  "support": [],
  "cases": [

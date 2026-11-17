@@ -1,281 +1,418 @@
 # childframe-wm 使用手册
 
-这份手册讲行为，不讲签名。函数和变量的签名在 `childframe-wm.el` 的 Commentary 里，
-一个符号一条记录，那里是唯一清单。
+这份手册写给用它的人：它是什么、默认键位是哪些、怎么配、出问题往哪看。
+`childframe-wm.el` 开头的 Commentary 是公开接口的权威清单（签名加一行说明），
+这里讲这些接口怎么配合起来用。
 
-## 1. 一个 window 是什么
+## 1. 这里的「窗口」是什么
 
-一个 window 就是某个 frame 的 child frame，里面显示一个 buffer。buffer 本身什么都不变：
-major mode 照旧、hook 照旧、局部键图照旧、你的全局按键照旧。原因是 window 显示的是真的
-buffer，不是把一段文字画成图片。
+一个窗口是一块真的 child frame，里面显示一个普通缓冲区。好处就在这句话里：
+`isearch`、补全、Dired、Magit、你自己的键绑定、主模式，全都跟在普通窗口里一样，
+因为它们本来就在同一个缓冲区里。
 
-window 没有 mode line。当前有键盘的那个 window，它的 mode line 压缩后放在 echo area
-里显示，不想要就关掉 `childframe-wm-status-line`。
-
-所有 window 都是同一个父 frame 的兄弟。父 frame 在 controller 创建的那一刻定下来，之后
-不跟着当前选中变化。window 不会成为另一个 window 的 child frame。
-
-## 2. 几个概念
-
-**controller**。管着 window 记录、叠放顺序、焦点历史、workspace、layout 和父 frame。
-你对 controller 说话，不对 frame 说话。
-
-**window 记录**。一个 window 的全部已知信息：编号、标题、buffer、几个策略、workspace、
-矩形、最大化之前的矩形、状态、创建顺序，还有那个 frame 的句柄。
-
-**presenter**。controller 怎么画。`frames` 画真的 child frame；`null` 只记录动作、
-不建 frame，批处理用它。你也可以传自己的对象进去。
-
-**layout**。`floating` 时你自己摆的矩形说了算；`tile` 时 layout 说了算，它会重算。
-
-## 3. 建一个 controller
-
-```elisp
-(setq notes (childframe-wm-create :name "notes" :workspaces '(main writing)))
+```
+控制器 controller ── 窗格 windows ── 窗格 pane ── frame ── 缓冲区
+      │                 │                  └── 标签 tabs：缓冲区、标题、id
+      │                 └── 矩形、工作区、状态（正常或最小化）、关闭策略
+      └── 工作区、当前工作区、布局、叠放顺序、焦点历史
 ```
 
-交互命令用的是 `childframe-wm-default-controller`，第一次用到时自动建一个，带一个
-`main` workspace。
+四个词，后面一直用：
 
-只想看模型、不想画 frame 时用 `null` presenter：
-
-```elisp
-(setq model (childframe-wm-create :presenter 'null))
-```
-
-仓库里的 ERT 用例就是这么跑的：叠放、焦点、layout、workspace、会话全都能在批处理里验。
-
-## 4. 开一扇浮窗
-
-```elisp
-(childframe-wm-open notes
-                     :buffer (get-buffer "*scratch*")
-                     :title "scratch"
-                     :intent '(rect 80 120 640 400))
-```
-
-返回值是 window 编号，一个符号，后面所有命令都用它。
-
-`:intent` 是 `(rect X Y W H)`，单位像素，原点是父 frame 的文本区。不写就用默认矩形。
-宽高必须是正整数，否则抛 `childframe-wm-error`。
-
-五个策略决定这扇窗怎么表现：
-
-| 关键字 | 默认 | 含义 |
-| --- | --- | --- |
-| `:keys` | `t` | 传 `nil` 就是穿透窗：永远不接键盘。状态窗、预览窗用它。 |
-| `:close` | `bury` | 关窗时 buffer 怎么办：`bury` 留着，`kill` 删掉，`stop` 什么都不做。 |
-| `:dismiss` | `nil` | `t` 是失去键盘就关；数字是过多少秒关。 |
-| `:dedicated` | `nil` | 非空时 `display-buffer` 不能换掉这个 buffer。 |
-| `:fit` | `nil` | 显示出来后按内容定尺寸。 |
-
-穿透窗适合做 HUD：看得见、会更新、不抢按键。这种 frame 建的时候就带
-`no-accept-focus`，所以也不会把你正在打字的 window 的焦点抢走。
-
-## 5. 焦点、叠放、最小化
-
-开窗就会把它聚焦。`childframe-wm-focus` 也是，它还会把 frame 抬起来，并把它的
-workspace 切成当前 workspace。
-
-点一扇浮窗，它会上浮。Emacs 只是把被点的 frame 设成选中，叠放顺序它不动；所以包自己
-盯着选中变化，把选中的 window 抬到兄弟 frame 最上面。
-
-最小化保留记录。window 离屏，焦点交给下一个可见 window，叠放顺序不动，所以
-`childframe-wm-restore`、`childframe-wm-focus`、`childframe-wm-cycle` 三条路都能把它
-叫回来。最小化的 window 照样能关。
-
-`childframe-wm-close` 会先按关闭策略处理 buffer，再删记录、删 frame，最后把焦点交给
-焦点历史里的下一个 window。重复调用安全，第二次返回 nil。
-
-## 6. 几何
-
-所有矩形都是像素，都活在父 frame 的文本区里。文本区是父 frame 的根 window，tab-bar、
-菜单栏、header line、mode line 都在它外面，minibuffer 在它下面。所以最大化既不会盖住
-任务栏，也不会盖住模式行和 minibuffer。
-
-| 命令 | 作用 |
+| 词 | 意思 |
 | --- | --- |
-| `childframe-wm-move` | 左右上下各挪 DX、DY，挪不出文本区。 |
-| `childframe-wm-resize` | 宽高各加 DW、DH，缩到一个还能用的下限为止。 |
-| `childframe-wm-maximize` | 铺满文本区，并记住铺之前那个矩形。 |
-| `childframe-wm-unmaximize` | 回到记住的那个矩形。 |
-| `childframe-wm-toggle-maximize` | 上面两个按状态选一个。 |
-| `childframe-wm-fit` | 按内容定尺寸：宽度看最长一行，高度看行数。 |
+| 控制器 | 记着有哪些窗格、各自在哪的那份记录 |
+| 窗格 | 一块 child frame，里面恰好一个 Emacs 窗口 |
+| 标签 | 窗格里显示的一个缓冲区；一个窗格可以有多个标签，一次只显示一个 |
+| 工作区 | 一组命名的窗格，只有当前工作区在屏幕上 |
+| 布局 | 窗格的摆放方式：`floating`、`tile`、`tree` |
 
-拖标题栏、拖边框、系统自己的缩放手势，最后都会落进记录：包监听 `move-frame-functions`
-和 `window-size-change-functions`，把 frame 真正的几何抄回来。这样下一条命令从真位置
-算，不是从旧矩形算。隐藏的 frame 报出来的几何是塌的，所以最小化期间不抄，回来时按记录
-重新摆。
-
-## 7. 两种 layout
+## 2. 装好并启动
 
 ```elisp
-(childframe-wm-set-layout notes 'tile)
-(childframe-wm-set-layout notes 'floating)
+(add-to-list 'load-path "~/src/childframe-wm")
+(add-to-list 'load-path "~/src/childframe-wm/lisp")
+(require 'childframe-wm)
+(childframe-wm-mode 1)        ; C-c w 前缀，顺带 mode line 上的布局指示
+(childframe-wm-dock-mode 1)   ; 标签栏上的任务栏
 ```
 
-`childframe-wm-toggle-layout`（`C-c w l`）切的是默认 controller。当前 layout 在
-`childframe-wm-state` 里能看到。
+`childframe-wm-dock-mode` 会顺手打开标签栏，因为那一行是 Emacs 留给任务栏的位置；
+如果标签栏是它打开的，关掉 dock 时它也会把标签栏关回去。
 
-切到 `tile`，controller 会重算当前 workspace 里每个可见 window 的矩形。开窗、关窗、
-最小化、恢复、切 workspace、父 frame 改尺寸，这几种时候都会重算。切回 `floating` 会保留
-上次铺出来的样子，所以接着摆的时候是从眼前的位置开始，不是从几分钟前的位置开始。
+然后开点东西：
 
-三种铺法，靠 `childframe-wm-tile-style` 选：
+```elisp
+(childframe-wm-open-file "~/notes.org")   ; 等价于 C-c w f
+```
 
-| 铺法 | 排布 |
-| --- | --- |
-| `master` | 左边一列放 `childframe-wm-master-count` 个，其余在右边竖着叠。左列占宽度的 `childframe-wm-master-size`。 |
-| `grid` | 方格，列数是 n 的平方根向上取整。 |
-| `columns` | 等宽竖条，一扇窗一条。 |
+也可以从 Lisp 里完全控制：
 
-`childframe-wm-tile-gap` 管两个相邻铺块之间留几像素。铺块本身顶到文本区的边：
-留边会把父 frame 自己的 buffer 露在缝里。文本区到 tab-bar 下方、mode line 上方为止，
-所以任务栏和你的 mode line 都留着。`childframe-wm-swap-master`
-（`C-c w x`）把一扇窗挪到铺序最前，也就是送进 master 位。`childframe-wm-retile`
-可以随时手动重排一次。
+```elisp
+(let* ((controller (childframe-wm-controller))
+       (id (childframe-wm-open controller
+                               :buffer (get-buffer "*scratch*")
+                               :title "scratch"
+                               :workspace 'main)))
+  (childframe-wm-focus controller id)
+  ;; 之后
+  (childframe-wm-close controller id))
+```
 
-铺序就是开窗顺序，和任务栏一致。所以你点一下别处，铺块不会跟着跳。
+## 3. 第一分钟
 
-`tile` 时几何归 layout 所有：拖动铺块会在指针停下后把位置摆回去，拖出来的尺寸也不会
-写进记录。
-
-### 两种 layout 各怎么用
-
-浮动适合自己摆位置，平铺适合一眼看到全部。
-
-| 动作 | floating | tile |
+| 做什么 | 按键 | 结果 |
 | --- | --- | --- |
-| 拖标题栏 | 移动，记录跟着变 | 指针停下后摆回去 |
-| 拖边框 | 改大小 | 同样摆回去 |
-| `C-c w <方向键>` / `S-<方向键>` | 挪 / 改 10 像素 | 不生效，切回 floating 再用 |
-| `C-c w M` | 最大化 / 还原 | 拒绝，尺寸归 layout |
-| `C-c w m` 再 `C-c w r` | 收起，再叫回来 | 收起的窗口退出铺排，其余自动补位 |
-| `C-c w x` | 没有铺序可调 | 送进 master 位 |
-| 点窗口 | 上浮并聚焦 | 一样 |
-| 点任务栏按钮 | 聚焦或恢复 | 一样 |
+| 开个文件 | `C-c w f` | 出现一个窗格，键盘跟过去 |
+| 分屏 | `C-x 2` / `C-x 3` | 下面或右边多一个窗格 |
+| 换窗格 | `C-x o`，或 `C-c w h/j/k/l` | 键盘跟着走 |
+| 只看当前这个 | `C-x 1` | 其他窗格先藏起来，再按一次放回来 |
+| 加标签 | `C-x t 2` | 同一个窗格里再开一个标签，显示同一个缓冲区 |
+| 关窗格 | `C-x 0` | 窗格没了，缓冲区还在 |
+| 回主窗口 | `C-x 5 o` 或 `C-c w o` | 键盘回到主 frame |
+| 撤销 | `C-c w u` | 上一步布局或标签改动退回去 |
 
-想自己跑一遍，在干净的 Emacs 里：
+## 4. 窗格里的键
+
+每个窗格的缓冲区上挂着一个 minor mode，用 `remap` 把本来给窗口用的命令改答窗格
+操作。键本身没有被重绑，所以 `C-x C-f` 在窗格里照常能用：把 `C-x 2` 绑进一个
+minor mode 的键图，会让 `C-x` 前缀里只剩一个 `2`。
+
+| 你按 | 普通窗口里是什么 | 窗格里变成 |
+| --- | --- | --- |
+| `C-x 2` | 上下分屏 | 下面开新窗格 |
+| `C-x 3` | 左右分屏 | 右边开新窗格 |
+| `C-x 0` | 删掉这个窗口 | 关掉这个窗格 |
+| `C-x 1` | 删掉别的窗口 | 藏起别的窗格（再按一次放回） |
+| `C-x o` | 下一个窗口 | 下一个窗格 |
+| `C-x 5 o` | 下一个 frame | 回主 frame |
+| `C-x t 2` | 主 frame 新标签页 | 这个窗格新标签 |
+| `C-x t o` | 下一个标签页 | 这个窗格的下一个标签 |
+| `C-x t 0` | 关这个标签页 | 关这个窗格的标签 |
+| `M-x windmove-*` | 在窗口间移动 | 在窗格间移动 |
+
+## 5. `C-c w` 前缀
+
+`childframe-wm-mode` 只装一个前缀。下面每一条本身也是一个命令，`M-x` 和你自己的
+键绑定能直接调到同一个函数。
+
+### 开关
+
+| 键 | 命令 | 作用 |
+| --- | --- | --- |
+| `C-c w f` | `childframe-wm-open-file` | 在新窗格里打开文件 |
+| `C-c w b` | `childframe-wm-open-buffer` | 在新窗格里打开缓冲区 |
+| `C-c w c` | `childframe-wm-close-focused` | 关掉当前窗格 |
+| `C-c w m` | `childframe-wm-minimize-focused` | 藏起来，记录留着 |
+| `C-c w r` | `childframe-wm-restore-window` | 把藏起来的窗格放回来 |
+| `C-c w M` | `childframe-wm-toggle-maximize-focused` | 让它铺满，或者把其他窗格还回来 |
+
+### 移动键盘
+
+| 键 | 命令 | 作用 |
+| --- | --- | --- |
+| `C-c w n` | `childframe-wm-cycle` | 下一个窗格，循环 |
+| `C-c w h` `j` `k` `l` | `childframe-wm-focus-left`（下、上、右同理） | 去那个方向上最近的窗格 |
+| `C-c w o` | `childframe-wm-focus-main-frame` | 回主 frame |
+| `C-c w w` | `childframe-wm-switch-workspace-interactively` | 按名字选工作区 |
+
+### 分屏与几何
+
+| 键 | 命令 | 作用 |
+| --- | --- | --- |
+| `C-c w s` | `childframe-wm-split-below` | 往下分出新窗格 |
+| `C-c w v` | `childframe-wm-split-right` | 往右分出新窗格 |
+| `C-c w <方向键>` | `childframe-wm-nudge` | 按 `childframe-wm-nudge-step` 像素挪窗格；前缀会留着，方向键可以一直按 |
+| `C-c w S-<方向键>` | 同上加 Shift | 改成缩放 |
+| `C-c w x` | `childframe-wm-swap-master-focused` | 送到平铺布局的主位 |
+
+### 布局与间距
+
+| 键 | 命令 | 作用 |
+| --- | --- | --- |
+| `C-c w L` | `childframe-wm-toggle-layout` | 在 `tree` → `tile` → `floating` 之间循环 |
+| `C-c w g` | `childframe-wm-set-tile-gap` | 问一个像素数，立刻改缝隙 |
+
+### 标签
+
+| 键 | 命令 | 作用 |
+| --- | --- | --- |
+| `C-c w t` | `childframe-wm-tab-new-buffer` | 加标签并问要哪个缓冲区 |
+| `C-c w T` | `childframe-wm-tab-close-focused` | 关当前标签（如果是最后一个，窗格一起关） |
+| `C-c w ]` | `childframe-wm-tab-next-focused` | 下一个标签 |
+| `C-c w [` | `childframe-wm-tab-previous-focused` | 上一个标签 |
+| `C-c w 1` … `9` | `childframe-wm-tab-goto` | 跳到第 N 个标签 |
+
+数字跳转放在这个前缀上，因为 `C-x t 1` 到 `C-x t 9` 已经是标签栏自己的命令；
+跟它们抢会让用户学到错的键。
+
+### 工作区
+
+| 键 | 命令 | 作用 |
+| --- | --- | --- |
+| `C-c w S` | `childframe-wm-new-workspace` | 新建工作区并切过去 |
+| `C-c w R` | `childframe-wm-rename-current-workspace` | 给当前工作区改名 |
+| `C-c w V` | `childframe-wm-move-focused-to-workspace` | 把当前窗格移到别的工作区 |
+
+### 历史
+
+| 键 | 命令 | 作用 |
+| --- | --- | --- |
+| `C-c w u` | `childframe-wm-undo` | 退回上一步布局或标签改动 |
+
+## 6. 布局
+
+布局决定「拖一下会发生什么」，mode line 上写着当前是哪种，点那个名字就循环。
+
+| 布局 | 窗格怎么摆 | 往某个窗格上拖 |
+| --- | --- | --- |
+| `tree` | 你自己分屏、拖出来的那棵树 | 把那个窗格一分为二，重新排 |
+| `tile` | 按 `childframe-wm-tile-style` 摆 | 同 `tree`，比例由样式给定 |
+| `floating` | 就在你放的位置 | 移动被拖的窗格，不分割 |
+
+`tile` 有三种样式：
+
+| `childframe-wm-tile-style` | 摆法 |
+| --- | --- |
+| `master`（默认） | 左边一列放 `childframe-wm-master-count` 个窗格，宽度占 `childframe-wm-master-size`，其余堆在旁边 |
+| `grid` | 方正的网格 |
+| `columns` | 等宽的列 |
 
 ```elisp
-(dolist (name '("*scratch*" "*Messages*" "*scratch*" "*Messages*"))
-  (childframe-wm-open-buffer (get-buffer name)))
-
-C-c w l        ; 平铺：四扇窗铺满，master 在左
-C-c w x        ; 把当前窗口送进 master 位
-C-c w m        ; 它退出铺排，其余三扇重新补位
-C-c w r        ; 它回来，layout 合上原来的缝
-C-c w l        ; 切回浮动，四扇窗保持平铺后的矩形
+(setq childframe-wm-tile-style 'grid)
+(setq childframe-wm-master-size 0.5)
 ```
 
-看什么：铺块和 tab-bar 之间没有缝，底部父 frame 的 mode line 还在，当前窗口的任务栏
-按钮是选中脸，最小化的是变暗的 `◦`。
+### 窗格之间的缝
 
-## 8. 任务栏
-
-`childframe-wm-dock-mode` 把当前 workspace 的 window 做成按钮，摆在 frame 的 tab-bar
-右端。
-
-- 左键点一下聚焦它；最小化的会先恢复。
-- 中键关掉它。
-- 有键盘的 window 用 tab-bar 的选中脸，最小化的用变暗的脸；每个按钮都按「圆点加标题」
-  的固定宽度排，所以整行不会跳。
-- 按钮排在你真实的 tab 和新建按钮之后。frame 变窄时先丢最早的按钮，window 再多也不会
-  把 tab-bar 撑宽。
-- 按钮顺序是开窗顺序，不是叠放顺序。
-
-Emacs 只有 tab-bar 这一行是留给这类东西的，所以打开任务栏会顺带打开 tab-bar。关掉
-任务栏时，如果 tab-bar 是它开的就一并关掉，原本就开着的不动。
-
-想把任务栏放到别的位置，用 `childframe-wm-dock-tabs` 拿条目自己排；只想要文字标签，
-用 `childframe-wm-dock-labels`。
-
-## 9. workspace
-
-window 属于某个 workspace，workspace 是一个符号。controller 在创建时声明自己有哪些
-workspace。在某 workspace 开窗，当前 workspace 就切成它。
+窗格之间不留洞。每个窗格在自己的 frame 里画掉半个 `childframe-wm-tile-gap`，再留住
+自己的 1 像素边线；一张铺满整个排列区的垫层 frame 用色板里最暗的那层铺在窗格下面。
+所以缝里出现的永远是垫层，窗格背后的缓冲区写什么都透不出来。
 
 ```elisp
-(childframe-wm-open notes :buffer buf :workspace 'writing)
-(childframe-wm-switch-workspace notes 'main)
+(childframe-wm-set-tile-gap 4)   ; 窗格之间和窗格到边缘的可见宽度
 ```
 
-切 workspace 会把别的 workspace 的 window 收起来，把新 workspace 的 window 放出来，
-再把它的最新 window 聚焦。任务栏只列当前 workspace 的 window，tile 也只排当前
-workspace 的 window。
+实测：4、8、16 三个取值下，横竖两个方向量到的缝分别是 4.0、8.0、16.0 点；
+窗格背后放一份满是文字的缓冲区，缝里一个字都没露出来。改缝不动任何 frame 的尺寸，
+所以立刻生效，窗格不用重开。
 
-## 10. 会话
+## 7. 标签
+
+窗格的标题行就是标签条：一个抓手，后面每个标签一块。
+
+- 当前标签是亮块；其他标签保留色相，往标题条的颜色上压暗
+- 点标签块切过去
+- 中键点标签块关掉它
+- 每个标签占 `cfwm-title--tab-width` 列，放不下的折成 `+N`
+- 关掉最后一个标签，窗格一起关：一个什么都显示不了的窗格没有存在的理由
+
+标签和窗格是两件事：`C-x t 2` 加标签（同一个缓冲区的第二个视图），`C-x 3` 加窗格。
+
+## 8. 拖动
+
+| 抓 | 放在 | 结果 |
+| --- | --- | --- |
+| 抓手 `≡` | 另一个窗格的某半区 | 那个窗格一分为二，整体重排 |
+| 抓手 `≡` | 空白 | 不生效，窗格回原位 |
+| 标签 | 另一个窗格的标题行 | 插到那个位置，插入点标一根 `▏` |
+| 标签 | 某个窗格的内容区 | 新开一个窗格，装着这个标签 |
+| 标签 | 空白 | 新开一个窗格，装着这个标签 |
+
+拖窗格时，半透明 frame 预览落点。拖标签时预览就是那根插入标记：标签有顺序、没有
+面积；两种反馈同时出现在屏幕上，用户就分不清松手会走哪条规则。
+
+## 9. 工作区
+
+工作区是一组一起出现的窗格。切走时别的工作区的窗格只是藏起来，没有关，切回来连
+「刚才哪个有键盘」都会恢复。
 
 ```elisp
-(childframe-wm-save-session notes "/tmp/notes-session.el")
-(childframe-wm-restore-session "/tmp/notes-session.el")
+(childframe-wm-create :name "*work*" :workspaces '(main docs chat))
+(childframe-wm-switch-workspace controller 'docs)
 ```
 
-会话记三样东西：当前 workspace、workspace 列表，还有每扇窗的标题、workspace、矩形、
-有没有最小化、文件名和 buffer 名。恢复时按这些把 window 重新开出来，最小化的照样最小化。
+`C-c w S` 新建，`C-c w R` 改名，`C-c w V` 把当前窗格挪进另一个工作区。删除工作区
+还没做；没有窗格的工作区就是空的，不占什么。
 
-有文件的 buffer 从文件回来。没有文件的 buffer，只有在同一个 Emacs 里还活着时才能回来。
-默认 controller 在退出时把自己存到 `childframe-wm-session-file`，所以重启之后 window
-还在。
+## 10. 任务栏
 
-## 11. 标题栏
+`childframe-wm-dock-mode` 把任务栏放在标签栏右端：
 
-标题栏是 window 的 header line，不属于 buffer，所以不动 buffer 内容，也不动它的文本
-属性。
+```
+⌂ | ◆main(4) | docs(0) | + | • notes.org | • app.log | ◦ todo.md | • top +2
+```
 
-版式跟着窗口系统走：
+| 部分 | 意思 | 点它 |
+| --- | --- | --- |
+| `⌂` | 回家的路 | 键盘回主 frame |
+| `◆main(4)` | 工作区 `main`，当前，有四个窗格 | 切过去 |
+| `docs(0)` | 工作区 `docs`，非当前，空的 | 切过去 |
+| `+` | 新建工作区 | 问名字 |
+| `• 标题` | 当前工作区里一个窗格，显示「标题」 | 聚焦它，最小化的自动放回来 |
+| `◦ 标题` | 最小化的窗格 | 放回来并聚焦 |
+| `+N` | 这个窗格还有 N 个标签 | 窗格按钮聚焦这个窗格 |
 
-- `ns`（macOS）：左边三个圆点，标题居中。有键盘时三点上色，没有时变灰；三个圆点里一直
-  带着各自的符号 `×`、`−`、`+`。
-- `w32`（Windows）：标题靠左，右边 `－ □ ✕`，关闭键在指针下变红。
-- `tty`：标题居中，没有按钮。
+## 11. 输入浮层
 
-`childframe-wm-title-style` 可以强行指定，截图或者终端里画 child frame 时会用到。
-
-圆点是运行时画的小 SVG，直径取标题行行高的 `childframe-wm-dot-scale` 倍，默认 0.62，
-16 像素的行得到 10 像素的圆。圆和符号画在同一张图里，所以符号不会改变任何尺寸；用字形
-做不到这点，因为大多数字体里实心圆和那几个符号宽度不一样。
-
-因为是图，点击没法通过文本属性找到命令。包改成接 header line 的点击，按像素问 layout
-落在哪个控件上，然后执行和键盘完全相同的那条命令。
-
-## 12. echo area
-
-`childframe-wm-status-line` 开着时，焦点一动就在 echo area 里显示当前 window 的标题和
-压缩过的 mode line，因为 window 自己没有 mode line。嫌吵就设成 nil。
-
-## 13. 批处理里用
-
-`null` presenter 把每个动作记进日志，不建 frame，所以整个模型连 layout 一起都能在
-批处理里测：
+窗格在创建时把自己的 minibuffer 交给一块共享的浮层 frame。浮层居中，边框用色板里
+的 accent，提示和候选一起显示。
 
 ```elisp
-(let ((controller (childframe-wm-create :presenter 'null)))
-  (childframe-wm-open controller :buffer (get-buffer-create "*x*") :title "x")
-  (childframe-wm-set-layout controller 'tile)
-  (childframe-wm-state controller))
+(setq childframe-wm-input-width-share 0.5)  ; 占主窗口宽度的比例
+(setq childframe-wm-input-min-width 400)    ; 像素
+(setq childframe-wm-input-max-width 900)    ; 像素
+(setq childframe-wm-input-lines 10)         ; 候选行数
 ```
 
-加载这个包不会建 frame、建定时器、建 controller。一切从你建第一个 controller 开始。
+交接只在 `make-frame` 那一刻发生：`minibuffer` 这个 frame 参数事后改不了，所以已经
+开着的窗格会一直用它建出来时的那块浮层。
 
-## 14. 出错的时候
+## 12. 会话
 
-出问题抛 `childframe-wm-error`，错误数据是一个消息列表：window 编号不存在、workspace
-不存在、layout 名字不认识、矩形宽高不是正的、buffer 已经死了、当前显示画不了
-child frame。交互命令做不了有用的事时抛 `user-error`，不会把调试器拉起来。
+默认控制器在退出时写进 `childframe-wm-session-file`，之后可以再打开：
 
-## 15. 排错
+```elisp
+(childframe-wm-restore-session)            ; 默认文件、默认控制器
+(childframe-wm-save-session controller)    ; 立刻写
+(childframe-wm-restore-session file other) ; 指定文件和控制器
+```
 
-**window 不接键盘。** 开窗时用了 `:keys nil`，或者是默认值改掉之前留下的旧窗。用
-`childframe-wm-window` 看一眼 `:keys`，关掉重开。
+会话里有：工作区列表、当前工作区、布局、分割树，每个窗格的标签、当前标签、
+所属工作区和矩形。恢复时先把当前开着的窗格关掉：会话是你离开时的那个样子，不是
+在现有窗格旁边再摆一份。
 
-**改宽度之后标题栏没跟上。** 标题行会在 window 尺寸变化和焦点变化时重画，重画推迟到
-空闲，因为那个钩子跑在 window 树更新之前，当场读到的还是旧宽度。看起来停在旧状态时，
-调一次 `childframe-wm-retile`，或者把 window 挪一像素。
+有文件的标签从文件回来；没有文件的缓冲区只有在本次 Emacs 里还活着时才回得来。
 
-**window 比 frame 还大。** 最大化和平铺用的是父 frame 的文本区；自己拖出去的浮动窗，
-下次移动时会被夹回去。`childframe-wm-maximize` 再 `childframe-wm-unmaximize` 可以复位。
+保存的格式是 `:version 2`。版本 1 的文件没有树也没有标签，恢复出来只有尺寸。
 
-**任务栏里什么都没有。** 先看 `childframe-wm-dock-mode`，再看
-`childframe-wm-dock-labels`：没有 window、还没有 controller 时它就是空的。按钮在
-tab-bar 右端，frame 太窄时一个也放不下。
+## 13. 配置项
+
+| 变量 | 默认 | 作用 |
+| --- | --- | --- |
+| `childframe-wm-tile-gap` | 8 | 两个窗格之间、窗格到 frame 边缘的可见像素 |
+| `childframe-wm-tile-style` | `master` | `tile` 布局的样式：`master`、`grid`、`columns` |
+| `childframe-wm-master-count` | 1 | 主列里放几个窗格 |
+| `childframe-wm-master-size` | 0.6 | 主列占的宽度比例 |
+| `childframe-wm-nudge-step` | 10 | 方向键一次挪多少像素 |
+| `childframe-wm-status-line` | `t` | 焦点变化时在回显区报一下窗格的 mode line |
+| `childframe-wm-title-style` | `auto` | `ns`（左侧圆点、居中标题）、`w32`（右侧按钮）、nil 不画标题行 |
+| `childframe-wm-session-file` | `~/.emacs.d/childframe-wm-session.el` | 默认控制器保存到哪 |
+| `childframe-wm-input-width-share` | 0.5 | 浮层宽度占主窗口的比例 |
+| `childframe-wm-input-min-width` | 400 | 浮层最窄像素 |
+| `childframe-wm-input-max-width` | 900 | 浮层最宽像素 |
+| `childframe-wm-input-lines` | 10 | 浮层的候选行数 |
+| `childframe-wm-default-controller` | nil | 没有窗格拿到键盘时，前缀命令用哪个控制器 |
+| `childframe-wm-command-map` | `C-c w` | 前缀键图，想换键就改它 |
+| `childframe-wm-mode-map` | — | `childframe-wm-mode` 装的全局键图 |
+
+`childframe-wm-title-style` 只影响浮动窗格自带的标题栏；窗格自己的那一行永远是标签条。
+
+想把前缀换个地方：
+
+```elisp
+(define-key childframe-wm-mode-map (kbd "C-c m") 'childframe-wm-command-map)
+```
+
+## 14. 颜色
+
+窗格身体、边线、标题条、标签块、窗格之间的桌面、任务栏、输入浮层，全都读同一份
+色板；色板从当前 frame 自己的主题推出来，所以亮色主题和暗色主题都能看。
+
+| 角色 | 是什么 |
+| --- | --- |
+| `:ink` | 正文色，主题自己的前景色 |
+| `:surface` | 窗格身体 |
+| `:canvas` | 窗格底下的桌面，比窗格暗 |
+| `:bar` | 标题条，夹在两者之间 |
+| `:line` | 1 像素边线 |
+| `:ink-muted` | 非当前标签的字，在标题条上仍有 4.5:1 |
+| `:chips` | 标签颜色，一个标签一个色相，亮暗两套各自调过 |
+| `:accent` | 焦点色，主题的链接色读得清时就用它 |
+
+两条比例由构造保证、由测试锁住：正文对窗格至少 7:1；每个标签上的字和边线至少
+4.5:1，两种主题都算过。标签块上的字只有黑或白，取在该块上读得更清楚的那个，
+所以浅色块上不会出现灰字。
+
+```elisp
+(let ((palette (childframe-wm-palette)))
+  (plist-get palette :accent)                            ; "#3548cf"
+  (childframe-wm-palette-contrast "#ffffff" "#2b70b6"))  ; 5.13
+```
+
+`childframe-wm-palette` 读当前 frame 的主题，传一个 frame 就读那个 frame 的。
+`childframe-wm-palette-for` 用指定的背景色和前景色现算一份，给你自己的界面用同一
+套颜色。换主题时所有窗格、标题条和桌面都会重画。
+
+## 15. 窗格里画页面
+
+窗格就是一块显示缓冲区的 frame，所以往缓冲区里画东西的包都能直接出现在窗格里，
+不需要窗口管理器配合。以 ETAF 为例：
+
+```elisp
+;; 照常把缓冲区开进窗格
+(etaf-mount that-buffer (lambda () (etaf-view ...)))
+```
+
+窗格从来不知道自己显示的是什么缓冲区，所以抓手、标签、分屏、拖放、工作区、会话
+在渲染出来的页面上和在纯文本上一样工作。
+
+## 16. 批处理与测试
+
+除绘图之外都能在没有显示器的环境里跑。用 `(childframe-wm-create :presenter 'null)`
+建出来的控制器只记记录和几何，不碰 frame，测试套件就是这么跑的：
+
+```elisp
+(let* ((controller (childframe-wm-create :presenter 'null :workspaces '(main)))
+       (one (childframe-wm-open controller :buffer (get-buffer "*scratch*") :title "one"))
+       (two (childframe-wm-split controller one 'right)))
+  (childframe-wm-set-layout controller 'tree)
+  (mapcar (lambda (pane) (cons (plist-get pane :title) (plist-get pane :rect)))
+          (childframe-wm-windows controller)))
+```
+
+## 17. 边界与失败
+
+| 情况 | 会发生什么 |
+| --- | --- |
+| 没有图形显示，又用 `frames` presenter | `childframe-wm-error "this display cannot show child frames"`；批处理用 `null` |
+| 某条命令在窗格自己的 frame 里分屏 | 命令结束后窗格并回一个窗口 |
+| 窗格的标题行 | 画在缓冲区文字里，因为 macOS 上 header line 的按键到不了 Elisp |
+| `C-x 1` | 藏起当前工作区的其他窗格，不关 |
+| 关掉最后一个标签 | 窗格一起关 |
+| 恢复会话 | 替换现开的窗格，不是叠加 |
+| 缝宽设成 0 | 窗格贴在一起，1 像素边线仍然分得开 |
+| 边上按 `M-x windmove-*` | 报 `user-error "No pane to the right"`（或同类的），而不是乱跳 |
+| 给了不存在的窗格 id | `childframe-wm-error`，带 `"unknown window"` 和那个 id |
+
+## 18. 排查
+
+| 症状 | 多半是 | 怎么办 |
+| --- | --- | --- |
+| 报 `Wrong type argument: cfwm--window, nil` | 把别的控制器的窗格 id 传进来了 | 控制器和 id 一起传 |
+| 窗格还是上一套主题的颜色 | 换主题时钩子没跑到 | 开关一次主题就会重画；否则重开这个窗格 |
+| 一个窗格里出现两行标题 | 绕过了合并守卫 | 守卫挂在每个窗格缓冲区的 `post-command-hook` 上，确认 `cfwm-surface--pane-mode` 是开着的 |
+| 提示出现在主 frame | 窗格比浮层早建，或浮层 frame 被删了 | 重开这个窗格：交接只发生在建 frame 时 |
+| 缝里露出文字 | 垫层 frame 被删了（reload 会重置它） | 任何一次重排都会重建；`C-c w g` 也能触发 |
+| `C-c w g` 不接受这个值 | 缝宽必须是整数像素 | 给整数 |
+
+## 19. 代码在哪
+
+| 文件 | 负责什么 |
+| --- | --- |
+| `childframe-wm.el` | 控制器、布局、命令、会话、色板接口 |
+| `lisp/childframe-wm-record.el` | 窗格和标签的记录 |
+| `lisp/childframe-wm-theme.el` | 色板 |
+| `lisp/childframe-wm-title.el` | 标题行 |
+| `lisp/childframe-wm-surface.el` | frame、上色、窗格 minor mode |
+| `lisp/childframe-wm-present.el` | presenter：真 frame，或只记录 |
+| `lisp/childframe-wm-tree.el` | 分割树 |
+| `lisp/childframe-wm-drag.el` | 拖动和它的预览 |
+| `lisp/childframe-wm-dock.el` | 任务栏 |
+| `lisp/childframe-wm-minibuffer.el` | 输入浮层 |
+
+为什么是这样设计的、背后量过什么，都在 `docs/architecture.zh-CN.md` 里。
+
+## 许可
+
+GPL-3.0-or-later。

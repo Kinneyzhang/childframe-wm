@@ -1,332 +1,449 @@
 # childframe-wm manual
 
-This manual explains how the package behaves, in the order you meet it: a
-controller, the windows it owns, where they may go, how they are laid out, and
-what you see on screen. Function and variable signatures live in the Commentary
-of `childframe-wm.el`; this text is about behavior.
+This manual is for people who want to use the window manager: what it does, which
+keys it answers, how to configure it and what to do when something looks wrong.
+The Commentary in `childframe-wm.el` lists every public function with its
+signature and is the authoritative inventory; this file explains how they fit
+together.
 
-## 1. What a window is
+## 1. What a window is here
 
-A window is a child frame of one Emacs frame, showing a buffer. Nothing about
-the buffer changes: its major mode, its hooks, its local key map and your global
-keys all keep working, because the buffer is not being rendered into a picture
-of text, it is shown by a real window on a real frame.
+A window is a real child frame that shows an ordinary buffer. That is the whole
+point: `isearch`, completion, Dired, Magit, your own key bindings and the major
+mode all behave as they do in any Emacs window, because they are in one.
 
-A window has no mode line. The echo area carries a compressed mode line of the
-window that has the keyboard, which you can turn off with
-`childframe-wm-status-line`.
-
-Windows are always sibling frames of the frame they float over. The parent frame
-is decided when the controller is created and never follows the current
-selection; a window is never a child of another window.
-
-## 2. Concepts
-
-**Controller.** Owns window records, the stacking order, the focus history, the
-workspaces, the layout and the parent frame. You talk to a controller, never to
-a frame.
-
-**Window record.** Everything the package knows about one window: id, title, the
-buffer, the requested policies, the workspace, the rectangle, the pre-maximize
-rectangle, the state, the creation order and the frame handle.
-
-**Presenter.** How a controller draws. `frames` creates real child frames.
-`null` records the operations and creates nothing, which is what batch tests
-use. A presenter object may be passed as well, if you write one.
-
-**Layout.** Either `floating`, where your rectangles are the truth, or `tile`,
-where the layout owns the rectangles and recomputes them.
-
-## 3. Creating a controller
-
-```elisp
-(setq notes (childframe-wm-create :name "notes" :workspaces '(main writing)))
+```
+controller ── windows ── pane ── frame ── buffer
+     │            │        └── tabs: buffer, title, id
+     │            └── rect, workspace, state (normal or minimized), close policy
+     └── workspaces, active workspace, layout, stacking order, focus history
 ```
 
-`childframe-wm-create` returns a controller. The interactive commands use
-`childframe-wm-default-controller` instead, and create one on first use with a
-single `main` workspace.
+Four words are used throughout:
 
-Give a controller a `null` presenter when you want the model without any frames:
-
-```elisp
-(setq model (childframe-wm-create :presenter 'null))
-```
-
-That is how the ERT scenarios run: they exercise stacking, focus, layouts,
-workspaces and sessions without a display.
-
-## 4. Opening a window
-
-```elisp
-(childframe-wm-open notes
-                     :buffer (get-buffer "*scratch*")
-                     :title "scratch"
-                     :intent '(rect 80 120 640 400))
-```
-
-`childframe-wm-open` returns the window id, a symbol such as `w1`. The id is
-what every other command takes.
-
-`:intent` is `(rect X Y W H)` in pixels, relative to the parent frame's text
-area. Omit it and the window gets the default rectangle. Widths and heights must
-be positive integers; anything else signals `childframe-wm-error`.
-
-The five policies decide how a window behaves:
-
-| Keyword | Default | Meaning |
-| --- | --- | --- |
-| `:keys` | `t` | `nil` makes the window click-through: it never takes the keyboard. Use it for status or preview windows. |
-| `:close` | `bury` | What happens to the buffer when the window closes: `bury` keeps it, `kill` deletes it, `stop` leaves it alone. |
-| `:dismiss` | `nil` | `t` closes the window when it loses the keyboard; a number closes it after that many seconds. |
-| `:dedicated` | `nil` | Non-nil stops `display-buffer` from replacing the buffer. |
-| `:fit` | `nil` | Size the window to its content once it is shown. |
-
-A click-through window is useful for a HUD: it is visible, it updates, and it
-never steals a keystroke. Such a frame is created with `no-accept-focus`, so it
-also does not take the focus from the window you are typing in.
-
-## 5. Focus, stacking and minimizing
-
-Opening a window focuses it. So does `childframe-wm-focus`, which also raises the
-frame and makes its workspace active.
-
-Clicking a window raises it. Emacs selects the frame you click; the package
-watches the selection and raises the selected window above its siblings, which
-is what a window manager has to do because selecting a frame does not reorder
-anything by itself.
-
-Minimizing keeps the record. The window leaves the screen, the focus moves to
-the next visible window, and the stacking order is untouched, so
-`childframe-wm-restore`, `childframe-wm-focus` and `childframe-wm-cycle` all
-bring it back. Closing a minimized window is still closing it.
-
-`childframe-wm-close` applies the close policy, removes the record, deletes the
-frame and moves the focus to the next window in the focus history. Calling it
-twice is safe and returns nil the second time.
-
-## 6. Geometry
-
-Every rectangle is in pixels and lives inside the parent frame's text area,
-which is the parent's root window minus its tab bar, menu bar, header line and
-mode line. The minibuffer sits below that area, so a maximized window never
-covers it either. That boundary is why a maximized window never covers the taskbar.
-
-| Command | Effect |
+| Word | Meaning |
 | --- | --- |
-| `childframe-wm-move` | Move by DX and DY; the window cannot leave the text area. |
-| `childframe-wm-resize` | Grow by DW and DH, down to a usable minimum. |
-| `childframe-wm-maximize` | Fill the text area and remember the previous rectangle. |
-| `childframe-wm-unmaximize` | Return to the remembered rectangle. |
-| `childframe-wm-toggle-maximize` | One of the two above, depending on the state. |
-| `childframe-wm-fit` | Size to the content: longest line for the width, line count for the height. |
+| controller | the record of what exists and where it is |
+| pane | one child frame, holding exactly one Emacs window |
+| tab | one buffer shown in a pane; a pane can hold several and shows one at a time |
+| workspace | a named group of panes; only the active workspace is on screen |
+| layout | how panes are placed: `floating`, `tile` or `tree` |
 
-Dragging the title bar, dragging the frame edge and the window manager's own
-resize gestures all end up in the record: the package listens to
-`move-frame-functions` and `window-size-change-functions` and copies the real
-frame geometry back, so the next command starts from the truth and not from a
-stale rectangle. A hidden frame reports a collapsed geometry, so that sync is
-skipped while a window is minimized and the record is applied again when it
-comes back.
-
-## 7. Layouts
+## 2. Install and start
 
 ```elisp
-(childframe-wm-set-layout notes 'tile)
-(childframe-wm-set-layout notes 'floating)
+(add-to-list 'load-path "~/src/childframe-wm")
+(add-to-list 'load-path "~/src/childframe-wm/lisp")
+(require 'childframe-wm)
+(childframe-wm-mode 1)        ; the C-c w prefix, and the layout indicator
+(childframe-wm-dock-mode 1)   ; the taskbar in the tab bar
 ```
 
-`childframe-wm-toggle-layout` (`C-c w l`) switches the default controller. The
-active layout is part of `childframe-wm-state`.
+`childframe-wm-dock-mode` turns the tab bar on, because that row is the place
+Emacs reserves for a taskbar, and turns it off again when the dock was the one
+that turned it on.
 
-In `tile`, the controller recomputes the rectangles of every visible window of
-the active workspace. It does that after opening, closing, minimizing,
-restoring, switching workspace and after the parent frame changes size. Leaving
-`tile` keeps the last tiled rectangles, so `floating` starts from what you see
-rather than from where the windows were minutes ago.
+Then open something:
 
-Three tile styles, chosen by `childframe-wm-tile-style`:
+```elisp
+(childframe-wm-open-file "~/notes.org")   ; also C-c w f
+```
 
-| Style | Arrangement |
-| --- | --- |
-| `master` | `childframe-wm-master-count` windows in a column on the left, the rest stacked on the right. The master column takes `childframe-wm-master-size` of the width. |
-| `grid` | A square grid, columns = ceil(sqrt n). |
-| `columns` | Equal columns, one per window. |
+Or, from Lisp, with full control:
 
-`childframe-wm-tile-gap` separates two neighbouring tiles. The tiles themselves
-reach the edges of the text area: a margin there would show the parent frame's
-own buffer in the seam, and the text area already stops below the tab bar and
-above the mode line, so the taskbar and your mode line stay visible.
-`childframe-wm-swap-master` (`C-c w x`) moves a window to the front of the
-tiling order, which is how it reaches the master slot; `childframe-wm-retile`
-recomputes everything on demand.
+```elisp
+(let* ((controller (childframe-wm-controller))
+       (id (childframe-wm-open controller
+                               :buffer (get-buffer "*scratch*")
+                               :title "scratch"
+                               :workspace 'main)))
+  (childframe-wm-focus controller id)
+  ;; and later
+  (childframe-wm-close controller id))
+```
 
-Tiling order is the order the windows were opened, the same order the taskbar
-uses. A tile therefore never jumps because you clicked somewhere.
+## 3. The first minute
 
-While the layout is `tile`, the layout owns the geometry: dragging a tile is
-undone once the pointer settles, and the record is not overwritten by the drag.
-
-### Working in each layout
-
-Floating is for windows you place yourself; tiled is for windows you want to
-see at once.
-
-| Gesture | Floating | Tiled |
+| Step | Key | What happens |
 | --- | --- | --- |
-| Drag the title bar | moves the window; the record follows | undone when the pointer settles |
-| Drag the frame edge | resizes it | undone the same way |
-| `C-c w <arrow>` / `S-<arrow>` | moves / resizes by 10 px | ignored until you go back to floating |
-| `C-c w M` | maximize / restore | maximize is refused, the layout owns the size |
-| `C-c w m` then `C-c w r` | hides, then brings back | a hidden window leaves the layout and the rest retile |
-| `C-c w x` | nothing to reorder | moves the window into the master slot |
-| Clicking a window | raises it and focuses it | same |
-| Taskbar button | focus or restore | same |
+| open a file | `C-c w f` | a pane appears and takes the keyboard |
+| split it | `C-x 2` / `C-x 3` | a new pane below or to the right |
+| move between panes | `C-x o`, or `C-c w h/j/k/l` | the keyboard follows you |
+| give one pane everything | `C-x 1` | the other panes hide; press again to bring them back |
+| add a tab | `C-x t 2` | a second tab in the same pane, showing the same buffer |
+| close the pane | `C-x 0` | the pane goes away, its buffer stays |
+| go home | `C-x 5 o` or `C-c w o` | the keyboard returns to the parent frame |
+| undo | `C-c w u` | the last layout or tab change is reversed |
 
-A quick check of both, from a fresh Emacs:
+## 4. Keys inside a pane
+
+Every pane carries a minor mode that `remap`s the commands you already know. The
+keys keep their own prefix maps, so `C-x C-f` still works inside a pane:
+rebinding `C-x 2` in a minor mode map would leave a `C-x` prefix holding only
+`2`.
+
+| You press | A normal window would | In a pane |
+| --- | --- | --- |
+| `C-x 2` | split below | new pane below |
+| `C-x 3` | split right | new pane to the right |
+| `C-x 0` | delete this window | close this pane |
+| `C-x 1` | delete other windows | hide the other panes (press again to restore) |
+| `C-x o` | other window | next pane |
+| `C-x 5 o` | other frame | back to the parent frame |
+| `C-x t 2` | new tab for the frame | new tab in this pane |
+| `C-x t o` | next tab | next tab in this pane |
+| `C-x t 0` | close this tab | close this pane's tab |
+| `M-x windmove-*` | move between windows | move between panes |
+
+## 5. The `C-c w` prefix
+
+`childframe-wm-mode` installs one prefix. Everything below is also a command, so
+`M-x` and your own bindings reach the same functions.
+
+### Opening and closing
+
+| Key | Command | Does |
+| --- | --- | --- |
+| `C-c w f` | `childframe-wm-open-file` | open a file in a new pane |
+| `C-c w b` | `childframe-wm-open-buffer` | open a buffer in a new pane |
+| `C-c w c` | `childframe-wm-close-focused` | close the focused pane |
+| `C-c w m` | `childframe-wm-minimize-focused` | hide it, keeping its record |
+| `C-c w r` | `childframe-wm-restore-window` | bring a minimized pane back |
+| `C-c w M` | `childframe-wm-toggle-maximize-focused` | give it the whole area, or give the others back |
+
+### Moving the keyboard
+
+| Key | Command | Does |
+| --- | --- | --- |
+| `C-c w n` | `childframe-wm-cycle` | next pane, wrapping |
+| `C-c w h` `j` `k` `l` | `childframe-wm-focus-left` (and down, up, right) | the nearest pane that way |
+| `C-c w o` | `childframe-wm-focus-main-frame` | back to the parent frame |
+| `C-c w w` | `childframe-wm-switch-workspace-interactively` | pick a workspace by name |
+
+### Splitting and geometry
+
+| Key | Command | Does |
+| --- | --- | --- |
+| `C-c w s` | `childframe-wm-split-below` | split the focused pane downward |
+| `C-c w v` | `childframe-wm-split-right` | split it to the right |
+| `C-c w <arrow>` | `childframe-wm-nudge` | move the pane by `childframe-wm-nudge-step` pixels; the prefix stays armed, so the arrow can be held |
+| `C-c w S-<arrow>` | `childframe-wm-nudge` with Shift | resize it instead of moving it |
+| `C-c w x` | `childframe-wm-swap-master-focused` | send it to the master slot of a tiled layout |
+
+### Layout and spacing
+
+| Key | Command | Does |
+| --- | --- | --- |
+| `C-c w L` | `childframe-wm-toggle-layout` | cycle `tree` → `tile` → `floating` |
+| `C-c w g` | `childframe-wm-set-tile-gap` | ask for a new gap in pixels and apply it at once |
+
+### Tabs
+
+| Key | Command | Does |
+| --- | --- | --- |
+| `C-c w t` | `childframe-wm-tab-new-buffer` | add a tab and ask for a buffer |
+| `C-c w T` | `childframe-wm-tab-close-focused` | close the current tab (the pane closes if it was the last one) |
+| `C-c w ]` | `childframe-wm-tab-next-focused` | next tab |
+| `C-c w [` | `childframe-wm-tab-previous-focused` | previous tab |
+| `C-c w 1` … `9` | `childframe-wm-tab-goto` | jump to the nth tab |
+
+The digit jump lives on this prefix because `C-x t 1` … `C-x t 9` already mean
+tab-bar's own commands, and fighting those would teach the wrong key.
+
+### Workspaces
+
+| Key | Command | Does |
+| --- | --- | --- |
+| `C-c w S` | `childframe-wm-new-workspace` | add a workspace and switch to it |
+| `C-c w R` | `childframe-wm-rename-current-workspace` | rename the active one |
+| `C-c w V` | `childframe-wm-move-focused-to-workspace` | move the focused pane to another workspace |
+
+### History
+
+| Key | Command | Does |
+| --- | --- | --- |
+| `C-c w u` | `childframe-wm-undo` | reverse the last layout or tab change |
+
+## 6. Layouts
+
+The layout decides what a drop or a split does; the mode line names the current
+one and a click on that name cycles it.
+
+| Layout | How panes are placed | A drop on a pane |
+| --- | --- | --- |
+| `tree` | the arrangement you built by splitting and dropping | splits that pane in half and re-tiles |
+| `tile` | laid out by `childframe-wm-tile-style` | as `tree`; the proportions come from the style |
+| `floating` | exactly where you put them | moves the dragged pane, no split |
+
+`tile` has three styles:
+
+| `childframe-wm-tile-style` | Arrangement |
+| --- | --- |
+| `master` (default) | `childframe-wm-master-count` panes in a column `childframe-wm-master-size` wide, the rest stacked beside it |
+| `grid` | a square grid |
+| `columns` | equal columns |
 
 ```elisp
-(dolist (pair '(("笔记" . "*scratch*") ("代码" . "*Messages*")
-                ("文档" . "*scratch*") ("目录" . "*Messages*")))
-  (childframe-wm-open-buffer (get-buffer (cdr pair))))
-
-C-c w l        ; tile: four windows fill the frame, master on the left
-C-c w x        ; send the focused one to the master slot
-C-c w m        ; it leaves the layout, the other three retile
-C-c w r        ; it comes back and the layout closes the gap
-C-c w l        ; floating: the four keep the tiled rectangles
+(setq childframe-wm-tile-style 'grid)
+(setq childframe-wm-master-size 0.5)
 ```
 
-What to look for: no gap between a tile and the tab bar, the parent's mode line
-still visible at the bottom, the taskbar button of the focused window drawn with
-the active face, and a minimized one dimmed with `◦`.
+### The gap between panes
 
-## 8. The taskbar
+Panes do not leave holes. Each pane paints half of `childframe-wm-tile-gap`
+inside its own frame and keeps a one pixel outline, and a mat frame covers the
+whole arrangement area in the palette's darkest surface, so nothing behind the
+panes can show through a seam.
 
-`childframe-wm-dock-mode` shows the windows of the active workspace as buttons
-at the right end of the frame's tab bar.
+```elisp
+(childframe-wm-set-tile-gap 4)   ; between panes and at the frame edge
+```
 
-- A click focuses the window, and restores it when it is minimized.
-- The middle button closes it.
-- A focused window is drawn with the tab bar's active face, a minimized one
-  dimmed, and every button keeps the width of `•` plus the title, so the row
-  never jumps.
-- The buttons come after the real tabs and the add button. A narrow frame drops
-  the oldest buttons first; a window never widens the tab bar.
-- Button order is the order the windows were opened, not the stacking order.
+Measured on a real frame at 4, 8 and 16 pixels: the gap read 4.0, 8.0 and 16.0
+points in both directions, and a buffer full of text behind the panes never
+appeared in a seam. Setting the gap touches no frame's size, so it is instant and
+no pane is reopened.
 
-The tab bar is the only row Emacs reserves for this kind of furniture, so
-enabling the dock turns the tab bar on. Turning the dock off turns it off again
-when the dock was the one that turned it on, and leaves your setting alone
-otherwise.
+## 7. Tabs
 
-`childframe-wm-dock-tabs` returns the entries if you want to place the dock
-yourself, and `childframe-wm-dock-labels` returns the labels as plain text.
+A pane's title row *is* the tab strip: a grip, then one chip per tab.
+
+- the current tab is a bright chip; the others keep their colour but are dimmed
+  toward the strip
+- a click on a chip shows that tab
+- a middle click on a chip closes that tab
+- the strip keeps `cfwm-title--tab-width` columns per chip and folds the rest
+  into `+N`
+- closing the last tab closes the pane, because a pane with nothing to show has
+  nothing to do
+
+Tabs and panes are different things: `C-x t 2` adds a tab (a second view of the
+same buffer), `C-x 3` adds a pane.
+
+## 8. Dragging
+
+| Grab | Drop on | Result |
+| --- | --- | --- |
+| the grip `≡` | half of another pane | that pane splits; the arrangement re-tiles |
+| the grip `≡` | empty space | nothing, the pane returns |
+| a tab | another pane's title row | the tab is inserted at that position, marked with `▏` |
+| a tab | a pane's content | a new pane opens holding that tab |
+| a tab | empty space | a new pane opens holding that tab |
+
+While a pane is being dragged, a translucent frame previews the target. While a
+tab is being dragged, the insertion marker is the preview: a tab has an order,
+not an area, and two kinds of feedback on screen at once would leave the user
+unable to tell which one the drop will obey.
 
 ## 9. Workspaces
 
-Windows belong to a workspace, named by a symbol. A controller declares its
-workspaces when it is created; opening a window in a workspace makes that
-workspace active.
+A workspace is a list of panes that appear together. Switching hides the panes of
+the other workspaces; nothing is closed, and switching back restores them,
+including which one had the keyboard.
 
 ```elisp
-(childframe-wm-open notes :buffer buf :workspace 'writing)
-(childframe-wm-switch-workspace notes 'main)
+(childframe-wm-create :name "*work*" :workspaces '(main docs chat))
+(childframe-wm-switch-workspace controller 'docs)
 ```
 
-Switching hides the windows of the other workspaces, shows the ones of the new
-workspace, and focuses its newest visible window. The taskbar lists the active
-workspace only, and tiling considers the active workspace only.
+`C-c w S` adds one, `C-c w R` renames the current one, `C-c w V` moves the
+focused pane into another. Removing a workspace is not implemented; a workspace
+with no panes is simply empty and costs nothing.
 
-## 10. Sessions
+## 10. The taskbar
+
+`childframe-wm-dock-mode` puts the taskbar at the right end of the tab bar:
+
+```
+⌂ | ◆main(4) | docs(0) | + | • notes.org | • app.log | ◦ todo.md | • top +2
+```
+
+| Part | Meaning | Click |
+| --- | --- | --- |
+| `⌂` | the way home | focuses the parent frame |
+| `◆main(4)` | workspace `main`, active, holding four panes | switches to it |
+| `docs(0)` | workspace `docs`, inactive, empty | switches to it |
+| `+` | add a workspace | asks for a name |
+| `• title` | a pane of the active workspace showing `title` | focuses it, restoring it if minimized |
+| `◦ title` | a minimized pane | restores and focuses it |
+| `+N` | further tabs of that pane | the pane button focuses the pane |
+
+## 11. The prompt
+
+A pane hands its minibuffer to a shared overlay frame when it is created. The
+frame is centred, uses the palette's accent as its border, and shows the prompt
+and its candidates together.
 
 ```elisp
-(childframe-wm-save-session notes "/tmp/notes-session.el")
-(childframe-wm-restore-session "/tmp/notes-session.el")
+(setq childframe-wm-input-width-share 0.5)  ; fraction of the parent's width
+(setq childframe-wm-input-min-width 400)    ; pixels
+(setq childframe-wm-input-max-width 900)    ; pixels
+(setq childframe-wm-input-lines 10)         ; candidate rows
 ```
 
-A session records the active workspace, the workspace list and, for every
-window, its title, workspace, rectangle, minimized state, file and buffer name.
-Restoring reopens the windows and minimizes the ones that were minimized.
+This handover happens once, at `make-frame` time: the `minibuffer` frame
+parameter cannot be changed afterwards, so an existing pane keeps the popup it
+was created with.
 
-A buffer with a file comes back from the file. A buffer without one comes back
-only while it is still alive in the same Emacs session. The default controller
-saves itself to `childframe-wm-session-file` on exit, so a restart brings your
-windows back.
+## 12. Sessions
 
-## 11. The title bar
-
-The title bar is the window's header line, not a part of the buffer, so no
-buffer content or text property is touched.
-
-The layout follows the window system:
-
-- `ns` (macOS): three round controls on the left, the title centred. The controls
-  are coloured while the window has the keyboard and grey otherwise, and each
-  one always carries its symbol, `×`, `−` and `+`.
-- `w32` (Windows): the title on the left, `－ □ ✕` on the right, the close
-  button turns red under the pointer.
-- `tty`: the title centred, no controls.
-
-`childframe-wm-title-style` overrides the choice, which is useful for a
-screenshot or for a terminal that draws child frames.
-
-The round controls are small SVG images drawn at `childframe-wm-dot-scale` of
-the row's line height (0.62 by default, so 10 pixels in a 16 pixel row). The dot
-and its symbol are one image, so the symbol never changes the size of anything;
-a font cannot do that, because in most fonts the filled dot and the symbols have
-different widths.
-
-The controls are images, so a click cannot reach a command through a text
-property. The package instead binds the header line's click and asks the layout
-which control the pixel belongs to, then runs the same controller command the
-keyboard would.
-
-## 12. The echo area
-
-With `childframe-wm-status-line` on, moving the focus echoes the title and a
-compressed mode line of the focused window, because the window itself has no
-mode line. Set it to nil if you would rather keep the echo area quiet.
-
-## 13. Batch use
-
-The `null` presenter records every operation in a log and creates no frame, so
-the whole model, layouts included, can be tested in batch:
+The default controller is written to `childframe-wm-session-file` on exit and can
+be reopened later:
 
 ```elisp
-(let ((controller (childframe-wm-create :presenter 'null)))
-  (childframe-wm-open controller :buffer (get-buffer-create "*x*") :title "x")
-  (childframe-wm-set-layout controller 'tile)
-  (childframe-wm-state controller))
+(childframe-wm-restore-session)            ; the default file, the default controller
+(childframe-wm-save-session controller)    ; write now
+(childframe-wm-restore-session file other) ; a specific file and controller
 ```
 
-The package never creates a frame, a timer or a controller when it is loaded;
-all of that starts with the first controller you create.
+What a session holds: the workspaces, the active one, the layout, the split tree,
+and per pane its tabs, the active tab, the workspace and the rectangle. Restoring
+closes the panes that are open first, because a session is the arrangement the
+user left rather than a second copy of it.
 
-## 14. Errors
+A tab whose buffer came from a file comes back from that file. A buffer without a
+file comes back only if it is still alive in the session.
 
-Problems signal `childframe-wm-error` with a message list: an unknown window id,
-an unknown workspace, an unknown layout, a rectangle whose width or height is not
-positive, a buffer that is not live, or a display that cannot show child frames.
-Interactive commands that cannot do anything useful signal `user-error` instead,
-so they do not fill the debugger.
+The saved form is `:version 2`. Version 1 files carry no tree and no tabs, so a
+layout restored from one is a statement of sizes only.
 
-## 15. Troubleshooting
+## 13. Configuration
 
-**A window does not take the keyboard.** It was opened with `:keys nil`, or it is
-a leftover from before the default changed. Check `:keys` in
-`childframe-wm-window`; close and reopen it.
+| Variable | Default | Effect |
+| --- | --- | --- |
+| `childframe-wm-tile-gap` | 8 | visible pixels between two panes and at the frame edge |
+| `childframe-wm-tile-style` | `master` | `master`, `grid` or `columns` for the `tile` layout |
+| `childframe-wm-master-count` | 1 | panes in the master column |
+| `childframe-wm-master-size` | 0.6 | width share of the master column |
+| `childframe-wm-nudge-step` | 10 | pixels per arrow-key nudge |
+| `childframe-wm-status-line` | `t` | echo the focused pane's mode line after a focus change |
+| `childframe-wm-title-style` | `auto` | `ns` (round controls, centred title), `w32` (caption buttons), nil for no title row |
+| `childframe-wm-dot-scale` | 0.62 | diameter of a round title control, as a fraction of the line height |
+| `childframe-wm-session-file` | `~/.emacs.d/childframe-wm-session.el` | where the default controller is saved |
+| `childframe-wm-input-width-share` | 0.5 | prompt frame width as a fraction of the parent |
+| `childframe-wm-input-min-width` | 400 | smallest prompt width in pixels |
+| `childframe-wm-input-max-width` | 900 | largest prompt width in pixels |
+| `childframe-wm-input-lines` | 10 | candidate rows in the prompt |
+| `childframe-wm-default-controller` | nil | the controller the prefix commands use when no pane has the keyboard |
+| `childframe-wm-command-map` | `C-c w` | the prefix map, if you want another key |
+| `childframe-wm-mode-map` | — | the global map `childframe-wm-mode` installs |
 
-**The title bar does not follow a resize.** The row is rebuilt on the window
-size change hook and on focus changes, and the rebuild is delayed to idle
-because the hook runs before the window tree takes the new size. If a frame
-looks stale, run `childframe-wm-retile` or move the window one pixel.
+`childframe-wm-title-style` and `childframe-wm-dot-scale` affect the floating
+title bar; a pane's own row is always a tab strip.
 
-**A window is bigger than the frame.** Maximize and tiling use the parent's text
-area; a floating window you dragged yourself is clamped when you move it again.
-`childframe-wm-maximize` followed by `childframe-wm-unmaximize` resets it.
+To put the prefix somewhere else:
 
-**Nothing appears in the taskbar.** Check `childframe-wm-dock-mode`, then
-`childframe-wm-dock-labels`: it is empty when the controller has no window and
-when no controller exists yet. The buttons sit at the right end of the tab bar;
-a frame too narrow for them shows none.
+```elisp
+(define-key childframe-wm-mode-map (kbd "C-c m") 'childframe-wm-command-map)
+```
+
+## 14. Colours
+
+Every surface — pane body, outline, title strip, tab chips, the desk between
+panes, the taskbar and the prompt — reads one palette derived from the frame's
+own theme, so a light theme and a dark theme both get surfaces that read.
+
+| Role | What it is |
+| --- | --- |
+| `:ink` | body text, the theme's own foreground |
+| `:surface` | a pane body |
+| `:canvas` | the desk the panes sit on, darker than a pane |
+| `:bar` | the title strip, between the two |
+| `:line` | the one pixel outline |
+| `:ink-muted` | a label that is not the current one, still at 4.5:1 on the strip |
+| `:chips` | the tab colours, one hue per tab, tuned per palette |
+| `:accent` | the focus colour, the theme's link colour when it reads |
+
+Two ratios are kept by construction and checked by a test: body text on a pane is
+at least 7:1, and every label on a chip and the outline are at least 4.5:1 in both
+palettes. A chip's label is plain black or white, whichever reads better on that
+chip, so a pastel chip never carries grey text.
+
+```elisp
+(let ((palette (childframe-wm-palette)))
+  (plist-get palette :accent)                     ; "#3548cf"
+  (childframe-wm-palette-contrast "#ffffff" "#2b70b6"))  ; 5.13
+```
+
+`childframe-wm-palette` reads the selected frame's theme; pass a frame to read
+that one. `childframe-wm-palette-for` builds a palette from an explicit
+background and foreground, for painting a surface of your own in the same
+language. A theme change repaints every pane, its row and the desk.
+
+## 15. Drawing a page in a pane
+
+A pane is a frame showing a buffer, so anything that draws into a buffer draws
+inside the pane and needs no cooperation from the window manager. ETAF is the
+example worth naming, because an application built with it renders a whole page
+into one:
+
+```elisp
+(open the buffer in a pane as usual)
+(etaf-mount that-buffer (lambda () (etaf-view ...)))
+```
+
+The pane never learns what kind of buffer it is showing, so the grip, tabs,
+splits, drops, workspaces and sessions behave the same over a rendered page as
+over plain text.
+
+## 16. Batch and tests
+
+Everything except drawing runs without a display. A controller created with
+`(childframe-wm-create :presenter 'null)` keeps records and geometry and never
+touches a frame, which is how the test suite runs:
+
+```elisp
+(let* ((controller (childframe-wm-create :presenter 'null :workspaces '(main)))
+       (one (childframe-wm-open controller :buffer (get-buffer "*scratch*") :title "one"))
+       (two (childframe-wm-split controller one 'right)))
+  (childframe-wm-set-layout controller 'tree)
+  (mapcar (lambda (pane) (cons (plist-get pane :title) (plist-get pane :rect)))
+          (childframe-wm-windows controller)))
+```
+
+## 17. Limits and failures
+
+| Situation | What happens |
+| --- | --- |
+| no graphical display, `frames` presenter | `childframe-wm-error "this display cannot show child frames"`; use `null` in batch |
+| a command splits a pane's own frame | the pane is merged back to one window after that command |
+| a pane's title row | drawn as buffer text, because on macOS a press on a header line never reaches Elisp |
+| `C-x 1` | hides the other panes of the workspace; it does not close them |
+| closing the last tab | closes the pane |
+| restoring a session | replaces the panes that are open, it does not add to them |
+| gap set to 0 | the panes meet; the one pixel outline still separates them |
+| `M-x windmove-*` at the edge | `user-error "No pane to the right"` (and so on), rather than moving somewhere unrelated |
+| unknown pane id | `childframe-wm-error` with `"unknown window"` and the id |
+
+## 18. Troubleshooting
+
+| Symptom | Likely cause | Fix |
+| --- | --- | --- |
+| `Wrong type argument: cfwm--window, nil` | a command was given a pane id from another controller | pass the controller and the id together |
+| a pane shows the previous theme's colours | the theme was changed without the hooks running | `(puthash ... )` is not needed: enabling or disabling a theme repaints; otherwise reopen the pane |
+| two title rows in one pane | something bypassed the merge guard | it runs on `post-command-hook` in every pane buffer; check that `cfwm-surface--pane-mode` is on |
+| the prompt appears in the parent frame | the pane predates the popup, or the popup frame was deleted | reopen the pane; the handover happens at frame creation |
+| seams show text from behind | the mat frame was deleted (a reload resets it) | any retile recreates it; `C-c w g` forces one |
+| `C-c w g` refuses a value | gap must be a whole number of pixels | pass an integer |
+
+## 19. Where the code lives
+
+| File | Responsibility |
+| --- | --- |
+| `childframe-wm.el` | the controller, layouts, commands, sessions, palette API |
+| `lisp/childframe-wm-record.el` | window and tab records |
+| `lisp/childframe-wm-theme.el` | the palette |
+| `lisp/childframe-wm-title.el` | the title row |
+| `lisp/childframe-wm-surface.el` | frames, styling, the pane mode |
+| `lisp/childframe-wm-present.el` | presenters: real frames, or a recorder |
+| `lisp/childframe-wm-tree.el` | the split tree |
+| `lisp/childframe-wm-drag.el` | dragging and its preview |
+| `lisp/childframe-wm-dock.el` | the taskbar |
+| `lisp/childframe-wm-minibuffer.el` | the prompt overlay |
+
+`docs/architecture.zh-CN.md` explains why the design is what it is, including the
+measurements behind it.
+
+## License
+
+GPL-3.0-or-later.
