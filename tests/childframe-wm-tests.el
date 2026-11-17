@@ -583,3 +583,16 @@ column 176 pixels wide out of 1440."
       (should (eq 'docs (plist-get (cfwm-tests--pane controller id) :workspace))))
     (should-error (childframe-wm-rename-workspace controller 'docs 'main)
                   :type 'childframe-wm-error)))
+
+
+(ert-deftest childframe-wm-close-releases-every-tab ()
+  "Closing a pane applies its close policy to all of its tabs."
+  (let* ((controller (cfwm-tests--controller))
+         (first (cfwm-tests--buffer "*one*"))
+         (second (cfwm-tests--buffer "*two*"))
+         (id (childframe-wm-open controller :buffer first :title "one"
+                                 :close 'bury)))
+    (childframe-wm-tab-add controller id second "two")
+    (childframe-wm-close controller id)
+    (should (buffer-live-p second))
+    (should (buffer-live-p first))))

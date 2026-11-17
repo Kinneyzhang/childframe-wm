@@ -171,6 +171,8 @@ the one piece of state the page does not have to be told twice."
         (let ((buffer (window-buffer (frame-root-window frame)))
               (id (frame-parameter frame 'cfwm-window-id)))
           (cfwm-surface--hide-mode-line buffer)
+          (setq cfwm-surface--controller (frame-parameter frame 'cfwm-controller)
+                cfwm-surface--pane-id (frame-parameter frame 'cfwm-window-id))
           (cfwm-drag-bind-edges buffer id)
           (cfwm-drag-bind-grip buffer)
           (cfwm-surface--pane-mode 1))))
@@ -249,6 +251,15 @@ should report."
   (and (frame-live-p frame)
        (eq (selected-frame) frame)
        t))
+
+(defvar-local cfwm-surface--controller nil
+  "The controller that owns the pane showing this buffer, if any.
+A focused command runs in a pane's buffer, and the selected frame may still be
+the parent frame at that moment, so the buffer is the reliable place to learn
+which controller the command belongs to.")
+
+(defvar-local cfwm-surface--pane-id nil
+  "The pane of `cfwm-surface--controller' that shows this buffer.")
 
 (defvar-local cfwm-surface--saved-mode-line nil
   "The buffer's own `mode-line-format', parked while a pane shows it.

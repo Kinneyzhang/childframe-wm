@@ -563,6 +563,9 @@ Return non-nil when ID existed."
       (when (eq id (cfwm--next-live-window controller))
         (let ((next (cfwm--next-live-window controller)))
           (when next (childframe-wm-focus controller next))))
+      ;; the visible panes divide the area among themselves, so hiding one has
+      ;; to place the others again or the survivor keeps the slot it shared
+      (childframe-wm-retile controller)
       (cfwm--announce-focus controller)
       (cfwm--refresh-dock)
       id)))
@@ -576,6 +579,7 @@ Return non-nil when ID existed."
         (setf (cfwm--window-state window) 'normal)
         (when (and was-minimized frame)
           (cfwm-present-show (cfwm--controller-presenter controller) frame)))
+      (childframe-wm-retile controller)
       (childframe-wm-focus controller id)
       (cfwm--refresh-dock)
       id)))
@@ -1519,10 +1523,9 @@ brought forward without dragging it.  Returns ID."
 `cfwm--focused' answers the newest window, which after a split is the new pane
 rather than the one the user is typing in; a direction key has to move from the
 pane the keyboard is actually in."
-  (let ((selected (frame-parameter (selected-frame) 'cfwm-window-id)))
-    (if (and selected
-             (eq (frame-parameter (selected-frame) 'cfwm-controller) controller)
-             (cfwm--window-record controller selected))
+  (let ((selected (or (and (boundp 'cfwm-surface--pane-id) cfwm-surface--pane-id)
+                      (frame-parameter (selected-frame) 'cfwm-window-id))))
+    (if (and selected (cfwm--window-record controller selected))
         selected
       (cfwm--focused controller))))
 
@@ -1758,12 +1761,18 @@ holds the keyboard.  Returns the number of windows reopened."
     id))
 
 (defun cfwm--release-content (window)
-  "Apply WINDOW's close policy to its content."
-  (let ((buffer (plist-get (cfwm--window-host window) :buffer)))
-    (pcase (cfwm--window-close window)
-      ('kill (when (buffer-live-p buffer) (kill-buffer buffer)))
-      ('bury (when (buffer-live-p buffer) (bury-buffer buffer)))
-      (_ nil))))
+  "Apply WINDOW's close policy to everything it shows.
+A pane can hold several tabs, so every tab's buffer takes the policy; otherwise
+closing a pane would leave the buffers of its other tabs exactly as they were
+while the pane they belonged to is gone."
+  (let ((buffers (delq nil (cons (plist-get (cfwm--window-host window) :buffer)
+                                 (mapcar #'cfwm--tab-buffer
+                                         (cfwm--window-tabs window))))))
+    (dolist (buffer (delete-dups buffers))
+      (pcase (cfwm--window-close window)
+        ('kill (when (buffer-live-p buffer) (kill-buffer buffer)))
+        ('bury (when (buffer-live-p buffer) (bury-buffer buffer)))
+        (_ nil)))))
 
 (defun cfwm--arm-dismiss (controller window)
   "Close WINDOW after its DISMISS delay, when DISMISS is a number of seconds."
@@ -1809,9 +1818,13 @@ Nil means they create one on first use, with a single `main' workspace and the
 
 (defun cfwm--active-controller ()
   "Return the controller of the pane holding the keyboard.
-Commands that act on the focused pane must follow that pane; the default
-controller is only the one a bare `childframe-wm-mode' command creates."
-  (or (frame-parameter (selected-frame) 'cfwm-controller)
+The pane's own buffer answers first: a focused command runs there while the
+selected frame may still be the parent, and the parent names no controller.
+The default controller is only the one a bare `childframe-wm-mode' command
+creates, so it is the last resort."
+  (or (and (boundp 'cfwm-surface--controller) cfwm-surface--controller)
+      (frame-parameter (selected-frame) 'cfwm-controller)
+      (frame-parameter (cfwm--top-frame (selected-frame)) 'cfwm-controller)
       (childframe-wm-controller)))
 
 (defun childframe-wm-controller ()
@@ -1892,11 +1905,33 @@ controller is only the one a bare `childframe-wm-mode' command creates."
     (childframe-wm-switch-workspace controller (intern name))))
 
 (defun childframe-wm-toggle-maximize-focused ()
-  "Maximize the focused window, or give it back its previous size."
+  "Give the focused pane the whole area, or give the other panes back.
+`C-x 1' means `delete-other-windows', and in a layout of panes the arrangement
+is what other windows are: hiding them leaves the focused pane as the only one
+to place.  Hiding is not closing, so pressing it again brings them back."
   (interactive)
   (let* ((controller (cfwm--active-controller))
-         (id (cfwm--focused controller)))
-    (and id (childframe-wm-toggle-maximize controller id))))
+         (id (cfwm--current-pane controller))
+         (workspace (cfwm--controller-active controller))
+         (visible (cfwm--visible-windows controller))
+         (hidden (cl-remove-if-not
+                  (lambda (window)
+                    (and (eq (cfwm--window-workspace window) workspace)
+                         (eq (cfwm--window-state window) 'minimized)))
+                  (cfwm--controller-window-list controller))))
+    (cond
+     ((and id (= 1 (length visible)) hidden)
+      (dolist (window hidden)
+        (childframe-wm-restore controller (cfwm--window-id window)))
+      (childframe-wm-focus controller id)
+      (message "窗格已恢复"))
+     (id
+      (dolist (window visible)
+        (unless (eq (cfwm--window-id window) id)
+          (childframe-wm-minimize controller (cfwm--window-id window))))
+      (childframe-wm-focus controller id)
+      (message "只显示当前窗格"))
+     (t (user-error "No pane is focused")))))
 
 (defun childframe-wm-move-focused (dx dy)
   "Move the focused window of the default controller by DX and DY pixels."
