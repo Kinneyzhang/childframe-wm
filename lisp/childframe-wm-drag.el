@@ -38,6 +38,9 @@
 (declare-function cfwm--tab-remove "childframe-wm-record" (window id))
 (declare-function cfwm--tab-show "childframe-wm" (window))
 (declare-function cfwm-title--tab-at "childframe-wm-title" (window x))
+(declare-function cfwm--window-frame "childframe-wm-record" (window))
+(declare-function cfwm-surface--title-bar "childframe-wm-surface" (&optional frame))
+(defvar cfwm-title--pending)
 (declare-function childframe-wm-open "childframe-wm" (&rest args))
 (declare-function childframe-wm-close "childframe-wm" (controller id))
 (declare-function cfwm--visible-windows "childframe-wm" (controller))
@@ -469,6 +472,24 @@ precise target and the body is the forgiving one."
           (childframe-wm-retile controller)
           new-id)))))
 
+(defun cfwm-drag--tab-pending (target)
+  "Mark where a drop of TARGET's kind would insert the tab, or clear it.
+Only a title row has an insertion point; anywhere else the marker goes away."
+  (let* ((wanted (and (eq (car-safe target) :tabs)
+                      (cons (cfwm--window-frame
+                             (cfwm--window-record (nth 1 target) (nth 2 target)))
+                            (nth 3 target))))
+         (changed (not (equal (car-safe cfwm-title--pending)
+                              (car-safe wanted)))))
+    (unless (equal cfwm-title--pending wanted)
+      (setq cfwm-title--pending wanted)
+      ;; the frame whose row must be redrawn is the one that gained or lost the
+      ;; marker, not necessarily the one the pointer is over
+      (dolist (frame (list (car-safe cfwm-title--pending)
+                           (car-safe wanted)))
+        (when (frame-live-p frame)
+          (cfwm-surface--title-bar frame)))
+      (ignore changed))))
 (defun cfwm-drag--tab-loop (start-x start-y)
   "Follow the pointer from START-X START-Y and return (TARGET . MOVED).
 Nothing about the tab is needed while the pointer moves: the drop decides where
@@ -485,9 +506,11 @@ rather than a click, which is how one press can do both."
              (y (cddr position)))
         (when (and (framep frame) (numberp x) (numberp y))
           (let ((origin (frame-position frame)))
-            (setq hover (cfwm-drag--tab-target (+ (car origin) x) (+ (cdr origin) y)))
-            (when (> (+ (abs (- x start-x)) (abs (- y start-y))) 8)
-              (setq moved t)))))
+            (let ((target (cfwm-drag--tab-target (+ (car origin) x) (+ (cdr origin) y))))
+              (setq hover target)
+              (cfwm-drag--tab-pending target)
+              (when (> (+ (abs (- x start-x)) (abs (- y start-y))) 8)
+                (setq moved t))))))
       (sit-for cfwm-drag--poll-interval)
       (when (input-pending-p)
         (let ((event (read-event)))
@@ -524,6 +547,12 @@ rather than a click, which is how one press can do both."
               (cfwm-drag--tab-split controller pane tab (nth 3 target)))
              (t nil)))
         (cfwm-drag--preview-hide)
+        ;; the marker belongs to the drag, not to the pane
+        (when (consp cfwm-title--pending)
+          (let ((frame (car cfwm-title--pending)))
+            (setq cfwm-title--pending nil)
+            (when (frame-live-p frame)
+              (cfwm-surface--title-bar frame))))
         (setq cfwm-drag--active nil
               cfwm-drag--shown nil
               cfwm-drag--hover nil)))))

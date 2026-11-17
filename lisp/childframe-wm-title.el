@@ -167,6 +167,11 @@ with, so the hit test and the drawing cannot disagree."
     (when (and id controller pane)
       (childframe-wm-tab-close controller pane id))))
 
+(defvar cfwm-title--pending nil
+  "Where a dragged tab would be inserted, as (FRAME . INDEX).
+The row is rebuilt with a marker at that boundary, because the tabs live inside
+one overlay string: a separate overlay cannot be placed between them.")
+
 (defconst cfwm-title--tab-width 20
   "Most characters one tab keeps before its name is truncated.")
 
@@ -223,11 +228,31 @@ line whose last cell is filled wraps, which puts a blank row under every title."
                    (propertize (format " +%d " hidden)
                                'face (list :background "gray30"
                                            :foreground "gray80"))))
-           (body (mapconcat (lambda (cell)
-                              (if (eq (car cell) active)
-                                  (cdr cell)
-                                (cfwm-title--idle (cdr cell) frame)))
-                            cells "")))
+           (marker (and (consp cfwm-title--pending)
+                        (eq (car cfwm-title--pending) frame)
+                        (cdr cfwm-title--pending)))
+           (body (let ((index 0))
+                   (mapconcat (lambda (cell)
+                                (prog1
+                                    (concat (when (and marker (= marker index))
+                                              (propertize "▏"
+                                                          'face (list
+                                                                 :background
+                                                                 (cfwm-title--bar frame)
+                                                                 :foreground
+                                                                 (plist-get
+                                                                  (get-text-property
+                                                                   0 'face (cdr cell))
+                                                                  :background))))
+                                            (if (eq (car cell) active)
+                                                (cdr cell)
+                                              (cfwm-title--idle (cdr cell) frame)))
+                                  (setq index (1+ index))))
+                              cells "")))
+           (tail-marker (and marker (>= marker (length cells))
+                             (propertize "▏" 'face (list :background
+                                                         (cfwm-title--bar frame)
+                                                         :foreground "gray70")))))
       (cfwm-title--grabbable
        ;; the newline belongs to the row: a face fills the cell its characters
        ;; occupy, so a newline without the face leaves one cell at the right
@@ -235,10 +260,12 @@ line whose last cell is filled wraps, which puts a blank row under every title."
        ;; light block closing every title bar
        (propertize (concat grip
                            body
+                           (or tail-marker "")
                            (or tail "")
                            (make-string (max 0 (- columns
                                                   (string-width grip)
                                                   (string-width body)
+                                                  (string-width (or tail-marker ""))
                                                   (string-width (or tail ""))))
                                         ?\s)
                            "\n")
