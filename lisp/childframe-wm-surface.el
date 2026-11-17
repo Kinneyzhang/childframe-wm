@@ -134,7 +134,12 @@ the one piece of state the page does not have to be told twice."
                               (cons '(no-accept-focus . t) params)))))
     ;; width and height are pixel values, so they must not go through the
     ;; character-based frame parameters.
-    (set-frame-size frame (nth 2 rect) (nth 3 rect) t)
+    ;; `set-frame-size' with PIXELWISE asks for the text area, while the frame
+    ;; reports its size including the internal border on both sides; without
+    ;; this the pane spills over its rect by two pixels and covers the mode line
+    (let ((border (* 2 (or (frame-parameter frame 'internal-border-width) 0))))
+      (set-frame-size frame (max 1 (- (nth 2 rect) border))
+                      (max 1 (- (nth 3 rect) border)) t))
     (set-frame-parameter frame 'cfwm-window (cfwm--window-title window))
     (set-frame-parameter frame 'cfwm-window-id (cfwm--window-id window))
     (set-frame-parameter frame 'cfwm-view (and (cfwm-surface--view window) t))
@@ -142,7 +147,6 @@ the one piece of state the page does not have to be told twice."
     (cfwm-surface--remember controller)
     (cfwm-surface--restyle frame)
     (let ((root (frame-root-window frame)))
-      (set-window-parameter root 'mode-line-format 'none)
       (set-window-buffer root (plist-get (cfwm--window-host window) :buffer))
       (set-window-dedicated-p root (cfwm--window-dedicated window)))
     (if (cfwm-surface--view window)
@@ -151,6 +155,7 @@ the one piece of state the page does not have to be told twice."
       (with-current-buffer (window-buffer (frame-root-window frame))
         (let ((buffer (window-buffer (frame-root-window frame)))
               (id (frame-parameter frame 'cfwm-window-id)))
+          (cfwm-surface--hide-mode-line buffer)
           (cfwm-drag-bind-edges buffer id)
           (cfwm-drag-bind-grip buffer))))
     ;; Focus first: the title row paints its controls from the focus state.
@@ -180,7 +185,12 @@ the one piece of state the page does not have to be told twice."
     (unwind-protect
         (progn
           (set-frame-position frame (nth 0 rect) (nth 1 rect))
-          (set-frame-size frame (nth 2 rect) (nth 3 rect) t))
+          ;; `set-frame-size' with PIXELWISE asks for the text area, while the frame
+    ;; reports its size including the internal border on both sides; without
+    ;; this the pane spills over its rect by two pixels and covers the mode line
+    (let ((border (* 2 (or (frame-parameter frame 'internal-border-width) 0))))
+      (set-frame-size frame (max 1 (- (nth 2 rect) border))
+                      (max 1 (- (nth 3 rect) border)) t)))
       (set-frame-parameter frame 'cfwm-syncing nil))
     (cfwm-surface--refit-view frame)))
 
@@ -223,6 +233,31 @@ should report."
   (and (frame-live-p frame)
        (eq (selected-frame) frame)
        t))
+
+(defvar-local cfwm-surface--saved-mode-line nil
+  "The buffer's own `mode-line-format', parked while a pane shows it.
+`mode-line-format' answers to the buffer, not to a window parameter, so a pane
+without a mode line has to take the value off the buffer and put it back when
+the last pane showing it closes.")
+
+(defun cfwm-surface--hide-mode-line (buffer)
+  "Take BUFFER's mode line away while a pane shows it."
+  (when (buffer-live-p buffer)
+    (with-current-buffer buffer
+      (unless cfwm-surface--saved-mode-line
+        (setq cfwm-surface--saved-mode-line (cons t mode-line-format))
+        (setq-local mode-line-format nil)))))
+
+(defun cfwm-surface--show-mode-line (buffer)
+  "Give BUFFER its mode line back when no pane shows it any more."
+  (when (buffer-live-p buffer)
+    (with-current-buffer buffer
+      (when (and cfwm-surface--saved-mode-line
+                 (not (cl-some (lambda (frame)
+                                 (eq (window-buffer (frame-root-window frame)) buffer))
+                               (cfwm-surface--frames))))
+        (setq-local mode-line-format (cdr cfwm-surface--saved-mode-line))
+        (kill-local-variable 'cfwm-surface--saved-mode-line)))))
 
 (defvar-local cfwm-surface--title-overlay nil
   "Overlay that draws the pane's title as its first row.")

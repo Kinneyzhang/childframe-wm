@@ -618,10 +618,17 @@ below the tab bar and above the mode line: a maximized or tiled window then
 leaves both visible."
   (let* ((parent (cfwm--parent-frame controller nil))
          (root (frame-root-window parent))
+         ;; the root window is an internal window: `window-pixel-edges' answers
+         ;; for it, but every height query rejects it as not live.  A live
+         ;; window of the same frame carries the same chrome metrics.
+         (window (or (frame-selected-window parent)
+                     (car (window-list parent))))
          (edges (window-pixel-edges root))
-         (chrome (+ (window-mode-line-height root)
-                    (window-header-line-height root)
-                    (window-tab-line-height root))))
+         (chrome (if (window-live-p window)
+                     (+ (window-mode-line-height window)
+                        (window-header-line-height window)
+                        (window-tab-line-height window))
+                   0)))
     (list (nth 0 edges)
           (nth 1 edges)
           (- (nth 2 edges) (nth 0 edges))
@@ -733,20 +740,27 @@ frame's own surface instead of a doubled edge."
                  (cfwm--controller-tree controller)))
          (cells (cfwm-tree--rects tree left top (nth 2 area) (nth 3 area))))
     (cl-loop for cell in cells
-             for id = (nth 0 cell)
-             for x = (nth 1 cell)
-             for y = (nth 2 cell)
-             for w = (nth 3 cell)
-             for h = (nth 4 cell)
-             for x1 = (+ x w)
-             for y1 = (+ y h)
-             collect (cons id
-                           (list (+ x (if (> x left) half 0))
-                                 (+ y (if (> y top) half 0))
-                                 (max 120 (- w (* 2 (if (and (> x left) (< x1 right)) half
-                                                      0))))
-                                 (max 80 (- h (* 2 (if (and (> y top) (< y1 bottom)) half
-                                                     0)))))))))
+             collect
+             (let* ((id (nth 0 cell))
+                    (x (nth 1 cell))
+                    (y (nth 2 cell))
+                    (w (nth 3 cell))
+                    (h (nth 4 cell))
+                    (x1 (+ x w))
+                    (y1 (+ y h))
+                    ;; the seam between two panes is shared: each side that
+                    ;; touches another pane gives up half of it, and a side on
+                    ;; the frame's own edge gives up nothing.  Deciding this per
+                    ;; side is what keeps every seam the same width; asking
+                    ;; whether both sides have a neighbour made a seam 2px where
+                    ;; a pane sat against the frame edge and 4px elsewhere.
+                    (xl (if (> x left) half 0))
+                    (xr (if (< x1 right) half 0))
+                    (yt (if (> y top) half 0))
+                    (yb (if (< y1 bottom) half 0)))
+               (cons id (list (+ x xl) (+ y yt)
+                              (max 120 (- w xl xr))
+                              (max 80 (- h yt yb))))))))
 
 (defun childframe-wm-retile (controller)
   "Recompute the geometry of CONTROLLER's windows under its layout.
