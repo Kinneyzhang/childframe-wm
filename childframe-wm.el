@@ -172,6 +172,21 @@
 ;; Add NAME to CONTROLLER's workspaces when it is new, then switch to it.
 ;; Returns NAME.  Signals `childframe-wm-error' when NAME is not a symbol.
 ;;
+;; Function: childframe-wm-tab-add (controller id buffer &optional title)
+;; Show BUFFER as a new tab of pane ID and make it the active one.  Returns the
+;; tab.  Signals `childframe-wm-error' for an unknown pane or a dead buffer.
+;;
+;; Function: childframe-wm-tab-select (controller id tab-id)
+;; Show tab TAB-ID of pane ID.  Returns the tab, or nil when it is unknown.
+;;
+;; Function: childframe-wm-tab-next (controller id &optional n)
+;; Move N tabs forward in pane ID, backward when N is negative.  The movement
+;; wraps.
+;;
+;; Function: childframe-wm-tab-close (controller id &optional tab-id)
+;; Close TAB-ID of pane ID, or the active one.  Closing the last tab closes the
+;; pane, because a pane with nothing to show has no reason to stay.
+;;
 ;; Function: childframe-wm-split (controller id side)
 ;; Split pane ID along SIDE, showing the same buffer in both halves.  SIDE names
 ;; where the new pane goes.  Returns the new pane's id.  Signals
@@ -471,6 +486,108 @@ Return WORKSPACE.  Signals `childframe-wm-error' for an unknown workspace."
   "Return CONTROLLER's records, newest first."
   (delq nil (mapcar (lambda (id) (gethash id (cfwm--controller-windows controller)))
                     (cfwm--controller-stack controller))))
+
+(defun cfwm--tab-show (window)
+  "Show the active tab of WINDOW, or the first one that still has a buffer.
+Returns the tab it managed to show, or nil."
+  (let ((tab (or (cfwm--window-active window)
+                 (car (cfwm--window-tabs window)))))
+    (when (and tab (buffer-live-p (cfwm--tab-buffer tab)))
+      (let ((frame (cfwm--window-frame window)))
+        (when (frame-live-p frame)
+          (let ((root (frame-root-window frame)))
+            (unless (eq (window-buffer root) (cfwm--tab-buffer tab))
+              (set-window-buffer root (cfwm--tab-buffer tab)))))
+        (setf (cfwm--window-title window) (cfwm--tab-title tab))
+        (when (frame-live-p (cfwm--window-frame window))
+          (cfwm-surface--title-bar (cfwm--window-frame window)))
+        tab))))
+
+(defun childframe-wm-tab-select (controller id tab-id)
+  "Show tab TAB-ID of pane ID.  Returns the tab, or nil when it is unknown."
+  (let ((window (cfwm--window-record controller id)))
+    (when (and window (cfwm--tab-select window tab-id))
+      (cfwm--tab-show window))))
+
+(defun childframe-wm-tab-next (controller id &optional n)
+  "Move to another tab of pane ID, N steps forward (backward when negative).
+The movement wraps, so one key walks the whole strip."
+  (let* ((window (cfwm--window-record controller id))
+         (tabs (and window (cfwm--window-tabs window))))
+    (when (and tabs (cdr tabs))
+      (let* ((n (or n 1))
+             (ids (mapcar #'cfwm--tab-id tabs))
+             (index (cl-position (cfwm--window-active-tab window) ids))
+             (next (nth (mod (+ index n) (length ids)) ids)))
+        (childframe-wm-tab-select controller id next)))))
+
+(defun childframe-wm-tab-by-number (controller id number)
+  "Show the NUMBERth tab of pane ID, counting from one."
+  (let* ((window (cfwm--window-record controller id))
+         (tabs (and window (cfwm--window-tabs window)))
+         (tab (and tabs (nth (1- number) tabs))))
+    (when tab
+      (childframe-wm-tab-select controller id (cfwm--tab-id tab)))))
+
+(defun childframe-wm-tab-add (controller id buffer &optional title)
+  "Add BUFFER as a new tab of pane ID, show it, and return the tab."
+  (let ((window (cfwm--window-record controller id)))
+    (unless window
+      (signal 'childframe-wm-error (list "unknown window" id)))
+    (unless (buffer-live-p buffer)
+      (signal 'childframe-wm-error (list "buffer is not live" buffer)))
+    (let ((tab (cfwm--tab-add window buffer title)))
+      (cfwm--tab-show window)
+      tab)))
+
+(defun childframe-wm-tab-close (controller id &optional tab-id)
+  "Close tab TAB-ID of pane ID, or the active one.
+Closing the last tab closes the pane, which is what a pane with nothing to show
+should do."
+  (let* ((window (cfwm--window-record controller id))
+         (tab-id (or tab-id (and window (cfwm--window-active-tab window))))
+         (tab (and window (cfwm--window-tab window tab-id))))
+    (when tab
+      (let ((buffer (cfwm--tab-buffer tab)))
+        (if (cdr (cfwm--window-tabs window))
+            (progn
+              (cfwm--tab-remove window tab-id)
+              (cfwm--tab-show window))
+          (childframe-wm-close controller id))
+        buffer))))
+
+(defun childframe-wm-tab-new ()
+  "Ask for a buffer and show it as a new tab of the focused pane."
+  (interactive)
+  (let* ((controller (cfwm--active-controller))
+         (id (cfwm--current-pane controller))
+         (buffer (read-buffer "Buffer for the new tab: " nil t)))
+    (when (and id buffer)
+      (childframe-wm-tab-add controller id buffer))))
+
+(defun childframe-wm-tab-next-focused (&optional n)
+  "Move to another tab of the focused pane, N steps forward."
+  (interactive "p")
+  (let* ((controller (cfwm--active-controller))
+         (id (cfwm--current-pane controller)))
+    (when id
+      (childframe-wm-tab-next controller id n))))
+
+(defun childframe-wm-tab-close-focused ()
+  "Close the active tab of the focused pane."
+  (interactive)
+  (let* ((controller (cfwm--active-controller))
+         (id (cfwm--current-pane controller)))
+    (when id
+      (childframe-wm-tab-close controller id))))
+
+(defun childframe-wm-tab-select-focused (number)
+  "Show the NUMBERth tab of the focused pane."
+  (interactive "nTab number: ")
+  (let* ((controller (cfwm--active-controller))
+         (id (cfwm--current-pane controller)))
+    (when id
+      (childframe-wm-tab-by-number controller id number))))
 
 (defun childframe-wm-add-workspace (controller name)
   "Add NAME to CONTROLLER's workspaces if it is new, and switch to it.
@@ -1400,7 +1517,11 @@ The prefix stays armed afterwards, so the arrows can be held down."
   "k" #'childframe-wm-focus-up
   "l" #'childframe-wm-focus-right
   "2" #'childframe-wm-split-below
-  "3" #'childframe-wm-split-right)
+  "3" #'childframe-wm-split-right
+  "t" #'childframe-wm-tab-new
+  "T" #'childframe-wm-tab-close-focused
+  "]" #'childframe-wm-tab-next-focused
+  "[" #'childframe-wm-tab-next-focused)
 
 (defvar-keymap childframe-wm-mode-map
   :doc "Key map of `childframe-wm-mode'."

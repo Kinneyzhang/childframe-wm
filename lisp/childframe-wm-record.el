@@ -18,8 +18,13 @@
 (defconst cfwm--default-rect '(60 80 640 400))
 (defconst cfwm--default-title "window")
 
+(cl-defstruct (cfwm--tab (:constructor cfwm--tab-create))
+  "One view inside a pane: a buffer and where the reading was left."
+  id title buffer view point mark)
+
 (cl-defstruct (cfwm--window (:constructor cfwm--window-create))
-  id title host keys close dismiss dedicated workspace intent rect saved state frame timer fit order)
+  id title host keys close dismiss dedicated workspace intent rect saved state frame timer fit order
+  tabs active-tab)
 
 (cl-defun cfwm--make-window (id spaces active order &key title buffer view intent close dismiss dedicated workspace (keys t) fit)
   "Validate the arguments for window ID and return its record.
@@ -54,7 +59,66 @@ in a hidden buffer this record creates."
      :workspace space
      :intent intent
      :rect (cfwm--resolve-intent intent)
-     :state 'normal)))
+     :state 'normal
+     :tabs (list (cfwm--tab-create :id 't1
+                                   :title (or (and title (format "%s" title))
+                                              (buffer-name buffer))
+                                   :buffer buffer
+                                   :view view))
+     :active-tab 't1)))
+
+(defun cfwm--window-tab (window &optional id)
+  "Return WINDOW's tab ID, or its active tab when ID is nil."
+  (let ((id (or id (cfwm--window-active-tab window))))
+    (cl-find id (cfwm--window-tabs window) :key #'cfwm--tab-id)))
+
+(defun cfwm--window-active (window)
+  "Return the tab WINDOW is showing."
+  (cfwm--window-tab window))
+
+(defun cfwm--tab-add (window buffer &optional title view)
+  "Add a tab showing BUFFER to WINDOW and make it the active one.
+Returns the new tab.  The id counts from the tabs already there, so a pane that
+loses a tab and gains one does not reuse an id that a pending event still
+names."
+  (let* ((tabs (cfwm--window-tabs window))
+         (n 1)
+         (id (intern (format "t%d" n))))
+    (while (cl-find id tabs :key #'cfwm--tab-id)
+      (setq n (1+ n)
+            id (intern (format "t%d" n))))
+    (let ((tab (cfwm--tab-create
+                :id id
+                :title (or (and title (format "%s" title)) (buffer-name buffer))
+                :buffer buffer
+                :view view)))
+      (setf (cfwm--window-tabs window) (append tabs (list tab))
+            (cfwm--window-active-tab window) id
+            (cfwm--window-title window) (cfwm--tab-title tab))
+      tab)))
+
+(defun cfwm--tab-select (window id)
+  "Make tab ID the one WINDOW shows.  Returns the tab, or nil."
+  (let ((tab (cfwm--window-tab window id)))
+    (when tab
+      (setf (cfwm--window-active-tab window) id
+            (cfwm--window-title window) (cfwm--tab-title tab))
+      tab)))
+
+(defun cfwm--tab-remove (window id)
+  "Remove tab ID from WINDOW.  Returns the tab that is shown afterwards, or nil.
+The last tab cannot be removed: a pane with no tab has nothing to show, so the
+caller closes the pane instead."
+  (let ((tabs (cfwm--window-tabs window)))
+    (when (cdr tabs)
+      (let* ((remaining (cl-remove id tabs :key #'cfwm--tab-id))
+             (active (cfwm--window-active-tab window)))
+        (setf (cfwm--window-tabs window) remaining)
+        (when (eq active id)
+          (let ((next (car remaining)))
+            (setf (cfwm--window-active-tab window) (cfwm--tab-id next)
+                  (cfwm--window-title window) (cfwm--tab-title next))))
+        (cfwm--window-active window)))))
 
 (defun cfwm--resolve-intent (intent)
   "Return a pixel rectangle for INTENT, or the default rectangle."

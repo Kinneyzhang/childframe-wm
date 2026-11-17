@@ -79,22 +79,108 @@ row still says which pane it is."
                       for y in b
                       collect (round (+ (* 0.85 x) (* 0.15 y))))))))
 
-(defun cfwm-title-string (title columns &optional system focus frame)
-  "Return the title row for TITLE in COLUMNS cells.
-The row is the pane's name on a coloured block at the left, the way a row of
-panes shows which one is which; the rest of the row is blank so the row is
-exactly as wide as the pane.  SYSTEM, FOCUS and FRAME are accepted for the
-callers that have them and are not needed by this row."
-  (ignore system frame)
-  (let* ((colour (cfwm-title--block-colour title))
-         (colour (if focus colour (cfwm-title--dim colour)))
-         (block (propertize (format " %s " title)
-                            'face (list :background colour
-                                        :foreground (cfwm-title--ink colour)
-                                        :weight 'bold)))
-         (fill (max 0 (- columns (string-width block)))))
-    (cfwm-title--grabbable
-     (concat block (make-string fill ?\s)))))
+(declare-function cfwm--window-tabs "childframe-wm-record" (window))
+(declare-function cfwm--window-active-tab "childframe-wm-record" (window))
+(declare-function cfwm--tab-id "childframe-wm-record" (tab))
+(declare-function cfwm--tab-title "childframe-wm-record" (tab))
+(declare-function childframe-wm-tab-select "childframe-wm" (controller id tab-id))
+(declare-function cfwm--window-record "childframe-wm" (controller id))
+(declare-function cfwm-surface--title-bar "childframe-wm-surface" (&optional frame))
+
+(defconst cfwm-title--grip "\u283f"
+  "The handle that moves the whole pane, left of the tabs.
+A single-tab pane has almost no blank space beside its tab, so the two drags the
+row has to offer need a piece of the row that belongs to neither of them.")
+
+(defvar cfwm-title--tab-map
+  (let ((map (make-sparse-keymap)))
+    (define-key map [down-mouse-1] #'cfwm-title--tab-press)
+    map)
+  "Key map that turns a press on a tab into a switch to that tab.")
+
+(defun cfwm-title--tab-press (event)
+  "Switch to the tab EVENT pressed.
+The tab under the pointer is read from the text property the row was built
+with, so the hit test and the drawing cannot disagree."
+  (interactive "e")
+  (let* ((start (event-start event))
+         (window (posn-window start))
+         (string (car (posn-string start)))
+         (index (cdr (posn-string start)))
+         (id (and (stringp string) (get-text-property index 'cfwm-tab-id string)))
+         (frame (and (window-live-p window) (window-frame window)))
+         (controller (and frame (frame-parameter frame 'cfwm-controller)))
+         (pane (and frame (frame-parameter frame 'cfwm-window-id))))
+    (when (and id controller pane)
+      (childframe-wm-tab-select controller pane id))))
+
+(defconst cfwm-title--tab-width 20
+  "Most characters one tab keeps before its name is truncated.")
+
+(defun cfwm-title--tab-label (tab)
+  "Return TAB's name on a block, in the ink that reads on it."
+  (let* ((name (truncate-string-to-width
+                (cfwm--tab-title tab) cfwm-title--tab-width nil nil "\u2026"))
+         (colour (cfwm-title--block-colour (cfwm--tab-title tab))))
+    (propertize (format " %s " name)
+                'face (list :background colour
+                            :foreground (cfwm-title--ink colour)
+                            :weight 'bold)
+                'cfwm-tab-id (cfwm--tab-id tab)
+                'local-map cfwm-title--tab-map
+                'help-echo "点一下切到这个标签；中键关掉它")))
+
+(defun cfwm-title--idle (label)
+  "Return LABEL painted as a tab that is not the one being shown."
+  (let* ((face (get-text-property 0 'face label))
+         (colour (plist-get face :background)))
+    (propertize (substring-no-properties label)
+                'face (list :background (cfwm-title--dim colour)
+                            :foreground (plist-get face :foreground))
+                'cfwm-tab-id (get-text-property 0 'cfwm-tab-id label)
+                'local-map cfwm-title--tab-map
+                'help-echo "点一下切到这个标签；中键关掉它")))
+
+(defun cfwm-title-string (window columns &optional focus frame)
+  "Return the tab row for WINDOW in COLUMNS cells.
+The row is the pane's control surface: the grip that moves the pane, then one
+block per tab with the active one lit.  Tabs that do not fit fold into a count,
+because a tab that silently vanishes is worse than one that is summarised."
+  (ignore frame)
+  (let* ((tabs (cfwm--window-tabs window))
+         (active (cfwm--window-active-tab window))
+         (grip (propertize (concat cfwm-title--grip " ")
+                           'face (list :foreground (if focus "gray70" "gray40"))))
+         (budget (max 0 (- columns (string-width grip) 5)))
+         (used 0)
+         (shown nil)
+         (hidden 0))
+    (dolist (tab tabs)
+      (let* ((label (cfwm-title--tab-label tab))
+             (width (string-width label)))
+        (if (and (zerop hidden) (<= (+ used width) budget))
+            (progn (push (cons (cfwm--tab-id tab) label) shown)
+                   (setq used (+ used width)))
+          (setq hidden (1+ hidden)))))
+    (let* ((cells (nreverse shown))
+           (tail (when (> hidden 0)
+                   (propertize (format " +%d " hidden)
+                               'face (list :background "gray30"
+                                           :foreground "gray80"))))
+           (body (mapconcat (lambda (cell)
+                              (if (eq (car cell) active)
+                                  (cdr cell)
+                                (cfwm-title--idle (cdr cell))))
+                            cells "")))
+      (cfwm-title--grabbable
+       (concat grip
+               body
+               (or tail "")
+               (make-string (max 0 (- columns
+                                      (string-width grip)
+                                      (string-width body)
+                                      (string-width (or tail ""))))
+                            ?\s))))))
 
 (defvar cfwm-title--drag-map
   (let ((map (make-sparse-keymap)))

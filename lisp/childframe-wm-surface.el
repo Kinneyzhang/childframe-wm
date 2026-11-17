@@ -283,8 +283,11 @@ the drag command, while buffer text properties always do."
   (let* ((buffer (window-buffer root))
          (text (concat (if (eq style 'tty)
                            title
-                         (cfwm-title-string title (window-body-width root)
-                                            style focus frame))
+                         (cfwm-title-string (cfwm--window-record
+                                             (frame-parameter frame 'cfwm-controller)
+                                             (frame-parameter frame 'cfwm-window-id))
+                                            (window-body-width root)
+                                            focus frame))
                        "\n")))
     (with-current-buffer buffer
       (unless (overlayp cfwm-surface--title-overlay)
