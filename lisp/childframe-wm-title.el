@@ -208,9 +208,9 @@ line whose last cell is filled wraps, which puts a blank row under every title."
          (tabs (cfwm--window-tabs window))
          (active (cfwm--window-active-tab window))
          (grip (propertize (concat cfwm-title--grip " ")
-                           'face (list :foreground (if focus
-                                                       (plist-get palette :ink)
-                                                     (plist-get palette :ink-muted)))))
+                           'face (if focus
+                                     (list :foreground (plist-get palette :ink))
+                                   'cfwm-title-punch)))
          (budget (max 0 (- columns (string-width grip) 5)))
          (used 0)
          (shown nil)
@@ -253,24 +253,32 @@ line whose last cell is filled wraps, which puts a blank row under every title."
                                                          (cfwm-title--bar frame)
                                                          :foreground "gray70")))))
       (cfwm-title--grabbable
-       ;; the newline belongs to the row: a face fills the cell its characters
-       ;; occupy, so a newline without the face leaves one cell at the right
-       ;; edge painted in the frame's own background, which reads as a stray
-       ;; light block closing every title bar
-       (propertize (concat grip
-                           body
-                           (or tail-marker "")
-                           (or tail "")
-                           (make-string (max 0 (- columns
-                                                  (string-width grip)
-                                                  (string-width body)
-                                                  (string-width (or tail-marker ""))
-                                                  (string-width (or tail ""))))
-                                        ?\s)
-                           "\n")
-                   'face (list :background (cfwm-title--bar frame)
-                               :foreground (if focus "gray85" "gray55")
-                               :extend t))))))
+       ;; the row face is *appended*, not written over: a single `propertize'
+       ;; across the whole row would replace the chips' own faces and the tabs
+       ;; would come out as plain text on the strip.  Appending keeps the chip
+       ;; as the more specific face and still paints the padding and the
+       ;; newline, which has to carry the face or the last cell of the row shows
+       ;; the frame's own background as a stray light block.
+       (let* ((palette (cfwm-surface--palette frame))
+              (text (concat grip
+                            body
+                            (or tail-marker "")
+                            (or tail "")
+                            (make-string (max 0 (- columns
+                                                   (string-width grip)
+                                                   (string-width body)
+                                                   (string-width (or tail-marker ""))
+                                                   (string-width (or tail ""))))
+                                         ?\s)
+                            "\n")))
+         (add-face-text-property 0 (length text)
+                                 (list :background (cfwm-title--bar frame)
+                                       :foreground (if focus
+                                                       (plist-get palette :ink)
+                                                     (plist-get palette :ink-muted))
+                                       :extend t)
+                                 t text)
+         text)))))
 
 (defvar cfwm-title--drag-map
   (let ((map (make-sparse-keymap)))

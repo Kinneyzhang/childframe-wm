@@ -124,6 +124,19 @@ whenever it already passes, so the text colour stays the theme's own."
             current (cfwm-theme--mix target ink-rgb weight)))
     (cfwm-theme--hex current)))
 
+(defun cfwm-theme--lightness (colour delta)
+  "Return COLOUR with its lightness moved by DELTA, keeping hue and saturation.
+Surfaces are placed this way rather than by a contrast walk: the ratio between
+two near-white colours barely moves for a large change of lightness, so a walk
+either stops while the gutter is still invisible or overshoots to grey."
+  (let* ((rgb (or (cfwm-theme--rgb colour) '(0.0 0.0 0.0)))
+         (hsl (color-rgb-to-hsl (nth 0 rgb) (nth 1 rgb) (nth 2 rgb)))
+         (light (max 0.0 (min 1.0 (+ (nth 2 hsl) delta))))
+         (out (color-hsl-to-rgb (nth 0 hsl) (nth 1 hsl) light)))
+    (cfwm-theme--hex (list (float (nth 0 out))
+                           (float (nth 1 out))
+                           (float (nth 2 out))))))
+
 (defun cfwm-theme--chip (hue dark)
   "Return the chip colour for HUE, tuned for a DARK or light theme.
 A dark theme needs a lighter, slightly softer chip; a light theme needs a deeper
@@ -142,25 +155,13 @@ one.  Both keep the same hue, so a pane keeps its identity across themes."
          (dark (< (cfwm-theme--luminance bg) 0.5))
          ;; the desk is darker than a pane in both palettes: a card lit from
          ;; above sits on something deeper than itself
-         (canvas (cfwm-theme--hex (cfwm-theme--shift bg (if dark -0.03 -0.06))))
          (surface (cfwm-theme--hex (cfwm-theme--shift bg (if dark 0.045 -0.0))))
-         (bar (cfwm-theme--hex (cfwm-theme--mix (cfwm-theme--rgb surface)
-                                                (cfwm-theme--rgb canvas) 0.55)))
-         ;; the outline only has to be visible, so it moves away from the pane
-         ;; in small steps and stops as soon as it is
-         (line (cl-loop with base = (cfwm-theme--rgb surface)
-                        with target = (if dark '(1.0 1.0 1.0) '(0.0 0.0 0.0))
-                        with step = 0.06
-                        with amount = step
-                        with found = nil
-                        while (and (<= amount 0.60) (not found))
-                        for candidate = (cfwm-theme--hex (cfwm-theme--mix target base amount))
-                        when (>= (childframe-wm-palette-contrast candidate surface)
-                                 cfwm-theme--contrast-line)
-                        do (setq found candidate)
-                        else do (setq amount (+ amount step))
-                        finally return (or found (cfwm-theme--hex
-                                                  (cfwm-theme--mix target base 0.2)))))
+         (canvas (cfwm-theme--lightness surface (if dark -0.055 -0.09)))
+         (bar (cfwm-theme--lightness surface (if dark -0.03 -0.04)))
+         ;; the outline sits on the far side of the strip from the body, so a
+         ;; pane is separated from its own title row before it is separated
+         ;; from the desk
+         (line (cfwm-theme--lightness surface (if dark 0.06 -0.055)))
          (ink (cfwm-theme--hex fg))
          (ink-muted (cfwm-theme--readable
                      (cfwm-theme--hex (cfwm-theme--mix fg (cfwm-theme--rgb bar) 0.35))

@@ -409,6 +409,28 @@ are skipped instead of reaching the window functions."
         (set-window-parameter root 'header-line-format nil)
         (cfwm-surface--show-title frame root title style focus)))))
 
+(defun cfwm-surface--mat-repaint (parent)
+  "Repaint the mat of PARENT from its current palette."
+  (let ((frame (cdr (assq parent cfwm-surface--mats))))
+    (when (frame-live-p frame)
+      (let ((colour (cfwm-surface--mat-colour parent)))
+        (set-frame-parameter frame 'background-color colour)
+        (set-face-background 'default colour frame)))))
+
+(defun cfwm-surface--theme-changed (&rest _)
+  "Repaint every pane and mat after the theme changed.
+A palette is derived from the frame's faces, so a new theme makes every stored
+one stale; without this the panes keep the previous theme's colours until they
+are reopened."
+  (clrhash cfwm-surface--palettes)
+  (dolist (frame (cfwm-surface--frames))
+    (let ((parent (frame-parent frame)))
+      (cfwm-surface--restyle frame)
+      (cfwm-surface--title-bar frame)
+      (when parent (cfwm-surface--mat-repaint parent))))
+  (dolist (pair cfwm-surface--mats)
+    (cfwm-surface--mat-repaint (car pair))))
+
 (defun cfwm-surface--frames ()
   "Return the live windows of every controller on this display."
   (seq-filter (lambda (frame)
@@ -688,6 +710,13 @@ nothing at all until the selected frame is actually a different one."
   (unless (cdr (cfwm-surface--frames))
     (cfwm-surface--stop-tracking)))
 
+(defface cfwm-title-punch
+  '((t :inherit default))
+  "Face of the grip at the left of a pane's title row.
+It is set per pane from the palette, so a caller can restyle the grip without
+touching the rest of the row."
+  :group 'childframe-wm)
+
 (defvar cfwm-surface--palettes (make-hash-table :test #'eq)
   "Palette of each live pane, so the title row and the dock read the same one.
 The palette is derived from the frame's theme, and a theme change has to repaint
@@ -718,8 +747,10 @@ and the tabs stay in the same relationship in a light theme and in a dark one."
       (set-face-background 'child-frame-border line frame)
       (set-face-background 'header-line bar frame)
       (set-face-foreground 'header-line ink frame)
-      ;; The punch reads as a hole, so it takes the row's own background.
-      (set-face-attribute 'cfwm-title-punch frame :foreground bar)
+      (set-face-attribute 'cfwm-title-punch frame
+                          :foreground (plist-get palette :ink-muted)
+                          :background bar
+                          :inherit nil)
       (set-face-background 'fringe surface frame)
       (set-face-background 'vertical-border bar frame)
       (let ((root (frame-root-window frame)))
