@@ -19,15 +19,23 @@ geometry; the frames are only how a controller draws itself.
 ## What it gives you
 
 - **Real buffers.** A window holds a buffer, not a rendered picture of one.
-- **Two layouts.** `floating` windows you place and drag, and `tile` layouts
-  (`master`, `grid`, `columns`) that fill the frame by themselves.
-- **A taskbar.** One button per window at the right end of the tab bar. A click
-  brings a window back, including a minimized one.
-- **Workspaces.** Windows belong to a workspace; switching hides the others.
-- **Sessions.** The default controller writes its windows to disk when Emacs
-  exits and can reopen them later.
-- **No mode line.** A floating window has none; the echo area carries the
-  focused window's mode line instead.
+- **Three layouts.** `floating` panes you place and drag, `tile` arrangements
+  (`master`, `grid`, `columns`) that fill the frame by themselves, and `tree`
+  where a drop or a split decides the arrangement. The mode line names the
+  current one and a click cycles it; what a drag does follows the layout.
+- **A taskbar.** The way home, one button per workspace, and one per pane, at
+  the right end of the tab bar. A click brings a pane back, including a
+  minimized one.
+- **Tabs.** A pane's title row is a strip of tabs: add, switch, close, and drag
+  a tab into another pane or out into a pane of its own.
+- **Workspaces.** Panes belong to a workspace; switching hides the others.
+- **Sessions.** The default controller writes its panes, their tabs and the
+  arrangement to disk when Emacs exits and reopens them later.
+- **No mode line in a pane.** The title row is the whole chrome; the parent
+  frame keeps the mode line that names the layout.
+- **Emacs keys keep their meaning.** Inside a pane, `C-x 2`, `C-x o`,
+  `C-x 1` and the tab keys act on panes and tabs through `remap`, so nothing has
+  to be relearned and `C-x` keeps working.
 
 ## Requirements
 
