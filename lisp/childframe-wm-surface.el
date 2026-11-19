@@ -322,13 +322,16 @@ the drag command, while buffer text properties always do."
           (when (overlayp cfwm-surface--title-overlay)
             (delete-overlay cfwm-surface--title-overlay)
             (setq cfwm-surface--title-overlay nil))
-        (unless (overlayp cfwm-surface--title-overlay)
-          (setq cfwm-surface--title-overlay
-                (make-overlay (point-min)
-                              (if (> (point-max) (point-min))
-                                  (1+ (point-min))
-                                (point-min))
-                              buffer)))
+        ;; the row belongs on the first line the user can see, not on the
+        ;; buffer's first line: a scrolled pane would otherwise lose its row and
+        ;; look like a bare strip with no name and no handles
+        (let ((start (cfwm-surface--title-position root)))
+          (if (overlayp cfwm-surface--title-overlay)
+              (move-overlay cfwm-surface--title-overlay start
+                            (min (point-max) (1+ start))
+                            buffer)
+            (setq cfwm-surface--title-overlay
+                  (make-overlay start (min (point-max) (1+ start)) buffer))))
         ;; the row is rebuilt whenever anything asks, and the selected frame
         ;; follows the pointer across panes, so the redraw is skipped unless the
         ;; text actually changed: a forced update per ask repaints the pane for
@@ -339,6 +342,24 @@ the drag command, while buffer text properties always do."
                  text (overlay-get cfwm-surface--title-overlay 'before-string))
           (overlay-put cfwm-surface--title-overlay 'before-string text)
           (force-window-update root))))))
+
+(defun cfwm-surface--title-position (window)
+  "Return where WINDOW's tab row belongs: the first line it shows.
+A pane is a window like any other, so a long buffer scrolls inside it; the row
+has to travel with the scroll or the pane loses its name and its grip."
+  (let* ((buffer (window-buffer window))
+         (start (if (and (window-live-p window)
+                         (eq (window-buffer window) buffer))
+                    (window-start window)
+                  (with-current-buffer buffer (point-min)))))
+    (with-current-buffer buffer
+      (max (point-min) (min start (point-max))))))
+
+(defun cfwm-surface--pin-title (window _start)
+  "Keep the tab row of WINDOW on the line the scroll left at the top."
+  (when (and (window-live-p window)
+             (frame-parameter (window-frame window) 'cfwm-window-id))
+    (cfwm-surface--title-bar (window-frame window))))
 
 (defun cfwm-surface--drop-title (buffer)
   "Remove the tab row this package left in BUFFER, if any."
@@ -620,6 +641,7 @@ commands keep their keys and change their meaning."
   ;; after every command in a pane buffer and costs one `window-list'
   (if cfwm-surface--pane-mode
       (progn
+        (add-hook 'window-scroll-functions #'cfwm-surface--pin-title nil t)
         (add-hook 'post-command-hook #'cfwm-surface--retire-if-stale nil t)
         (add-hook 'post-command-hook #'cfwm-surface--keep-single-window nil t))
     (remove-hook 'post-command-hook #'cfwm-surface--retire-if-stale t)

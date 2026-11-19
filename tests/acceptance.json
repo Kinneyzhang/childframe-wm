@@ -253,6 +253,11 @@
    "purpose": "A boundary drag moves the split in a tiled layout and only the pane in a floating one."
   },
   {
+   "name": "childframe-wm-tiled-panes-fill-the-area",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Dragging any seam of a tiled arrangement keeps the panes filling one area with the gutter between them."
+  },
+  {
    "name": "childframe-wm-a-second-tab-answers-pane-keys",
    "file": "tests/childframe-wm-tests.el",
    "purpose": "A tab that becomes visible later answers the pane keys too."
