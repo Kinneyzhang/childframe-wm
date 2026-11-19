@@ -246,6 +246,11 @@
    "name": "childframe-wm-edge-resize-follows-the-layout",
    "file": "tests/childframe-wm-tests.el",
    "purpose": "A boundary drag moves the split in a tiled layout and only the pane in a floating one."
+  },
+  {
+   "name": "childframe-wm-a-second-tab-answers-pane-keys",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "A tab that becomes visible later answers the pane keys too."
   }
  ]
 }

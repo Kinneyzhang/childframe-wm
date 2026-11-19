@@ -553,6 +553,11 @@ under the pointer is a button the user misses."
        (setf (cfwm--controller-history controller)
              (delq id (cfwm--controller-history controller)))
        (signal (car err) (cdr err))))
+    ;; the pane's buffer answers the pane keys from the moment it exists: a
+    ;; batch controller has no frame to do it later, and a real one would
+    ;; otherwise wait for the first repaint
+    (cfwm--pane-buffer-setup (plist-get (cfwm--window-host window) :buffer)
+                             controller id)
     (when (cfwm--window-fit window)
       (childframe-wm-fit controller id))
     (childframe-wm-retile controller)
@@ -649,9 +654,30 @@ Return WORKSPACE.  Signals `childframe-wm-error' for an unknown workspace."
   (delq nil (mapcar (lambda (id) (gethash id (cfwm--controller-windows controller)))
                     (cfwm--controller-stack controller))))
 
+(declare-function cfwm-drag-bind-edges "childframe-wm-drag" (buffer id))
+(declare-function cfwm-drag-bind-grip "childframe-wm-drag" (buffer))
 (declare-function cfwm-surface--hide-mode-line "childframe-wm-surface" (buffer))
+(declare-function cfwm-surface--pane-mode "childframe-wm-surface" (&optional arg))
 
-(defun cfwm--tab-show (window)
+(defvar cfwm-surface--controller)
+(defvar cfwm-surface--pane-id)
+
+(defun cfwm--pane-buffer-setup (buffer controller id)
+  "Make BUFFER behave like pane ID of CONTROLLER.
+The pane mode, the grip and the edge handles are buffer-local, so every buffer a
+pane shows needs them: the one it opened with and every tab after it.  A pane
+with no frame, which is what a batch controller has, gets them too, because the
+keys are a property of the buffer rather than of the frame."
+  (when (buffer-live-p buffer)
+    (with-current-buffer buffer
+      (cfwm-surface--hide-mode-line buffer)
+      (setq cfwm-surface--controller controller
+            cfwm-surface--pane-id id)
+      (cfwm-surface--pane-mode 1))
+    (cfwm-drag-bind-edges buffer id)
+    (cfwm-drag-bind-grip buffer)))
+
+(defun cfwm--tab-show (window &optional controller)
   "Show the active tab of WINDOW, or the first one that still has a buffer.
 Returns the tab it managed to show, or nil."
   (let ((tab (or (cfwm--window-active window)
@@ -661,10 +687,16 @@ Returns the tab it managed to show, or nil."
         (when (frame-live-p frame)
           (let ((root (frame-root-window frame)))
             (unless (eq (window-buffer root) (cfwm--tab-buffer tab))
-              (set-window-buffer root (cfwm--tab-buffer tab))
-              ;; a pane has no mode line, and a buffer that has just been put
-              ;; in one has not been told that yet
-              (cfwm-surface--hide-mode-line (cfwm--tab-buffer tab)))))
+              (set-window-buffer root (cfwm--tab-buffer tab)))))
+        ;; the tab that becomes visible has to answer the pane keys, the grip
+        ;; and the edges, whichever buffer it shows.  The buffer the pane was
+        ;; opened with is set up there too: the frame's own path cannot do it,
+        ;; because a batch controller has no frame
+        (cfwm--pane-buffer-setup (cfwm--tab-buffer tab)
+                                 (or controller
+                                     (and (frame-live-p frame)
+                                          (frame-parameter frame 'cfwm-controller)))
+                                 (cfwm--window-id window))
         (setf (cfwm--window-title window) (cfwm--tab-title tab))
         (when (frame-live-p (cfwm--window-frame window))
           (cfwm-surface--title-bar (cfwm--window-frame window)))
@@ -674,7 +706,7 @@ Returns the tab it managed to show, or nil."
   "Show tab TAB-ID of pane ID.  Returns the tab, or nil when it is unknown."
   (let ((window (cfwm--window-record controller id)))
     (when (and window (cfwm--tab-select window tab-id))
-      (cfwm--tab-show window))))
+      (cfwm--tab-show window controller))))
 
 (defun childframe-wm-tab-next (controller id &optional n)
   "Move to another tab of pane ID, N steps forward (backward when negative).
@@ -705,7 +737,7 @@ The movement wraps, so one key walks the whole strip."
       (signal 'childframe-wm-error (list "buffer is not live" buffer)))
     (cfwm--push-undo controller)
     (let ((tab (cfwm--tab-add window buffer title)))
-      (cfwm--tab-show window)
+      (cfwm--tab-show window controller)
       tab)))
 
 (defun childframe-wm-tab-move (from-controller from-id tab-id to-controller to-id index)
@@ -731,12 +763,12 @@ tab, or nil when the move cannot happen."
                       (cl-subseq tabs index))
               (cfwm--window-active-tab target) tab-id
               (cfwm--window-title target) (cfwm--tab-title tab))
-        (cfwm--tab-show target)
+        (cfwm--tab-show target to-controller)
         ;; a pane left with nothing to show closes: moving its only tab means
         ;; the pane itself has no reason to stay
         (if last
             (ignore-errors (childframe-wm-close from-controller from-id))
-          (cfwm--tab-show source))
+          (cfwm--tab-show source from-controller))
         (childframe-wm-retile to-controller)
         tab))))
 
@@ -753,7 +785,7 @@ should do."
         (if (cdr (cfwm--window-tabs window))
             (progn
               (cfwm--tab-remove window tab-id)
-              (cfwm--tab-show window))
+              (cfwm--tab-show window controller))
           (childframe-wm-close controller id))
         buffer))))
 
@@ -793,6 +825,22 @@ same way: a second view of the same buffer, not a prompt."
          (id (cfwm--current-pane controller)))
     (when id
       (childframe-wm-tab-next controller id n))))
+
+(defun childframe-wm-tab-close-others-focused ()
+  "Close every tab of the focused pane except the one being shown.
+`C-x t 1' means `tab-close-others' in a frame; inside a pane the frame's own
+tabs are not what the user is looking at, so it closes the pane's other tabs."
+  (interactive)
+  (let* ((controller (cfwm--active-controller))
+         (id (cfwm--current-pane controller))
+         (window (and id (cfwm--window-record controller id))))
+    (when window
+      (let ((active (cfwm--window-active-tab window)))
+        (dolist (tab (cfwm--window-tabs window))
+          (unless (eq (cfwm--tab-id tab) active)
+            (cfwm--tab-remove window (cfwm--tab-id tab))))
+        (cfwm--tab-select window active)
+        (cfwm-surface--title-bar (cfwm--window-frame window))))))
 
 (defun childframe-wm-tab-close-focused ()
   "Close the active tab of the focused pane."
@@ -1508,7 +1556,7 @@ CONTROLLER defaults to the one whose pane holds the keyboard."
           (setf (cfwm--controller-tree controller) kept
                 (cfwm--controller-tree-locked controller) (and kept t))
           (dolist (window (cfwm--controller-window-list controller))
-            (ignore-errors (cfwm--tab-show window)))
+            (ignore-errors (cfwm--tab-show window controller)))
           (childframe-wm-retile controller)
           (message "Layout undone"))))))
 

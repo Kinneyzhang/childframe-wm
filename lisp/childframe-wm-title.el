@@ -102,14 +102,17 @@ colour as the text underneath look like text rather than controls."
 A single-tab pane has almost no blank space beside its tab, so the two drags the
 row has to offer need a piece of the row that belongs to neither of them.")
 
-(defun cfwm-title--tab-at (window x)
-  "Return (TAB-ID . INDEX) for the tab at pixel X in WINDOW's title row.
-INDEX counts from zero among the tabs that are actually drawn, so a drop can
-ask where between them the pointer is.  Returns nil on the grip or on the blank
-part of the row, which is where a pane drag starts instead."
-  (let* ((tabs (cfwm--window-tabs window))
-         (char (frame-char-width (window-frame window)))
-         (cursor (* char (1+ (string-width cfwm-title--grip))))
+(defun cfwm-title--tab-at (pane x)
+  "Return (TAB-ID . INDEX) for the tab at pixel X in PANE's title row.
+PANE is the window record, not an Emacs window: the row is drawn from the
+record's tabs and measured in the pane's own frame.  INDEX counts from zero
+among the tabs that are actually drawn, so a drop can ask where between them the
+pointer is.  Returns nil on the grip or on the blank part of the row, which is
+where a pane drag starts instead."
+  (let* ((tabs (cfwm--window-tabs pane))
+         (frame (cfwm--window-frame pane))
+         (char (if (framep frame) (frame-char-width frame) (frame-char-width)))
+         (cursor (* char (string-width (concat cfwm-title--grip " "))))
          (found nil))
     (cl-loop for tab in tabs
              for index from 0

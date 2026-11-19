@@ -93,6 +93,7 @@ rebinding `C-x 2` in a minor mode map would leave a `C-x` prefix holding only
 | `C-x t 2` | new tab for the frame | new tab in this pane |
 | `C-x t o` | next tab | next tab in this pane |
 | `C-x t 0` | close this tab | close this pane's tab |
+| `C-x t 1` | close other tabs | close this pane's other tabs |
 | `M-x windmove-*` | move between windows | move between panes |
 
 ## 5. The `C-c w` prefix
@@ -220,6 +221,11 @@ A pane's title row *is* the tab strip: a grip, then one chip per tab.
 Tabs and panes are different things: `C-x t 2` adds a tab (a second view of the
 same buffer), `C-x 3` adds a pane.
 
+Every tab is a full pane: after switching to a second tab, the grip, the edge
+drags and `C-x 2` work there exactly as they do in the first one. When one buffer
+is shown in two panes, its title row follows the pane that has the keyboard, so
+clicking a pane shows that pane's tabs.
+
 ## 8. Dragging
 
 The drag handle is the `≡` grip at the left of a pane's title row; a tab moves by
@@ -293,6 +299,16 @@ with no panes is simply empty and costs nothing.
 | `• title` | a pane of the active workspace showing `title` | focuses it, restoring it if minimized |
 | `◦ title` | a minimized pane | restores and focuses it |
 | `+N` | further tabs of that pane | the pane button focuses the pane |
+
+A narrow frame drops things in a fixed order: pane buttons first, least recently
+focused first, then workspace buttons, with the active workspace last, and `⌂`
+always stays. When not even the active workspace fits, the `+` button goes too,
+because offering "add" while hiding "where am I" is a trap. Your own tabs are
+not in this budget and are never dropped.
+
+Measured on one frame narrowed from 1200 to 200 pixels: at 1200 everything was
+shown, at 420 the dock kept the newest pane only, at 330 only the workspaces, at
+260 only the active workspace, and at 200 just `⌂`.
 
 ## 11. The prompt
 

@@ -859,3 +859,21 @@ alone, because nothing shares its edges."
               (should (= (+ (nth 2 before) 40) (nth 2 after)))
               (should (equal other (funcall rect-of two))))))
       (set-frame-size (selected-frame) (car size) (cdr size)))))
+
+(ert-deftest childframe-wm-a-second-tab-answers-pane-keys ()
+  "Every tab of a pane behaves like the pane, not only the one it opened with.
+The pane mode, the grip and the edge handles are buffer-local, so a tab that
+became visible later has to be given them; otherwise its keys would fall through
+to the frame's own commands."
+  (let* ((controller (cfwm-tests--controller))
+         (first (cfwm-tests--buffer "*first*"))
+         (second (cfwm-tests--buffer "*second*"))
+         (id (childframe-wm-open controller :buffer first :title "first")))
+    (childframe-wm-tab-add controller id second "second")
+    (let ((pane (childframe-wm-window controller id)))
+      (should (eq (plist-get pane :buffer) second))
+      (with-current-buffer second
+        (should (eq (command-remapping 'split-window-below)
+                    'childframe-wm-split-below))
+        (should (eq (command-remapping 'delete-window)
+                    'childframe-wm-close-focused))))))

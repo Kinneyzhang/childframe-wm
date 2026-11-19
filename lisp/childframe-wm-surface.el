@@ -23,6 +23,7 @@
 
 (defvar cfwm--controllers)
 (declare-function cfwm--pane-padding "childframe-wm" ())
+(declare-function cfwm--pane-buffer-setup "childframe-wm" (buffer controller id))
 
 (declare-function childframe-wm-split-below "childframe-wm" ())
 (declare-function childframe-wm-split-right "childframe-wm" ())
@@ -36,6 +37,7 @@
 (declare-function childframe-wm-focus-down "childframe-wm" ())
 (declare-function childframe-wm-tab-new "childframe-wm" ())
 (declare-function childframe-wm-tab-close-focused "childframe-wm" ())
+(declare-function childframe-wm-tab-close-others-focused "childframe-wm" ())
 (declare-function childframe-wm-tab-next-focused "childframe-wm" (&optional n))
 (declare-function childframe-wm-close "childframe-wm" (controller id))
 (declare-function cfwm--window-record "childframe-wm" (controller id))
@@ -338,6 +340,25 @@ the drag command, while buffer text properties always do."
           (overlay-put cfwm-surface--title-overlay 'before-string text)
           (force-window-update root))))))
 
+(defun cfwm-surface--adopt-buffer (frame)
+  "Make the buffer FRAME shows behave like a pane: keys, grip and edges.
+A pane can switch tabs or be pointed at another buffer, and the minor mode, the
+row's grip and the edge handles are buffer-local text properties; without this a
+second tab would show the row but answer no pane key and offer no boundary to
+drag."
+  (let* ((root (frame-root-window frame))
+         (controller (frame-parameter frame 'cfwm-controller))
+         (id (frame-parameter frame 'cfwm-window-id))
+         (buffer (and (window-live-p root) (window-buffer root))))
+    (when (and buffer controller id (cfwm--window-record controller id))
+      (let ((known (frame-parameter frame 'cfwm-pane-buffer)))
+        (unless (and (eq buffer known)
+                     (with-current-buffer buffer
+                       (and cfwm-surface--pane-mode
+                            (eq cfwm-surface--pane-id id))))
+          (set-frame-parameter frame 'cfwm-pane-buffer buffer)
+          (cfwm--pane-buffer-setup buffer controller id))))))
+
 (defun cfwm-surface--title-bar (&optional frame)
   "Rebuild FRAME's header line from its title and width.
 A timer may fire after the frame is gone, so a dead frame and a dead root window
@@ -345,6 +366,7 @@ are skipped instead of reaching the window functions."
   (let* ((frame (or frame (selected-frame)))
          (root (and (frame-live-p frame) (frame-root-window frame))))
     (when (and (frame-live-p frame) (window-live-p root))
+      (cfwm-surface--adopt-buffer frame)
       (let* ((title (or (frame-parameter frame 'cfwm-window)
                         cfwm--default-title))
              (style (cfwm-title-system childframe-wm-title-style))
@@ -547,6 +569,14 @@ when its first window opens to notice later that one of its frames vanished.")
                 (lambda () (interactive) (childframe-wm-tab-next-focused -1)))
     (define-key map [remap tab-bar-new-tab] #'childframe-wm-tab-new)
     (define-key map [remap tab-bar-close-tab] #'childframe-wm-tab-close-focused)
+    ;; `C-x t 1' is `tab-close-other', singular, and that is the command a pane
+    ;; has to answer
+    (define-key map [remap tab-close-other]
+                #'childframe-wm-tab-close-others-focused)
+    (define-key map [remap tab-close-others]
+                #'childframe-wm-tab-close-others-focused)
+    (define-key map [remap tab-bar-close-other-tabs]
+                #'childframe-wm-tab-close-others-focused)
     map)
   "Key map that answers window commands with pane commands inside a pane.")
 

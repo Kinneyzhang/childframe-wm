@@ -77,33 +77,89 @@ Empty when no window is open."
 
 (defun cfwm-dock-tabs ()
   "Return the dock of the selected frame's tab bar as `tab-bar-format' entries.
-Empty when no window is open, so the tab bar looks exactly as it did before."
+Empty when no window is open, so the tab bar looks exactly as it did before.
+
+When the frame is too narrow for everything, the design decides what goes: the
+way home stays, then the workspace buttons, then the pane buttons.  A pane
+button is chosen by how recently its pane had the keyboard, so the buttons that
+disappear are the ones the user has not touched, and the ones that stay keep
+their order instead of shuffling on every focus change.  The user's own tabs are
+not part of this budget: they are never dropped."
   (let* ((frame (or (frame-parent (selected-frame)) (selected-frame)))
          (controller (or (frame-parameter frame 'cfwm-controller)
                          (and (boundp 'childframe-wm-default-controller)
                               childframe-wm-default-controller))))
     (when controller
-      (let* (
-             ;; Stable order: a button must not move when the focus moves.
-             (windows (seq-filter
+      (let* ((windows (seq-filter
                        (lambda (window)
                          (eq (cfwm--window-workspace window)
                              (cfwm--controller-active controller)))
                        (cfwm--stable-windows controller)))
              (budget (- (frame-pixel-width frame)
                         (cfwm-dock--reserved-width frame)))
-             (entries nil)
-             (used 0))
-        (dolist (window windows)
-          (let* ((entry (cfwm-dock--entry controller window))
-                 (width (string-pixel-width (nth 2 entry))))
-            (when (<= (+ used width) budget)
-              (push entry entries)
-              (setq used (+ used width)))))
-        (append (cfwm-dock--home frame)
-                (cfwm-dock--workspaces controller)
-                (when entries (list (cfwm-dock--separator)))
-                (nreverse entries))))))
+             (used 0)
+             (home (cfwm-dock--home frame))
+             (workspaces nil)
+             (entries nil))
+        (setq used (cfwm-dock--width home))
+        ;; the workspaces come next, the active one first so it survives; the
+        ;; button that adds one goes only when the user can still see which
+        ;; workspace is active, because "add" without "where am I" is a trap
+        (let ((active-visible nil))
+          (dolist (entry (cfwm-dock--workspaces-by-priority controller))
+            (let* ((width (cfwm-dock--width (list entry)))
+                   (active (eq (plist-get (nth 2 entry) 'cfwm-workspace)
+                               (cfwm--controller-active controller)))
+                   (add (eq (car entry) 'cfwm-dock-ws-add)))
+              (when (and (or (not add) active-visible)
+                         (<= (+ used width) budget))
+                (push entry workspaces)
+                (setq used (+ used width))
+                (when active (setq active-visible t))))))
+        ;; then the panes, most recently focused first
+        (let* ((recent (cfwm--controller-stack controller))
+               (ranked (sort (copy-sequence windows)
+                             (lambda (one other)
+                               (let ((a (cl-position (cfwm--window-id one) recent))
+                                     (b (cl-position (cfwm--window-id other) recent)))
+                                 (< (or a most-positive-fixnum)
+                                    (or b most-positive-fixnum)))))))
+          (dolist (window ranked)
+            (let* ((entry (cfwm-dock--entry controller window))
+                   (width (cfwm-dock--width (list entry))))
+              (when (<= (+ used width) budget)
+                (push (cfwm--window-id window) entries)
+                (setq used (+ used width))))))
+        ;; the chosen panes keep the order they were opened in, so a button
+        ;; never moves because another pane got the keyboard
+        (setq entries
+              (mapcar (lambda (window) (cfwm-dock--entry controller window))
+                      (seq-filter (lambda (window)
+                                    (memq (cfwm--window-id window) entries))
+                                  windows)))
+        (append home
+                (nreverse workspaces)
+                (when (or entries workspaces) (list (cfwm-dock--separator)))
+                entries)))))
+
+(defun cfwm-dock--width (entries)
+  "Return the pixels ENTRIES need in the tab bar."
+  (apply #'+ 0 (mapcar (lambda (entry)
+                         (let ((label (nth 2 entry)))
+                           (if (stringp label) (string-pixel-width label) 0)))
+                       entries)))
+
+(defun cfwm-dock--workspaces-by-priority (controller)
+  "Return the workspace buttons of CONTROLLER, the active one first.
+The active workspace is the one a user is most likely to click back to, so it is
+the last button to be dropped when the frame narrows."
+  (let* ((buttons (cfwm-dock--workspaces controller))
+         (active (cfwm--controller-active controller)))
+    (seq-sort (lambda (one other)
+                (let ((a (eq (plist-get (nth 2 one) 'cfwm-workspace) active))
+                      (b (eq (plist-get (nth 2 other) 'cfwm-workspace) active)))
+                  (and a (not b))))
+              buttons)))
 
 (defun cfwm-dock--home (frame)
   "Return the entry that gives the keyboard back to FRAME's own buffer.
