@@ -228,7 +228,10 @@ hidden to discover.
 
 | Grab | Drop on | Result |
 | --- | --- | --- |
-| the grip `≡` | half of another pane | that pane splits; the arrangement re-tiles |
+| the grip `≡` (middle of the title row) | half of another pane | that pane splits; the arrangement re-tiles |
+| a column of characters at the pane's left or right | drag | move that vertical boundary |
+| the pane's last line | drag | move that horizontal boundary |
+| one of the four corner cells | drag | move both boundaries at once |
 | the grip `≡` | empty space | nothing, the pane returns |
 | a tab | another pane's title row | the tab is inserted at that position, marked with `▏` |
 | a tab | a pane's content | a new pane opens holding that tab |
@@ -238,6 +241,25 @@ While a pane is being dragged, a translucent frame previews the target. While a
 tab is being dragged, the insertion marker is the preview: a tab has an order,
 not an area, and two kinds of feedback on screen at once would leave the user
 unable to tell which one the drop will obey.
+
+### Dragging a boundary, per layout
+
+A boundary drag asks the layout what that edge can move, so the arrangement keeps
+its promise rather than turning into loose rectangles.
+
+| Layout | Drag the seam between panes | Drag the pane's own outer edge |
+| --- | --- | --- |
+| `tree` | moves that split's ratio; the two sides trade space and stay tiled | nothing: an outer edge belongs to the whole arrangement |
+| `tile:master` | only the seam between the master column and the stack moves, changing `childframe-wm-master-size` | nothing |
+| `tile:grid`, `tile:columns` | nothing: the style divides the area itself | nothing |
+| `floating` | resizes this pane alone | the same |
+
+`C-c w S-<arrow>` is the keyboard equivalent. Measured in a real frame: in `tree`
+dragging the left pane's right edge by 120 pixels took it from 469 to 590 and the
+right pane from 947 to 826, still aligned; in `tile:master` a 90 pixel drag on the
+master seam took `master-size` from 0.6 to 0.661 and the column from 852 to 939;
+in `floating` a 60 pixel drag on the second pane's right edge took only that pane
+from 564 to 624.
 
 ## 9. Workspaces
 

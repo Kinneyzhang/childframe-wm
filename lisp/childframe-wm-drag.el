@@ -52,6 +52,8 @@
 (declare-function cfwm--controller-layout "childframe-wm" (controller))
 (declare-function cfwm--window-rect "childframe-wm-record" (window))
 (declare-function childframe-wm-retile "childframe-wm" (controller))
+(declare-function childframe-wm-resize-edge "childframe-wm"
+                  (controller id edge pixels))
 (declare-function childframe-wm-retile "childframe-wm" (controller))
 (declare-function childframe-wm-tree-drop "childframe-wm" (controller dragged target side))
 
@@ -564,18 +566,27 @@ rather than a click, which is how one press can do both."
 ;;;; Resize
 
 (defun cfwm-drag--split-share (side step window)
-  "Return the tree ratio change STEP pixels cause at the SIDE edge of WINDOW."
+  "Return the ratio change STEP pixels cause at the SIDE edge of WINDOW.
+Kept for the ratio-based callers; the drag itself asks the controller, which
+knows what the layout can move at that edge."
   (let ((pixels (if (memq side '(left right))
                     (window-body-width window t)
                   (window-body-height window t))))
     (/ (float step) (max 1 (* 2 pixels)))))
 
-(defun cfwm-drag--resize-loop (window id side position)
-  "Move the split at WINDOW's SIDE edge by following the pointer from POSITION."
+(defun cfwm-drag--resize-loop (window id sides position)
+  "Move the boundary at SIDES of the pane in WINDOW by following the pointer.
+SIDES is one edge or, on a corner, two: a corner moves both boundaries with the
+one pointer, and each is asked of the controller, which knows what its layout
+can move."
   (let* ((controller (frame-parameter (window-frame window) 'cfwm-controller))
-         (horizontal (memq side '(left right)))
-         (origin (if horizontal (car position) (cdr position)))
-         (travelled 0)
+         (sides (if (listp sides) sides (list sides)))
+         (horizontal (memq 'left sides))
+         (vertical (memq 'top sides))
+         (origin-x (car position))
+         (origin-y (cdr position))
+         (last-x origin-x)
+         (last-y origin-y)
          (finished nil))
     (when controller
       (setq cfwm-drag--active t)
@@ -585,18 +596,18 @@ rather than a click, which is how one press can do both."
               (let ((event (read-event)))
                 (cond
                  ((mouse-movement-p event)
-                  (let* ((pos (posn-x-y (event-start event)))
-                         (now (if horizontal (car pos) (cdr pos))))
-                    (when now
-                      (let ((step (- now (+ origin travelled))))
-                        (when (/= 0 step)
-                          (setq travelled (+ travelled step))
-                          (setf (cfwm--controller-tree controller)
-                                (cfwm-tree--resize
-                                 (cfwm--controller-tree controller) id
-                                 (cfwm-drag--split-share side step window)))
-                          (setf (cfwm--controller-tree-locked controller) t)
-                          (childframe-wm-retile controller))))))
+                  (let ((pos (posn-x-y (event-start event))))
+                    (when pos
+                      (let ((dx (and horizontal (- (car pos) last-x)))
+                            (dy (and vertical (- (cdr pos) last-y))))
+                        (when dx
+                          (setq last-x (car pos))
+                          (let ((side (if (memq 'left sides) 'left 'right)))
+                            (childframe-wm-resize-edge controller id side dx)))
+                        (when dy
+                          (setq last-y (cdr pos))
+                          (let ((side (if (memq 'top sides) 'top 'bottom)))
+                            (childframe-wm-resize-edge controller id side dy)))))))
                  ((or (and (consp event)
                            (memq (car event)
                                  '(mouse-1 drag-mouse-1 mouse-2 mouse-3)))
@@ -604,14 +615,15 @@ rather than a click, which is how one press can do both."
                   (setq finished t))))))
         (setq cfwm-drag--active nil)))))
 
-(defun cfwm-drag-resize (event id side)
-  "Move the split at the SIDE edge of the pane EVENT pressed."
+(defun cfwm-drag-resize (event id sides)
+  "Move the boundary at SIDES of the pane EVENT pressed.
+SIDES is a list: one edge, or two for a corner."
   (interactive "e")
   (let* ((start (event-start event))
          (window (posn-window start))
          (position (posn-x-y start)))
     (when (and (window-live-p window) position (not cfwm-drag--active))
-      (cfwm-drag--resize-loop window id side position))))
+      (cfwm-drag--resize-loop window id sides position))))
 
 
 ;;;; Bindings
@@ -625,57 +637,72 @@ it starts the same drag wherever a press can be trusted."
     (with-current-buffer buffer
       (save-excursion
         (goto-char (point-min))
-        (let ((end (line-end-position))
-              (map (make-sparse-keymap)))
-          (when (< (point) end)
-            (define-key map [down-mouse-1] #'cfwm-drag-pane)
-            (put-text-property (point) end 'local-map map)
-            (put-text-property (point) end 'help-echo
+        (let* ((beg (point))
+               (end (line-end-position))
+               (map (make-sparse-keymap))
+               ;; the first and last cell of the row belong to the resize
+               ;; handles: a grip that covered them would take the corner drag
+               (from (min end (1+ beg)))
+               (to (max from (1- end))))
+          (define-key map [down-mouse-1] #'cfwm-drag-pane)
+          (when (< from to)
+            (put-text-property from to 'local-map map)
+            (put-text-property from to 'help-echo
                                "拖这一行，把窗格放到别的窗格的一半")))))))
 
 (defun cfwm-drag-bind-edges (buffer id)
-  "Give BUFFER's edges the handles that move the split around pane ID.
-A press on the left or right cell of a line takes the split beside that edge,
-and the same on the first or last line takes the split above or below, so every
-edge of the pane moves the boundary it draws."
+  "Give BUFFER's edges the handles that move the boundary beside pane ID.
+The first and last cell of every line take the split to the left or right, the
+corner cells take two boundaries at once, and the last line is the bottom edge.
+The grip keeps the middle of the first line, so pressing the row moves the pane
+while pressing its ends resizes it."
   (when (buffer-live-p buffer)
     (with-current-buffer buffer
-      (let ((left (make-sparse-keymap))
-            (right (make-sparse-keymap))
-            (top (make-sparse-keymap))
-            (bottom (make-sparse-keymap)))
-        (define-key left [down-mouse-1]
-                    (lambda (event) (interactive "e")
-                      (cfwm-drag-resize event id 'left)))
-        (define-key right [down-mouse-1]
-                    (lambda (event) (interactive "e")
-                      (cfwm-drag-resize event id 'right)))
-        (define-key top [down-mouse-1]
-                    (lambda (event) (interactive "e")
-                      (cfwm-drag-resize event id 'top)))
-        (define-key bottom [down-mouse-1]
-                    (lambda (event) (interactive "e")
-                      (cfwm-drag-resize event id 'bottom)))
-        (save-excursion
-          (goto-char (point-min))
-          (let ((first (line-end-position)))
-            (put-text-property (point-min) (min (1+ (point-min)) first) 'local-map top)
-            (put-text-property (max (point-min) (1- first)) first 'local-map top))
-          (goto-char (point-min))
-          (while (not (eobp))
-            (let ((beg (point))
-                  (end (line-end-position)))
-              (when (< (1+ beg) end)
-                (put-text-property beg (1+ beg) 'local-map left)
-                (put-text-property (1- end) end 'local-map right))
-              (forward-line 1)))
-          (let ((last-beg (progn (goto-char (point-max))
-                                 (line-beginning-position)))
-                (last-end (point-max)))
-            (when (< last-beg last-end)
-              (put-text-property last-beg (min (1+ last-beg) last-end) 'local-map bottom)
-              (put-text-property (max last-beg (1- last-end)) last-end
-                                 'local-map bottom))))))))
+      (let ((maps (make-hash-table :test #'equal)))
+        (cl-labels ((map-for (sides)
+                             (or (gethash sides maps)
+                                 (puthash sides
+                                          (let ((m (make-sparse-keymap)))
+                                            (define-key m [down-mouse-1]
+                                                        (lambda (event)
+                                                          (interactive "e")
+                                                          (cfwm-drag-resize
+                                                           event id sides)))
+                                            m)
+                                          maps)))
+                    (mark (beg end sides)
+                          (when (< beg end)
+                            (let ((m (map-for sides)))
+                              (put-text-property beg end 'local-map m)
+                              (put-text-property beg end 'pointer 'hand)
+                              (put-text-property beg end 'help-echo
+                                                 (if (cdr sides)
+                                                     "拖动这个角，同时移动两条边界"
+                                                   "拖动这条边，移动这里的分屏边界"))))))
+          (save-excursion
+            ;; the per-line edges go on first and the corners last: a corner is
+            ;; one cell of a row that also has an edge, and the more specific
+            ;; handle is the one the pointer must find
+            (goto-char (point-min))
+            (while (not (eobp))
+              (let ((beg (point))
+                    (end (line-end-position)))
+                (when (< (1+ beg) end)
+                  (mark beg (1+ beg) '(left))
+                  (mark (1- end) end '(right)))
+                (forward-line 1)))
+            (goto-char (point-min))
+            (let ((first-end (line-end-position)))
+              (mark (point-min) (min (1+ (point-min)) first-end) '(top left))
+              (mark (max (point-min) (1- first-end)) first-end '(top right)))
+            (goto-char (point-max))
+            (skip-chars-backward "\n")
+            (let* ((last-end (point))
+                   (last-beg (progn (goto-char last-end) (line-beginning-position))))
+              (when (> last-end last-beg)
+                (mark last-beg last-end '(bottom))
+                (mark (max last-beg (1- last-end)) last-end '(bottom right))
+                (mark last-beg (min last-end (1+ last-beg)) '(bottom left))))))))))
 
 (provide 'childframe-wm-drag)
 ;;; childframe-wm-drag.el ends here

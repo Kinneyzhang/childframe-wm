@@ -241,6 +241,11 @@
    "name": "childframe-wm-a-pane-without-a-record-does-nothing",
    "file": "tests/childframe-wm-tests.el",
    "purpose": "A command aimed at a pane that no longer exists signals childframe-wm-error."
+  },
+  {
+   "name": "childframe-wm-edge-resize-follows-the-layout",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "A boundary drag moves the split in a tiled layout and only the pane in a floating one."
   }
  ]
 }

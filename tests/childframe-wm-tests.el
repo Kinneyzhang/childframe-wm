@@ -796,3 +796,66 @@ accessor, and the calls that only report a state say nil."
                         (lambda () (childframe-wm-maximize controller id))
                         (lambda () (childframe-wm-move controller id 1 1))))
       (should-error (funcall call) :type 'childframe-wm-error))))
+
+(ert-deftest childframe-wm-edge-resize-follows-the-layout ()
+  "A boundary drag changes what the layout owns and nothing else.
+In a tree arrangement the neighbour across the boundary gives up the space, so
+the panes stay tiled and the areas still add up; a floating pane changes size
+alone, because nothing shares its edges."
+  (let ((size (cons (frame-width) (frame-height))))
+    (unwind-protect
+        (progn
+          (set-frame-size (selected-frame) 300 120)
+          (let* ((controller (cfwm-tests--controller))
+                 (buffer (cfwm-tests--buffer))
+                 (one (childframe-wm-open controller :buffer buffer :title "one"))
+                 (two (childframe-wm-split controller one 'right))
+                 (rect-of (lambda (id)
+                            (plist-get (childframe-wm-window controller id) :rect))))
+            (childframe-wm-set-layout controller 'tree)
+            (childframe-wm-retile controller)
+            (let* ((left (funcall rect-of one))
+                   (right (funcall rect-of two))
+                   (gap (- (nth 0 right) (+ (nth 0 left) (nth 2 left))))
+                   (total (+ (nth 2 left) (nth 2 right))))
+              ;; the first child's right edge is the shared boundary
+              (childframe-wm-resize-edge controller one 'right 90)
+              (let* ((left2 (funcall rect-of one))
+                     (right2 (funcall rect-of two))
+                     (moved (- (+ (nth 0 left2) (nth 2 left2))
+                               (+ (nth 0 left) (nth 2 left)))))
+                ;; the boundary followed the pointer, less the gutter it has to
+                ;; keep between the two panes
+                (should (<= 60 moved 96))
+                ;; still tiled: the seam, the left edge and the total width
+                (should (= gap (- (nth 0 right2) (+ (nth 0 left2) (nth 2 left2)))))
+                (should (= (nth 0 left) (nth 0 left2)))
+                (should (<= (abs (- total (+ (nth 2 left2) (nth 2 right2)))) 2)))
+              ;; an outer edge belongs to the grid, so the tree cannot move it
+              (let* ((before (funcall rect-of one))
+                     (after (progn (childframe-wm-resize-edge controller one 'left 60)
+                                   (funcall rect-of one))))
+                (should (equal before after))))
+            ;; tile: the master column's seam is the boundary it owns
+            (childframe-wm-set-layout controller 'tile)
+            (setq childframe-wm-tile-style 'master
+                  childframe-wm-master-size 0.5)
+            (childframe-wm-retile controller)
+            (let* ((before (funcall rect-of one))
+                   (size childframe-wm-master-size))
+              (childframe-wm-resize-edge controller one 'right 60)
+              (let ((after (funcall rect-of one)))
+                (should (> childframe-wm-master-size size))
+                (should (> (nth 2 after) (nth 2 before)))
+                ;; the stack beside it starts right after the seam, so the two
+                ;; still fill the area instead of overlapping
+                (let ((right2 (funcall rect-of two)))
+                  (should (>= (nth 0 right2) (+ (nth 0 after) (nth 2 after)))))))
+            ;; floating: only this pane changes
+            (childframe-wm-set-layout controller 'floating)
+            (let* ((before (funcall rect-of one))
+                   (other (funcall rect-of two))
+                   (after (childframe-wm-resize-edge controller one 'right 40)))
+              (should (= (+ (nth 2 before) 40) (nth 2 after)))
+              (should (equal other (funcall rect-of two))))))
+      (set-frame-size (selected-frame) (car size) (cdr size)))))

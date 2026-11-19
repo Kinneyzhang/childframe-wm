@@ -245,6 +245,12 @@
 ;; defaults to the one whose pane holds the keyboard.  Signals a `user-error'
 ;; when there is nothing to undo.
 ;;
+;; Function: childframe-wm-resize-edge (controller id edge pixels)
+;; Move the boundary at EDGE of pane ID by PIXELS, following the layout: in a
+;; tree or tile arrangement the pane across the boundary takes the difference,
+;; so everything stays tiled; a floating pane just changes size.  EDGE is one of
+;; `left', `right', `top', `bottom'.  Returns the pane's new rect.
+;;
 ;; Function: childframe-wm-retile (controller)
 ;; Recompute the geometry under the current layout and return how many windows
 ;; were placed.  Does nothing while the layout is `floating'.
@@ -1257,6 +1263,155 @@ of a panel grid whose gaps must show one deliberate colour."
       (unless (and (null area) shared)
         (cfwm-surface--mat-fit parent area)))))
 
+(defun cfwm--leaf-parent (node id)
+  "Return the split whose child is the leaf of ID, or nil."
+  (cond
+   ((null node) nil)
+   ((cfwm-tree--leaf-p node) nil)
+   ((or (cfwm-tree--child-leaf-p (cfwm-tree--first node) id)
+        (cfwm-tree--child-leaf-p (cfwm-tree--second node) id))
+    node)
+   (t (or (cfwm--leaf-parent (cfwm-tree--first node) id)
+          (cfwm--leaf-parent (cfwm-tree--second node) id)))))
+
+(defun cfwm--split-extent (controller parent)
+  "Return the pixel length of PARENT along its own axis, as CONTROLLER placed it.
+The split's length is measured from the panes themselves rather than from the
+tree: a nested split covers less than the whole area, and only the placed
+rectangles know how much less."
+  (let* ((ids (cfwm-tree--leaves parent))
+         (rects (delq nil (mapcar (lambda (id)
+                                    (let ((window (cfwm--window-record controller id)))
+                                      (and window (cfwm--window-rect window))))
+                                  ids))))
+    (when rects
+      (if (eq (cfwm-tree--axis parent) 'h)
+          (- (apply #'max (mapcar (lambda (r) (+ (nth 0 r) (nth 2 r))) rects))
+             (apply #'min (mapcar #'car rects)))
+        (- (apply #'max (mapcar (lambda (r) (+ (nth 1 r) (nth 3 r))) rects))
+           (apply #'min (mapcar (lambda (r) (nth 1 r)) rects)))))))
+
+(defun cfwm--tree-resize-edge (controller id edge pixels)
+  "Move the tree boundary at EDGE of pane ID by PIXELS.
+Only the edge a split actually divides can move: a leaf's shared edge is the
+one on the far side of its parent split from the leaf itself.  Returning nil
+means the edge belongs to the grid, and the caller leaves the layout alone.
+Returns the new ratio, or nil."
+  (let* ((tree (cfwm--controller-tree controller))
+         (parent (cfwm--leaf-parent tree id))
+         (axis (and parent (cfwm-tree--axis parent)))
+         (firstp (and parent (cfwm-tree--child-leaf-p (cfwm-tree--first parent) id)))
+         (secondp (and parent (cfwm-tree--child-leaf-p (cfwm-tree--second parent) id)))
+         ;; the shared edge of the first child sits on its right or bottom, and
+         ;; the same edge belongs to the second child as its left or top
+         (shared (pcase edge
+                   ('right (and firstp (eq axis 'h)))
+                   ('left (and secondp (eq axis 'h)))
+                   ('bottom (and firstp (eq axis 'v)))
+                   ('top (and secondp (eq axis 'v)))))
+         (length (and parent (cfwm--split-extent controller parent))))
+    (when (and shared (> (or length 0) 0))
+      (let* ((delta (/ (float pixels) length))
+             (ratio (if (memq edge '(right bottom))
+                        (+ (cfwm-tree--ratio parent) delta)
+                      (- (cfwm-tree--ratio parent) delta)))
+             (new (max 0.12 (min 0.88 ratio))))
+        (setf (cfwm--controller-tree controller)
+              (cfwm--tree-set-ratio tree parent new))
+        ;; the user has just decided the proportions, so a later rebuild must
+        ;; keep them instead of dividing the area evenly again
+        (setf (cfwm--controller-tree-locked controller) t)
+        new))))
+
+(defun cfwm--tree-set-ratio (node target ratio)
+  "Return NODE with TARGET's ratio set to RATIO.
+The splits are compared by structure rather than by identity: both children are
+unique, so the pair identifies the node."
+  (cond
+   ((null node) nil)
+   ((cfwm-tree--leaf-p node) node)
+   ((and (equal (cfwm-tree--first node) (cfwm-tree--first target))
+         (equal (cfwm-tree--second node) (cfwm-tree--second target)))
+    (cfwm-tree--split (cfwm-tree--axis node) ratio
+                      (cfwm-tree--first node) (cfwm-tree--second node)))
+   (t (cfwm-tree--split
+       (cfwm-tree--axis node) (cfwm-tree--ratio node)
+       (cfwm--tree-set-ratio (cfwm-tree--first node) target ratio)
+       (cfwm--tree-set-ratio (cfwm-tree--second node) target ratio)))))
+
+(defun childframe-wm-resize-edge (controller id edge pixels)
+  "Move the boundary at EDGE of pane ID by PIXELS, as CONTROLLER's layout allows.
+In a `tree' or `tile' arrangement the neighbours follow: the boundary is the
+split, so the pane and the pane across it trade space and everything else stays
+tiled.  A `floating' pane just changes size, because nothing else shares its
+edges.  EDGE is one of `left', `right', `top', `bottom'.  Returns the rect the
+pane ends with."
+  (let ((window (cfwm--window-record controller id)))
+    (unless window
+      (signal 'childframe-wm-error (list "unknown window" id)))
+    (let ((rect (copy-sequence (cfwm--window-rect window))))
+      (pcase (cfwm--controller-layout controller)
+        ('floating
+         (pcase edge
+           ('right (setf (nth 2 rect) (max 40 (+ (nth 2 rect) pixels))))
+           ('left (setf (nth 0 rect) (+ (nth 0 rect) pixels)
+                        (nth 2 rect) (max 40 (- (nth 2 rect) pixels))))
+           ('bottom (setf (nth 3 rect) (max 20 (+ (nth 3 rect) pixels))))
+           ('top (setf (nth 1 rect) (+ (nth 1 rect) pixels)
+                       (nth 3 rect) (max 20 (- (nth 3 rect) pixels)))))
+         (setf (cfwm--window-rect window) rect)
+         (let ((frame (cfwm--window-frame window)))
+           (when (framep frame) (cfwm-present-move
+                                 (cfwm--controller-presenter controller)
+                                 frame rect)))
+         rect)
+        ('tile
+         ;; the only boundary a tiling arrangement owns is the edge between the
+         ;; master column and the stack; grid and columns divide themselves
+         (let* ((area (cfwm--usable-area controller))
+                (master (and (eq childframe-wm-tile-style 'master)
+                             (cfwm--tile-master-seam-p controller id edge))))
+           (when master
+             (let* ((left (nth 0 area))
+                    (width (max 1 (nth 2 area)))
+                    (x (pcase edge
+                         ('right (+ (nth 0 (cfwm--window-rect window))
+                                    (nth 2 (cfwm--window-rect window))
+                                    pixels))
+                         ('left (- (nth 0 (cfwm--window-rect window)) pixels))
+                         (_ nil))))
+               (when x
+                 (setq childframe-wm-master-size
+                       (max 0.2 (min 0.85 (/ (float (- x left)) width)))
+                       childframe-wm-tile-style 'master))))
+           (childframe-wm-retile controller)
+           (cfwm--window-rect (cfwm--window-record controller id))))
+        (_
+         (when (cfwm--tree-resize-edge controller id edge pixels)
+           (childframe-wm-retile controller))
+         (cfwm--window-rect (cfwm--window-record controller id)))))))
+
+(defun cfwm--tile-master-seam-p (controller id edge)
+  "Return non-nil when EDGE of pane ID is the master column's seam.
+Only that boundary exists in the `tile' arrangement: the other edges are the
+grid's own, and the panes inside a column divide it evenly."
+  (let* ((windows (cfwm--visible-windows controller))
+         (rect (cfwm--window-rect (cfwm--window-record controller id)))
+         (area (cfwm--usable-area controller))
+         (master-count (min childframe-wm-master-count (max 1 (1- (length windows)))))
+         (master (cl-subseq windows 0 (min master-count (length windows))))
+         (in-master (memq (cfwm--window-record controller id) master))
+         (seam (+ (nth 0 area)
+                  (round (* (nth 2 area) childframe-wm-master-size)))))
+    ;; a pane's rectangle stops short of the boundary by its own gutter, so the
+    ;; seam is compared with the tolerance that gutter allows
+    (let ((tolerance (max 6 (* 2 (1+ childframe-wm-tile-gap)))))
+      (if in-master
+          (and (eq edge 'right)
+               (<= (abs (- (+ (nth 0 rect) (nth 2 rect)) seam)) tolerance))
+        (and (eq edge 'left)
+             (<= (abs (- (nth 0 rect) seam)) tolerance))))))
+
 (defun childframe-wm-retile (controller)
   "Recompute the geometry of CONTROLLER's windows under its layout.
 Does nothing while the layout is `floating'.  Returns the number of windows it
@@ -2041,10 +2196,23 @@ to place.  Hiding is not closing, so pressing it again brings them back."
     (and id (childframe-wm-move controller id dx dy))))
 
 (defun childframe-wm-resize-focused (dw dh)
-  "Resize the focused window of the default controller by DW and DH pixels."
+  "Change the focused pane's size by DW and DH pixels.
+The keyboard follows the same rule as the mouse: in an arrangement the
+neighbour across the boundary gives up the space, so the layout stays tiled, and
+in a floating one only this pane changes."
   (let* ((controller (cfwm--active-controller))
          (id (cfwm--focused controller)))
-    (and id (childframe-wm-resize controller id dw dh))))
+    (when id
+      (if (eq (cfwm--controller-layout controller) 'floating)
+          (childframe-wm-resize controller id dw dh)
+        (progn
+          (unless (zerop dw)
+            (childframe-wm-resize-edge controller id (if (> dw 0) 'right 'left)
+                                       (abs dw)))
+          (unless (zerop dh)
+            (childframe-wm-resize-edge controller id (if (> dh 0) 'bottom 'top)
+                                       (abs dh)))
+          (cfwm--window-rect (cfwm--window-record controller id)))))))
 
 (declare-function cfwm--window-fit "childframe-wm-record" (window))
 
