@@ -27,7 +27,7 @@ Four words are used throughout:
 | pane | one child frame, holding exactly one Emacs window |
 | tab | one buffer shown in a pane; a pane can hold several and shows one at a time |
 | workspace | a named group of panes; only the active workspace is on screen |
-| layout | how panes are placed: `floating`, `tile` or `tree` |
+| layout | how panes are placed: `floating`, `tile` or `tree`; `tile` by default |
 
 ## 2. Install and start
 
@@ -62,6 +62,20 @@ Or, from Lisp, with full control:
   (childframe-wm-close controller id))
 ```
 
+Panes are placed by the controller's layout.  A new controller starts in `tile`,
+so opening two buffers with `M-x childframe-wm-open-buffer` puts them side by
+side instead of stacking one over the other.  To change that default:
+
+```elisp
+(setq childframe-wm-default-layout 'tree)     ; 'tile, 'tree or 'floating
+
+(childframe-wm-create :layout 'floating)      ; or just this one controller
+```
+
+`childframe-wm-tile-style` picks the arrangement: `master` (the default: a column
+plus a stack), `grid`, or `columns`.  To change the layout of panes that are
+already open, press `C-c w L` or click the layout indicator in the mode line.
+
 ## 3. The first minute
 
 | Step | Key | What happens |
@@ -72,7 +86,7 @@ Or, from Lisp, with full control:
 | give one pane everything | `C-x 1` | the other panes hide; press again to bring them back |
 | add a tab | `C-x t 2` | a second tab in the same pane, showing the same buffer |
 | close the pane | `C-x 0` | the pane goes away, its buffer stays |
-| go home | `C-x 5 o` or `C-c w o` | the keyboard returns to the parent frame |
+| go home | `C-x 5 o` or `C-c w o` | the panes hide and the keyboard returns to the frame; press again to bring them back |
 | undo | `C-c w u` | the last layout or tab change is reversed |
 
 ## 4. Keys inside a pane
@@ -118,7 +132,7 @@ rebinding `C-x 2` in a minor mode map would leave a `C-x` prefix holding only
 | --- | --- | --- |
 | `C-c w n` | `childframe-wm-cycle` | next pane, wrapping |
 | `C-c w h` `j` `k` `l` | `childframe-wm-focus-left` (and down, up, right) | the nearest pane that way |
-| `C-c w o` | `childframe-wm-focus-main-frame` | back to the parent frame |
+| `C-c w o` | `childframe-wm-home` | hide the panes and go to the parent frame; again to come back |
 | `C-c w w` | `childframe-wm-switch-workspace-interactively` | pick a workspace by name |
 
 ### Splitting and geometry

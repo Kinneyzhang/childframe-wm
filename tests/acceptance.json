@@ -8,6 +8,11 @@
  "support": [],
  "cases": [
   {
+   "name": "childframe-wm-create-starts-tiled",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "A controller made without a layout argument tiles what it opens."
+  },
+  {
    "name": "childframe-wm-create-describes-itself",
    "file": "tests/childframe-wm-tests.el",
    "purpose": "A new controller starts on its first workspace with no windows."

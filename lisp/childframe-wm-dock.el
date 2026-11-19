@@ -36,11 +36,19 @@
 (declare-function cfwm--controller-workspaces "childframe-wm" (controller))
 (declare-function childframe-wm-switch-workspace "childframe-wm" (controller workspace))
 (declare-function childframe-wm-add-workspace "childframe-wm" (controller name))
-(declare-function childframe-wm-focus-main-frame "childframe-wm" ())
+(defvar childframe-wm-tile-style)
+(declare-function childframe-wm-home "childframe-wm" ())
+(declare-function childframe-wm-layout-cycle "childframe-wm" ())
 
 (defface cfwm-dock-entry
   '((t :inherit tab-bar-tab-inactive))
   "A window that is open but does not have the keyboard."
+  :group 'childframe-wm)
+
+(defface cfwm-dock-layout
+  '((t :inherit cfwm-dock-entry :slant italic))
+  "Face of the dock button that names the layout.
+It reads as an answer rather than a target until the pointer is on it."
   :group 'childframe-wm)
 
 (defface cfwm-dock-entry-focused
@@ -99,9 +107,12 @@ not part of this budget: they are never dropped."
                         (cfwm-dock--reserved-width frame)))
              (used 0)
              (home (cfwm-dock--home frame))
+             (layout (cfwm-dock--layout controller))
              (workspaces nil)
              (entries nil))
-        (setq used (cfwm-dock--width home))
+        ;; the way home and the layout answer stay whatever the width: one is
+        ;; the exit, the other says what the panes are doing
+        (setq used (+ (cfwm-dock--width home) (cfwm-dock--width layout)))
         ;; the workspaces come next, the active one first so it survives; the
         ;; button that adds one goes only when the user can still see which
         ;; workspace is active, because "add" without "where am I" is a trap
@@ -140,7 +151,8 @@ not part of this budget: they are never dropped."
         (append home
                 (nreverse workspaces)
                 (when (or entries workspaces) (list (cfwm-dock--separator)))
-                entries)))))
+                entries
+                layout)))))
 
 (defun cfwm-dock--width (entries)
   "Return the pixels ENTRIES need in the tab bar."
@@ -168,8 +180,23 @@ way has no visible way out."
   (ignore frame)
   (list (list 'cfwm-dock-home 'menu-item
               (propertize " ⌂ " 'face 'cfwm-dock-entry)
-              #'childframe-wm-focus-main-frame
+              #'childframe-wm-home
               :help "回到主窗口")))
+
+(defun cfwm-dock--layout (controller)
+  "Return the entry that names CONTROLLER's layout and switches it.
+The dock is where the user looks to see what the panes are doing, so the layout
+answer lives there and is a button at the same time: click it to cycle."
+  (let* ((layout (cfwm--controller-layout controller))
+         (name (pcase layout
+                 ('tile (format "tile:%s" childframe-wm-tile-style))
+                 ('floating "float")
+                 (_ "tree"))))
+    (list (list 'cfwm-dock-layout 'menu-item
+                (propertize (format " 布局 %s " name)
+                            'face 'cfwm-dock-layout)
+                #'childframe-wm-layout-cycle
+                :help "点击切换布局"))))
 
 (defun cfwm-dock--workspaces (controller)
   "Return one button per workspace of CONTROLLER, plus the one that adds one."

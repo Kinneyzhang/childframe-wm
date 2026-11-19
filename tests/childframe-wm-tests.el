@@ -10,7 +10,25 @@
     buffer))
 
 (defun cfwm-tests--controller ()
-  (childframe-wm-create :presenter 'null :workspaces '(main work)))
+  "A controller that keeps windows exactly where they are put.
+The scenarios below assert the geometry they asked for, so they run in the
+layout that does not rearrange it; tiling and tree placement have their own." 
+  (childframe-wm-create :presenter 'null :workspaces '(main work) :layout 'floating))
+
+(ert-deftest childframe-wm-create-starts-tiled ()
+  "A controller made without a layout argument tiles what it opens."
+  (let* ((controller (childframe-wm-create :presenter 'null))
+         (buffer (cfwm-tests--buffer)))
+    (should (eq 'tile (plist-get (childframe-wm-state controller) :layout)))
+    (childframe-wm-open controller :buffer buffer :title "one")
+    (childframe-wm-open controller :buffer buffer :title "two")
+    ;; the tiled layout places every window it is given, which the geometry
+    ;; itself only proves in a real frame
+    (should (= 2 (childframe-wm-retile controller))))
+  (should (eq 'floating
+              (plist-get (childframe-wm-state
+                          (childframe-wm-create :presenter 'null :layout 'floating))
+                         :layout))))
 
 (ert-deftest childframe-wm-create-describes-itself ()
   "A new controller starts on its first workspace with no windows."
@@ -689,7 +707,7 @@ the two are different sizes, which is what `windmove' does for real windows."
   (let ((size (cons (frame-width) (frame-height))))
     (unwind-protect
         (progn
-          (set-frame-size (selected-frame) 300 120)
+          (set-frame-size (selected-frame) 300 220)
           (let* ((controller (cfwm-tests--controller))
                  (buffer (cfwm-tests--buffer))
                  (middle (childframe-wm-open controller :buffer buffer :title "middle"))
@@ -842,15 +860,43 @@ alone, because nothing shares its edges."
                   childframe-wm-master-size 0.5)
             (childframe-wm-retile controller)
             (let* ((before (funcall rect-of one))
-                   (size childframe-wm-master-size))
+                   (other (funcall rect-of two))
+                   (setting childframe-wm-master-size))
               (childframe-wm-resize-edge controller one 'right 60)
               (let ((after (funcall rect-of one)))
-                (should (> childframe-wm-master-size size))
+                ;; the seam moved and its neighbour gave up exactly that much,
+                ;; so the two still fill the area with the same gutter
                 (should (> (nth 2 after) (nth 2 before)))
-                ;; the stack beside it starts right after the seam, so the two
-                ;; still fill the area instead of overlapping
                 (let ((right2 (funcall rect-of two)))
-                  (should (>= (nth 0 right2) (+ (nth 0 after) (nth 2 after)))))))
+                  (should (= (- (nth 0 right2) (+ (nth 0 after) (nth 2 after)))
+                             (- (nth 0 other) (+ (nth 0 before) (nth 2 before)))))
+                  (should (= (+ (nth 2 after) (nth 2 right2))
+                             (+ (nth 2 before) (nth 2 other)))))
+                ;; the proportions belong to the controller, not to the setting
+                ;; every other arrangement reads
+                (should (= setting childframe-wm-master-size))))
+            ;; grid and columns own their column seams as well
+            (dolist (style '(grid columns))
+              (childframe-wm-set-layout controller 'tree)
+              (childframe-wm-retile controller)
+              (childframe-wm-set-layout controller 'tile)
+              (setq childframe-wm-tile-style style)
+              (childframe-wm-retile controller)
+              (let* ((before-one (funcall rect-of one))
+                     (before-two (funcall rect-of two))
+                     (total (+ (nth 2 (funcall rect-of one))
+                               (nth 2 (funcall rect-of two)))))
+                (childframe-wm-resize-edge controller one 'right 40)
+                (let* ((after-one (funcall rect-of one))
+                       (after-two (funcall rect-of two)))
+                  ;; the seam moved, the neighbour gave up the same amount, the
+                  ;; panes still do not overlap and the pair keeps its width
+                  (should (= (+ (nth 2 before-one) 40) (nth 2 after-one)))
+                  (should (= (- (nth 0 after-two) (+ (nth 0 after-one)
+                                                     (nth 2 after-one)))
+                             (- (nth 0 before-two) (+ (nth 0 before-one)
+                                                      (nth 2 before-one)))))
+                  (should (= (+ (nth 2 after-one) (nth 2 after-two)) total)))))
             ;; floating: only this pane changes
             (childframe-wm-set-layout controller 'floating)
             (let* ((before (funcall rect-of one))
