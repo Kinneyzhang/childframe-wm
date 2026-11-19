@@ -36,7 +36,7 @@
 (declare-function cfwm--controller-workspaces "childframe-wm" (controller))
 (declare-function childframe-wm-switch-workspace "childframe-wm" (controller workspace))
 (declare-function childframe-wm-add-workspace "childframe-wm" (controller name))
-(defvar childframe-wm-tile-style)
+(declare-function cfwm-layout-label "childframe-wm" (layout))
 (declare-function childframe-wm-home "childframe-wm" ())
 (declare-function childframe-wm-layout-cycle "childframe-wm" ())
 
@@ -187,11 +187,7 @@ way has no visible way out."
   "Return the entry that names CONTROLLER's layout and switches it.
 The dock is where the user looks to see what the panes are doing, so the layout
 answer lives there and is a button at the same time: click it to cycle."
-  (let* ((layout (cfwm--controller-layout controller))
-         (name (pcase layout
-                 ('tile (format "tile:%s" childframe-wm-tile-style))
-                 ('floating "float")
-                 (_ "tree"))))
+  (let ((name (cfwm-layout-label (cfwm--controller-layout controller))))
     (list (list 'cfwm-dock-layout 'menu-item
                 (propertize (format " 布局 %s " name)
                             'face 'cfwm-dock-layout)

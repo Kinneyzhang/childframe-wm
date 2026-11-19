@@ -275,8 +275,8 @@
 ;; Switch the active controller to the next layout, in the order
 ;; `cfwm-layout-cycle' gives, and return it.
 ;;
-;; Function: cfwm-layout-label (layout &optional style)
-;; Return the short name the mode line shows for LAYOUT.
+;; Function: cfwm-layout-label (layout)
+;; Return the name the user sees for LAYOUT: 平铺, 分割 or 浮动.
 ;;
 ;; Function: childframe-wm-toggle-layout ()
 ;;;###autoload (autoload 'childframe-wm-toggle-layout "childframe-wm" t)
@@ -1212,10 +1212,13 @@ The `master' style takes its column share from `childframe-wm-master-size' and
                      ('columns (funcall equal-weights count))
                      ('grid (funcall equal-weights
                                      (ceiling (sqrt (max 1 count)))))
-                     (_ (if (= count 1)
-                            '(1.0)
-                          (list childframe-wm-master-size
-                                (- 1.0 childframe-wm-master-size)))))
+                     (_ (cond ((= count 1) '(1.0))
+                             ;; with two panes there is nothing to be master of:
+                             ;; an even split is what a first split should look
+                             ;; like, and it leaves the setting for 3 and up
+                             ((= count 2) '(0.5 0.5))
+                             (t (list childframe-wm-master-size
+                                      (- 1.0 childframe-wm-master-size))))))
           :rows (mapcar (lambda (n) (if (= n 1) '(1.0)
                                       (funcall equal-weights n)))
                         (cfwm--tile-row-counts style count)))))
@@ -1948,14 +1951,16 @@ identity test would add a second copy of the same name."
 (defconst cfwm-layout-cycle '(tree tile floating)
   "The layouts a user can switch between, in the order the key walks them.")
 
-(defun cfwm-layout-label (layout &optional style)
-  "Return the short name of LAYOUT as the mode line shows it.
-STYLE names the tiling arrangement when LAYOUT is `tile', because `master' and
-`columns' behave differently and the label has to say which one is in force."
+(defun cfwm-layout-label (layout)
+  "Return the name of LAYOUT as the user sees it.
+There are three answers, not five: `tile' is tiling with an arrangement the
+program chooses, `tree' is tiling shaped by the user's own splits, and
+`floating' is free placement.  How the tiled arrangement divides space is a
+setting (`childframe-wm-tile-style'), not a fourth layout name."
   (pcase layout
-    ('tree "tree")
-    ('tile (format "tile:%s" (or style childframe-wm-tile-style)))
-    ('floating "float")
+    ('tree "分割")
+    ('tile "平铺")
+    ('floating "浮动")
     (_ (format "%s" layout))))
 
 (defun childframe-wm-layout-cycle ()

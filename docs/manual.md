@@ -181,16 +181,22 @@ tab-bar's own commands, and fighting those would teach the wrong key.
 
 ## 6. Layouts
 
-The layout decides what a drop or a split does; the mode line names the current
-one and a click on that name cycles it.
+The layout decides what a drop or a split does.  Three words, so three layouts;
+the last dock button and the mode line both name the current one, and a click on
+either cycles them.
 
-| Layout | How panes are placed | A drop on a pane |
-| --- | --- | --- |
-| `tree` | the arrangement you built by splitting and dropping | splits that pane in half and re-tiles |
-| `tile` | laid out by `childframe-wm-tile-style` | as `tree`; the proportions come from the style |
-| `floating` | exactly where you put them | moves the dragged pane, no split |
+| Shown | Name | How panes are placed | A drop on a pane |
+| --- | --- | --- | --- |
+| 平铺 | `tile` | the program arranges them, shares from `childframe-wm-tile-style` | splits that pane in half and re-tiles |
+| 分割 | `tree` | the arrangement your splits built | same, keeping your shape |
+| 浮动 | `floating` | exactly where you put them | moves the dragged pane, no split |
 
-`tile` has three styles:
+平铺 and 分割 are both tiling; they differ only in who shapes it.  Splitting with
+`C-x 2` or dropping a pane leaves you in 分割, because the shape is then yours;
+`C-c w L` returns to the program's own arrangement.
+
+`childframe-wm-tile-style` decides how `tile` divides space.  It is a setting for
+the tiled layout, not a fourth layout:
 
 | `childframe-wm-tile-style` | Arrangement |
 | --- | --- |
