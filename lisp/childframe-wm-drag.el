@@ -608,8 +608,10 @@ one pointer, and each is asked of the controller, which knows what its layout
 can move."
   (let* ((controller (frame-parameter (window-frame window) 'cfwm-controller))
          (sides (if (listp sides) sides (list sides)))
-         (horizontal (memq 'left sides))
-         (vertical (memq 'top sides))
+         ;; either edge of an axis moves that boundary; asking only about the
+         ;; left edge made the right and bottom handles dead
+         (horizontal (or (memq 'left sides) (memq 'right sides)))
+         (vertical (or (memq 'top sides) (memq 'bottom sides)))
          (origin-x (car position))
          (origin-y (cdr position))
          (last-x origin-x)
@@ -641,6 +643,43 @@ can move."
                       (and (numberp event) (memq event (list 27 7))))
                   (setq finished t))))))
         (setq cfwm-drag--active nil)))))
+
+(defconst cfwm-drag--edge-zone 6
+  "How close to a pane's border a press has to land to move that boundary.
+A pane's text rarely reaches its border, so the border itself has to answer, not
+the last character of each line.")
+
+(defun cfwm-drag--border-sides (start)
+  "Return the pane borders START lands on, or nil.
+Pressing the border is the obvious way to resize a pane, and it cannot depend
+on there being a character drawn there: a buffer with short lines leaves most of
+the border empty."
+  (let* ((window (posn-window start))
+         (position (posn-x-y start)))
+    (when (and (window-live-p window) position)
+      (let* ((x (car position))
+             (y (cdr position))
+             (width (window-body-width window t))
+             (height (window-body-height window t))
+             (zone cfwm-drag--edge-zone))
+        (delq nil (list (when (<= x zone) 'left)
+                        (when (>= x (- width zone 1)) 'right)
+                        (when (<= y zone) 'top)
+                        (when (>= y (- height zone 1)) 'bottom)))))))
+
+(defun cfwm-drag--press (event)
+  "Start a resize when EVENT presses a pane's border, otherwise set point.
+One press handler for the whole pane, so every pixel of every border answers
+whether or not the buffer happens to have a character there."
+  (interactive "e")
+  (let* ((start (event-start event))
+         (window (posn-window start))
+         (frame (and (window-live-p window) (window-frame window)))
+         (id (and frame (frame-parameter frame 'cfwm-window-id)))
+         (sides (and id (cfwm-drag--border-sides start))))
+    (if sides
+        (cfwm-drag-resize event id sides)
+      (mouse-set-point event))))
 
 (defun cfwm-drag-resize (event id sides)
   "Move the boundary at SIDES of the pane EVENT pressed.
@@ -685,6 +724,11 @@ The grip keeps the middle of the first line, so pressing the row moves the pane
 while pressing its ends resizes it."
   (when (buffer-live-p buffer)
     (with-current-buffer buffer
+      ;; the borders answer by pixel distance: the per-character handles only
+      ;; cover the cells the text happens to reach
+      (let ((map (copy-keymap (or (current-local-map) (make-sparse-keymap)))))
+        (define-key map [down-mouse-1] #'cfwm-drag--press)
+        (use-local-map map))
       (let ((maps (make-hash-table :test #'equal)))
         (cl-labels ((map-for (sides)
                              (or (gethash sides maps)
