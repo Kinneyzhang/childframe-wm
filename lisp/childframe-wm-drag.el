@@ -741,7 +741,11 @@ Elisp depends on the port; the first line of the pane is plain buffer text, so
 it starts the same drag wherever a press can be trusted."
   (when (buffer-live-p buffer)
     (with-current-buffer buffer
-      (save-excursion
+      ;; a pane can show a buffer that is read-only, a directory listing for
+      ;; one; text properties are not content, but writing them still asks the
+      ;; buffer first
+      (let ((inhibit-read-only t))
+        (save-excursion
         (goto-char (point-min))
         (let* ((beg (point))
                (end (line-end-position))
@@ -754,7 +758,7 @@ it starts the same drag wherever a press can be trusted."
           (when (< from to)
             (put-text-property from to 'local-map map)
             (put-text-property from to 'help-echo
-                               "拖这一行，把窗格放到别的窗格的一半")))))))
+                               "拖这一行，把窗格放到别的窗格的一半"))))))))
 
 (defun cfwm-drag-bind-edges (buffer id)
   "Give BUFFER's edges the handles that move the boundary beside pane ID.
@@ -764,6 +768,9 @@ The grip keeps the middle of the first line, so pressing the row moves the pane
 while pressing its ends resizes it."
   (when (buffer-live-p buffer)
     (with-current-buffer buffer
+      ;; read-only buffers show up here too, and text properties are not
+      ;; content: a directory listing must still answer the pane's handles
+      (let ((inhibit-read-only t))
       ;; the borders answer by pixel distance: the per-character handles only
       ;; cover the cells the text happens to reach
       (let ((map (copy-keymap (or (current-local-map) (make-sparse-keymap)))))
@@ -813,7 +820,7 @@ while pressing its ends resizes it."
               (when (> last-end last-beg)
                 (mark last-beg last-end '(bottom))
                 (mark (max last-beg (1- last-end)) last-end '(bottom right))
-                (mark last-beg (min last-end (1+ last-beg)) '(bottom left))))))))))
+                (mark last-beg (min last-end (1+ last-beg)) '(bottom left)))))))))))
 
 (provide 'childframe-wm-drag)
 ;;; childframe-wm-drag.el ends here
