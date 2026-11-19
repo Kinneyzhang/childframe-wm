@@ -252,6 +252,13 @@
 ;; defaults to the one whose pane holds the keyboard.  Signals a `user-error'
 ;; when there is nothing to undo.
 ;;
+;; Function: childframe-wm-drag-report ()
+;;;###autoload (autoload 'childframe-wm-drag-report "childframe-wm" t)
+;; Show what the last boundary drags did: the layout, the tiled weights, the
+;; panes and their rects, and the pointer samples the drag loop received.  It
+;; exists for reporting a drag that does nothing, where there is no error to
+;; read.
+;;
 ;; Function: childframe-wm-resize-edge (controller id edge pixels)
 ;; Move the boundary at EDGE of pane ID by PIXELS, following the layout: in a
 ;; tree or tile arrangement the pane across the boundary takes the difference,
@@ -1603,6 +1610,30 @@ unique, so the pair identifies the node."
        (cfwm-tree--axis node) (cfwm-tree--ratio node)
        (cfwm--tree-set-ratio (cfwm-tree--first node) target ratio)
        (cfwm--tree-set-ratio (cfwm-tree--second node) target ratio)))))
+
+(defun childframe-wm-drag-report ()
+  "Show what the last drags did, for reporting a drag that does nothing.
+A drag that neither moves a boundary nor reports an error leaves nothing to
+inspect, so every sample of the last drag is kept and shown here."
+  (interactive)
+  (let ((controller (cfwm--active-controller)))
+    (with-current-buffer (get-buffer-create "*childframe-wm drag report*")
+      (let ((inhibit-read-only t))
+        (erase-buffer)
+        (insert (format "layout: %s  style: %s  gap: %d\n"
+                        (cfwm-layout-label (cfwm--controller-layout controller))
+                        childframe-wm-tile-style childframe-wm-tile-gap))
+        (insert (format "weights: %S\n" (cfwm--controller-tile-weights controller)))
+        (insert (format "panes: %S\n"
+                        (mapcar (lambda (w)
+                                  (cons (cfwm--window-title w) (cfwm--window-rect w)))
+                                (cfwm--visible-windows controller))))
+        (insert (format "drag active: %S  trace: %d samples\n"
+                        cfwm-drag--active (length cfwm-drag--trace)))
+        (dolist (entry (reverse (seq-take cfwm-drag--trace 20)))
+          (insert (format "  %S\n" entry))))
+      (goto-char (point-min))
+      (display-buffer (current-buffer)))))
 
 (defun childframe-wm-resize-edge (controller id edge pixels)
   "Move the boundary at EDGE of pane ID by PIXELS, as CONTROLLER's layout allows.

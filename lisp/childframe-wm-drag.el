@@ -601,21 +601,59 @@ knows what the layout can move at that edge."
                   (window-body-height window t))))
     (/ (float step) (max 1 (* 2 pixels)))))
 
+(defun cfwm-drag--screen-position (event)
+  "Return EVENT's pointer position in screen pixels, or nil.
+A drag crosses panes, so the event's window changes under the pointer and its
+own coordinates restart at every crossing: only the frame's position plus the
+event's offset describes one continuous motion."
+  (let* ((start (event-start event))
+         (window (posn-window start))
+         (position (and (windowp window) (posn-x-y start))))
+    (when (and (window-live-p window) position
+               (numberp (car position)) (numberp (cdr position)))
+      (let ((origin (frame-position (window-frame window))))
+        (cons (+ (car origin) (car position))
+              (+ (cdr origin) (cdr position)))))))
+
+(defvar cfwm-drag--trace nil
+  "The last few drag samples: what arrived and what it asked for.
+A drag that does nothing looks the same from the outside on every platform, so
+the events themselves are kept where a user can show them.")
+
+(defun cfwm-drag--note (entry)
+  "Keep ENTRY in the drag trace, newest first."
+  (setq cfwm-drag--trace (cons entry (seq-take cfwm-drag--trace 20))))
+
+(defun cfwm-drag--resize-step (controller id sides from to)
+  "Move the boundaries of SIDES from FROM to TO, both screen pixels."
+  (when (and controller from to)
+    (let* ((horizontal (or (memq 'left sides) (memq 'right sides)))
+           (vertical (or (memq 'top sides) (memq 'bottom sides)))
+           (dx (and horizontal (- (car to) (car from))))
+           (dy (and vertical (- (cdr to) (cdr from))))
+           (side-x (if (memq 'left sides) 'left 'right))
+           (side-y (if (memq 'top sides) 'top 'bottom)))
+      (cfwm-drag--note (list :from from :to to :dx dx :dy dy
+                             :layout (cfwm--controller-layout controller)))
+      (when (and dx (/= dx 0))
+        (childframe-wm-resize-edge controller id side-x dx))
+      (when (and dy (/= dy 0))
+        (childframe-wm-resize-edge controller id side-y dy)))))
+
 (defun cfwm-drag--resize-loop (window id sides position)
   "Move the boundary at SIDES of the pane in WINDOW by following the pointer.
-SIDES is one edge or, on a corner, two: a corner moves both boundaries with the
-one pointer, and each is asked of the controller, which knows what its layout
-can move."
+SIDES is one edge or, on a corner, two: a corner moves both boundaries with
+the one pointer, and each is asked of the controller, which knows what its
+layout can move.
+
+The release is a position like any other.  A press and release with no motion
+event in between is the common case on macOS, and dropping its travel would
+make every quick drag do nothing."
   (let* ((controller (frame-parameter (window-frame window) 'cfwm-controller))
          (sides (if (listp sides) sides (list sides)))
-         ;; either edge of an axis moves that boundary; asking only about the
-         ;; left edge made the right and bottom handles dead
-         (horizontal (or (memq 'left sides) (memq 'right sides)))
-         (vertical (or (memq 'top sides) (memq 'bottom sides)))
-         (origin-x (car position))
-         (origin-y (cdr position))
-         (last-x origin-x)
-         (last-y origin-y)
+         (origin (frame-position (window-frame window)))
+         (last (cons (+ (car origin) (car position))
+                     (+ (cdr origin) (cdr position))))
          (finished nil))
     (when controller
       (setq cfwm-drag--active t)
@@ -625,22 +663,21 @@ can move."
               (let ((event (read-event)))
                 (cond
                  ((mouse-movement-p event)
-                  (let ((pos (posn-x-y (event-start event))))
-                    (when pos
-                      (let ((dx (and horizontal (- (car pos) last-x)))
-                            (dy (and vertical (- (cdr pos) last-y))))
-                        (when dx
-                          (setq last-x (car pos))
-                          (let ((side (if (memq 'left sides) 'left 'right)))
-                            (childframe-wm-resize-edge controller id side dx)))
-                        (when dy
-                          (setq last-y (cdr pos))
-                          (let ((side (if (memq 'top sides) 'top 'bottom)))
-                            (childframe-wm-resize-edge controller id side dy)))))))
+                  (let ((now (cfwm-drag--screen-position event)))
+                    (when now
+                      (cfwm-drag--resize-step controller id sides last now)
+                      (setq last now))))
                  ((or (and (consp event)
-                           (memq (car event)
-                                 '(mouse-1 drag-mouse-1 mouse-2 mouse-3)))
+                           (memq (car event) '(mouse-1 drag-mouse-1 mouse-2 mouse-3)))
                       (and (numberp event) (memq event (list 27 7))))
+                  (cfwm-drag--note (list :release (and (consp event) (car event))
+                                         :at (and (consp event)
+                                                  (cfwm-drag--screen-position event))))
+                  ;; a release event still carries where the pointer ended up
+                  (let ((now (and (consp event)
+                                  (cfwm-drag--screen-position event))))
+                    (when now
+                      (cfwm-drag--resize-step controller id sides last now)))
                   (setq finished t))))))
         (setq cfwm-drag--active nil)))))
 
@@ -679,7 +716,10 @@ whether or not the buffer happens to have a character there."
          (sides (and id (cfwm-drag--border-sides start))))
     (if sides
         (cfwm-drag-resize event id sides)
-      (mouse-set-point event))))
+      ;; anywhere else the press is the ordinary one, selection included: a
+      ;; handler that only set point would make selecting text by dragging
+      ;; impossible inside a pane
+      (mouse-drag-region event))))
 
 (defun cfwm-drag-resize (event id sides)
   "Move the boundary at SIDES of the pane EVENT pressed.
