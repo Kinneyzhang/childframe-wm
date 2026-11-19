@@ -689,28 +689,34 @@ whole, so the common case costs one `window-list' per frame."
 
 (defun cfwm-surface--orphan-frames ()
   "Return frames this package made that no longer belong to anything.
-Reloading the library resets the variables that hold the input popup and the
-drag preview, and a pane closed by a failed presenter call leaves its frame
-behind.  Such a frame sits above the panes and takes the clicks meant for them,
-so it has to go."
-  (let* ((parents (delq nil (mapcar #'cfwm--controller-parent cfwm--controllers)))
-         (live (let (out)
+Reloading the library builds a fresh controller while the previous session's
+frames stay on the screen, a pane closed by a failed presenter call leaves its
+frame behind, and the input popup and drag preview are reset with their
+variables.  Such a frame sits above the panes and takes the clicks meant for
+them, so it has to go.  Nothing inside it can close it: a pane answers with the
+record its controller no longer has."
+  (let* ((live (let (out)
+                 ;; every record counts, not only the ones on the stack: a
+                 ;; minimised pane is still a pane, and a pane being opened has
+                 ;; its record before its id reaches the stack
                  (dolist (controller cfwm--controllers)
-                   (dolist (id (cfwm--controller-stack controller))
-                     (let ((window (cfwm--window-record controller id)))
-                       (when window (push (cfwm--window-frame window) out)))))
+                   (maphash (lambda (_id window)
+                              (push (cfwm--window-frame window) out))
+                            (cfwm--controller-windows controller)))
                  out))
          (popup (and (boundp 'cfwm-input--popup) cfwm-input--popup))
          (preview (and (boundp 'cfwm-drag--preview) cfwm-drag--preview))
          (out nil))
     (dolist (frame (frame-list))
-      (let ((role (frame-parameter frame 'cfwm-role))
-            (parent (frame-parent frame)))
-        (when (and (frame-live-p parent) (memq parent parents))
-          (pcase role
-            ('pane (unless (memq frame live) (push frame out)))
-            ('input (unless (eq frame popup) (push frame out)))
-            ('preview (unless (eq frame preview) (push frame out)))))))
+      (pcase (frame-parameter frame 'cfwm-role)
+        ('pane
+         ;; a pane whose controller has no record of it is exactly the frame a
+         ;; reload leaves behind: nothing can close it from inside, and its id
+         ;; will never come back
+         (unless (memq frame live)
+           (push frame out)))
+        ('input (unless (eq frame popup) (push frame out)))
+        ('preview (unless (eq frame preview) (push frame out)))))
     out))
 
 (defun cfwm-surface--sweep ()
@@ -740,6 +746,7 @@ Moving between frames of one application does not always reach
 `after-focus-change-function', so the command loop is the reliable place to
 notice that the keyboard moved.  This runs after every command, so it does
 nothing at all until the selected frame is actually a different one."
+  (cfwm-surface--sweep)
   (let ((selected (selected-frame)))
     (unless (eq selected cfwm-surface--painted-selection)
       (setq cfwm-surface--painted-selection selected)
@@ -774,6 +781,9 @@ dock all move together."
 (defun cfwm-surface--start-tracking ()
   "Watch the selected frame while any window is open."
   (add-hook 'post-command-hook #'cfwm-surface--selection-changed)
+  ;; a reload leaves the previous session's panes on the screen, and a pane
+  ;; nothing owns cannot be closed from inside itself: it has to go from here
+  (cfwm-surface--sweep)
   ;; a pane that is pointed at another buffer needs its row, its keys and its
   ;; edge handles there, and the window tells us the moment it happens
   (add-hook 'window-buffer-change-functions #'cfwm-surface--buffer-changed)

@@ -695,6 +695,7 @@ Return WORKSPACE.  Signals `childframe-wm-error' for an unknown workspace."
 (declare-function cfwm-drag-bind-grip "childframe-wm-drag" (buffer))
 (declare-function cfwm-surface--hide-mode-line "childframe-wm-surface" (buffer))
 (declare-function cfwm-surface--pane-mode "childframe-wm-surface" (&optional arg))
+(declare-function cfwm-surface--sweep "childframe-wm-surface" ())
 
 (defvar cfwm-surface--controller)
 (defvar cfwm-surface--pane-id)
@@ -2442,10 +2443,18 @@ BUFFER is a buffer or its name, which is what the interactive spec reads."
   (let* ((buffer (or (get-buffer buffer)
                      (user-error "No buffer named %s" buffer)))
          (controller (cfwm--active-controller))
+         (sole-floating (and (eq (cfwm--controller-layout controller) 'floating)
+                             (null (cfwm--visible-windows controller))))
+         ;; the first pane a command opens fills the desk: a floating window the
+         ;; size of a postage stamp is not an answer to "open this buffer", and
+         ;; the cascade starts from the second one
+         (intent (if sole-floating
+                     (cons 'rect (cfwm--usable-area controller))
+                   (cfwm--next-rect controller)))
          (id (childframe-wm-open controller
                                  :buffer buffer
                                  :title (buffer-name buffer)
-                                 :intent (cfwm--next-rect controller))))
+                                 :intent intent)))
     (childframe-wm-focus controller id)
     id))
 
@@ -2667,7 +2676,12 @@ The prefix stays armed afterwards, so the arrows can be held down."
   :group 'childframe-wm
   :keymap childframe-wm-mode-map
   (if childframe-wm-mode
-      (cfwm-layout-indicator-on)
+      (progn
+        (cfwm-layout-indicator-on)
+        ;; a reload leaves the previous session's panes on the screen with
+        ;; nothing that can close them; they go as soon as a command runs
+        (add-hook 'post-command-hook #'cfwm-surface--sweep))
+    (remove-hook 'post-command-hook #'cfwm-surface--sweep)
     (cfwm-layout-indicator-off)))
 
 (provide 'childframe-wm)
