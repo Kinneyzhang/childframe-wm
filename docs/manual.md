@@ -213,8 +213,10 @@ A pane's title row *is* the tab strip: a grip, then one chip per tab.
   toward the strip
 - a click on a chip shows that tab
 - a middle click on a chip closes that tab
-- the strip keeps `cfwm-title--tab-width` columns per chip and folds the rest
-  into `+N`
+- a chip takes at most 20 columns and never more than a third of the row, so two
+  long names cannot crowd out every other tab; the rest fold into `+N`
+- a file name that has to be cut keeps its extension: `notes-from-the-meeting.md`
+  becomes `notes-….md`, not `notes-from-the-meet…`
 - closing the last tab closes the pane, because a pane with nothing to show has
   nothing to do
 

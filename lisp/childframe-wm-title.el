@@ -169,10 +169,29 @@ one overlay string: a separate overlay cannot be placed between them.")
 (defconst cfwm-title--tab-width 20
   "Most characters one tab keeps before its name is truncated.")
 
-(defun cfwm-title--tab-label (tab &optional frame)
-  "Return TAB's name on a block, in the ink that reads on it."
-  (let* ((name (truncate-string-to-width
-                (cfwm--tab-title tab) cfwm-title--tab-width nil nil "\u2026"))
+(defun cfwm-title--fit-name (name cells)
+  "Return NAME cut to CELLS columns, keeping a file's extension visible.
+`notes-from-the-meeting.md' cut into the middle of its extension reads as a
+different file, so the extension is kept and the stem gives way."
+  (let ((width (string-width name)))
+    (cond
+     ((<= width cells) name)
+     ((<= cells 1) (truncate-string-to-width name cells nil nil "\u2026"))
+     (t
+      (let* ((dot (and (string-match "\\.\\([^.]\\{1,6\\}\\)\\'" name)
+                       (match-beginning 0)))
+             (ext (and dot (> dot 0) (substring name dot)))
+             (room (- cells (1+ (string-width (or ext ""))) 1)))
+        (if (and ext (> room 2))
+            (concat (truncate-string-to-width name room nil nil "\u2026") ext)
+          (truncate-string-to-width name cells nil nil "\u2026")))))))
+
+(defun cfwm-title--tab-label (tab &optional frame cells)
+  "Return TAB's name on a block, in the ink that reads on it.
+CELLS is the widest the name may be: a tab never takes more than its share of
+the row, so a long file name cannot push its neighbours out of sight."
+  (let* ((name (cfwm-title--fit-name (cfwm--tab-title tab)
+                                    (or cells cfwm-title--tab-width)))
          (block (cfwm-title--block (cfwm--tab-title tab) frame))
          (colour (car block)))
     (propertize (format " %s " name)
@@ -215,11 +234,14 @@ line whose last cell is filled wraps, which puts a blank row under every title."
                                      (list :foreground (plist-get palette :ink))
                                    'cfwm-title-punch)))
          (budget (max 0 (- columns (string-width grip) 5)))
+         ;; a tab may take a third of the row at most, so two long names cannot
+         ;; crowd out every other tab of the pane
+         (cap (max 6 (min cfwm-title--tab-width (/ columns 3))))
          (used 0)
          (shown nil)
          (hidden 0))
     (dolist (tab tabs)
-      (let* ((label (cfwm-title--tab-label tab frame))
+      (let* ((label (cfwm-title--tab-label tab frame cap))
              (width (string-width label)))
         (if (and (zerop hidden) (<= (+ used width) budget))
             (progn (push (cons (cfwm--tab-id tab) label) shown)
