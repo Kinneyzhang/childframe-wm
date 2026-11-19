@@ -213,6 +213,12 @@ A pane's title row *is* the tab strip: a grip, then one chip per tab.
   toward the strip
 - a click on a chip shows that tab
 - a middle click on a chip closes that tab
+`C-x b` and `C-x C-f` *replace* what the current tab shows rather than adding a
+tab: pressing `C-x b` means "show another file in this cell", not "open another
+cell". The tab's name, its button in the dock and the title row all follow. A new
+tab appears in three cases only: `C-x t 2`, a file dragged in from the dock, and a
+tab dragged somewhere else.
+
 - a chip takes at most 20 columns and never more than a third of the row, so two
   long names cannot crowd out every other tab; the rest fold into `+N`
 - a file name that has to be cut keeps its extension: `notes-from-the-meeting.md`

@@ -340,6 +340,28 @@ the drag command, while buffer text properties always do."
           (overlay-put cfwm-surface--title-overlay 'before-string text)
           (force-window-update root))))))
 
+(defun cfwm-surface--drop-title (buffer)
+  "Remove the tab row this package left in BUFFER, if any."
+  (when (buffer-live-p buffer)
+    (with-current-buffer buffer
+      (when (overlayp cfwm-surface--title-overlay)
+        (delete-overlay cfwm-surface--title-overlay))
+      (setq cfwm-surface--title-overlay nil))))
+
+(defun cfwm-surface--sync-tab-buffer (controller id buffer)
+  "Make the active tab of pane ID show BUFFER.
+`C-x b' and `C-x C-f' mean \"show another file in this pane\", not \"open another
+pane\", so the tab's buffer and name follow the window; without this the row and
+the dock would keep naming the buffer the pane no longer displays."
+  (when (and controller id buffer (buffer-live-p buffer)
+             (not (minibufferp buffer)))
+    (let* ((window (cfwm--window-record controller id))
+           (tab (and window (cfwm--window-active window))))
+      (when (and tab (not (eq (cfwm--tab-buffer tab) buffer)))
+        (setf (cfwm--tab-buffer tab) buffer
+              (cfwm--tab-title tab) (buffer-name buffer)
+              (cfwm--window-title window) (buffer-name buffer))))))
+
 (defun cfwm-surface--adopt-buffer (frame)
   "Make the buffer FRAME shows behave like a pane: keys, grip and edges.
 A pane can switch tabs or be pointed at another buffer, and the minor mode, the
@@ -352,11 +374,17 @@ drag."
          (buffer (and (window-live-p root) (window-buffer root))))
     (when (and buffer controller id (cfwm--window-record controller id))
       (let ((known (frame-parameter frame 'cfwm-pane-buffer)))
-        (unless (and (eq buffer known)
-                     (with-current-buffer buffer
+        (unless (eq buffer known)
+          ;; the row lives in the buffer, so the one left behind has to go
+          (when (and known (buffer-live-p known) (not (eq known buffer)))
+            (cfwm-surface--drop-title known))
+          (set-frame-parameter frame 'cfwm-pane-buffer buffer))
+        (cfwm-surface--sync-tab-buffer controller id buffer)
+        (unless (and (with-current-buffer buffer
                        (and cfwm-surface--pane-mode
-                            (eq cfwm-surface--pane-id id))))
-          (set-frame-parameter frame 'cfwm-pane-buffer buffer)
+                            (eq cfwm-surface--pane-id id)))
+                     (with-current-buffer buffer
+                       (eq cfwm-surface--controller controller)))
           (cfwm--pane-buffer-setup buffer controller id))))))
 
 (defun cfwm-surface--title-bar (&optional frame)
@@ -709,13 +737,35 @@ nothing at all until the selected frame is actually a different one."
             (ignore-errors (delete-frame selected t))
             (setq cfwm-surface--painted-selection nil)))))))
 
+(defun cfwm-surface--buffer-changed (&optional frame-or-window)
+  "Repaint the pane whose buffer changed, so its row follows the new buffer.
+`C-x b' and `C-x C-f' swap what a pane shows; this runs as the window changes,
+before any later repaint would notice, so the row, the record of the tab and the
+dock all move together."
+  (let ((frame (cond ((framep frame-or-window) frame-or-window)
+                     ((windowp frame-or-window) (window-frame frame-or-window))
+                     ((framep (selected-frame)) (selected-frame)))))
+    (when (and (framep frame) (frame-live-p frame)
+               (frame-parameter frame 'cfwm-window-id))
+      (cfwm-surface--title-bar frame))))
+
 (defun cfwm-surface--start-tracking ()
   "Watch the selected frame while any window is open."
-  (add-hook 'post-command-hook #'cfwm-surface--selection-changed))
+  (add-hook 'post-command-hook #'cfwm-surface--selection-changed)
+  ;; a pane that is pointed at another buffer needs its row, its keys and its
+  ;; edge handles there, and the window tells us the moment it happens
+  (add-hook 'window-buffer-change-functions #'cfwm-surface--buffer-changed)
+  ;; a palette comes from the frame's faces, so a new theme makes every stored
+  ;; one stale and every pane has to be repainted
+  (add-hook 'enable-theme-functions #'cfwm-surface--theme-changed)
+  (add-hook 'disable-theme-functions #'cfwm-surface--theme-changed))
 
 (defun cfwm-surface--stop-tracking ()
   "Stop watching the selected frame."
   (remove-hook 'post-command-hook #'cfwm-surface--selection-changed)
+  (remove-hook 'window-buffer-change-functions #'cfwm-surface--buffer-changed)
+  (remove-hook 'enable-theme-functions #'cfwm-surface--theme-changed)
+  (remove-hook 'disable-theme-functions #'cfwm-surface--theme-changed)
   (setq cfwm-surface--painted-selection nil))
 
 (defun cfwm-surface--stop-tracking-if-idle ()
