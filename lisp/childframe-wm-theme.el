@@ -76,12 +76,13 @@ is built from.  Emacs answers face attributes in 3, 6, 9 or 12 digits."
 
 (defun cfwm-theme--luminance (rgb)
   "Return the relative luminance of RGB, the quantity contrast is defined on."
-  (cl-destructuring-bind (r g b) rgb
-    (cl-labels ((linear (value)
-                        (if (<= value 0.03928)
-                            (/ value 12.92)
-                          (expt (/ (+ value 0.055) 1.055) 2.4))))
-      (+ (* 0.2126 (linear r)) (* 0.7152 (linear g)) (* 0.0722 (linear b))))))
+  (when rgb
+    (cl-destructuring-bind (r g b) rgb
+      (cl-labels ((linear (value)
+                          (if (<= value 0.03928)
+                              (/ value 12.92)
+                            (expt (/ (+ value 0.055) 1.055) 2.4))))
+        (+ (* 0.2126 (linear r)) (* 0.7152 (linear g)) (* 0.0722 (linear b)))))))
 
 (defun childframe-wm-palette-contrast (one other)
   "Return the contrast ratio between colours ONE and OTHER, from 1 to 21."

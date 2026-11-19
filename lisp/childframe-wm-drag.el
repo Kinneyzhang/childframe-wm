@@ -96,19 +96,13 @@ half the user was looking at.")
 ;;;; Colour
 
 (defun cfwm-drag--accent (frame)
-  "Return an accent colour that reads on FRAME's own theme.
-The colour follows the frame's background rather than a fixed token, so a light
-frame and a dark one each get a tint that stays visible on it."
+  "Return the accent colour of FRAME's palette, for tinting a drop target.
+It comes from the theme rather than a fixed name, so the tint reads on a light
+frame and on a dark one, and it moves when the theme does."
   (if (and (consp cfwm-drag--accent-cache)
            (eq (car cfwm-drag--accent-cache) frame))
       (cdr cfwm-drag--accent-cache)
-    (let* ((background (or (ignore-errors
-                             (face-attribute 'default :background nil frame))
-                           (frame-parameter frame 'background-color)))
-           (rgb (and background
-                     (ignore-errors (color-name-to-rgb background))))
-           (light (and rgb (> (apply #'+ rgb) 1.6)))
-           (colour (if light "chocolate" "orange")))
+    (let ((colour (plist-get (childframe-wm-palette frame) :accent)))
       (setq cfwm-drag--accent-cache (cons frame colour))
       colour)))
 
@@ -185,8 +179,24 @@ being the bottom however far along the row the pointer happens to be."
                                            :box nil)))
       (ignore-errors (set-face-attribute 'header-line frame
                                          :background accent :foreground "black")))
+    ;; a child frame draws no header line, so nothing would show a name there
     (set-frame-parameter frame 'alpha 0.38)
     frame))
+
+(defun cfwm-drag--preview-label (frame label)
+  "Draw LABEL inside FRAME's preview, in ink that reads on its tint.
+The name goes in the body because a child frame has no header line to put it in,
+and a drag that cannot say what it is carrying makes the user guess."
+  (let* ((buffer (get-buffer-create cfwm-drag--preview-buffer-name))
+         (accent (cfwm-drag--accent (or (frame-parent frame) frame)))
+         (ink (cdr (childframe-wm-palette-chip (list :chips (list accent)) 0)))
+         (columns (max 1 (- (window-body-width (frame-root-window frame)) 2))))
+    (with-current-buffer buffer
+      (let ((inhibit-read-only t))
+        (erase-buffer)
+        (insert (propertize
+                 (format " %s " (truncate-string-to-width label columns nil nil "…"))
+                 'face (list :foreground ink :weight 'bold)))))))
 
 (defun cfwm-drag--preview-show (window side label)
   "Cover the SIDE half of WINDOW with the preview frame, naming LABEL.
@@ -205,11 +215,9 @@ pointer sample is what stalls the window server."
       (setq cfwm-drag--preview-rect rect)
       (set-frame-position cfwm-drag--preview (nth 0 rect) (nth 1 rect))
       (set-frame-size cfwm-drag--preview (nth 2 rect) (nth 3 rect) t))
-    (unless (equal side cfwm-drag--shown)
-      (setq cfwm-drag--shown side)
-      (set-window-parameter (frame-root-window cfwm-drag--preview)
-                            'header-line-format
-                            (propertize (format " %s " label) 'face 'bold)))
+    (unless (equal (list side label) cfwm-drag--shown)
+      (setq cfwm-drag--shown (list side label))
+      (cfwm-drag--preview-label cfwm-drag--preview label))
     (when stale
       (raise-frame cfwm-drag--preview))
     (setq cfwm-drag--touch (float-time))
@@ -455,7 +463,7 @@ precise target and the body is the forgiving one."
         (if (< dy line)
             (let ((hit (cfwm-title--tab-at (cfwm--window-record controller id) dx)))
               (list :tabs controller id (if hit (cdr hit) 99)))
-          (list :content controller id (cfwm-drag--half-at window dx dy)))))))
+          (list :content controller id (cfwm-drag--half-at window dx dy) window))))))
 
 (defun cfwm-drag--tab-split (controller pane tab side)
   "Move TAB out of PANE and show it in a new pane on SIDE of PANE."
@@ -496,11 +504,24 @@ Only a title row has an insertion point; anywhere else the marker goes away."
         (when (frame-live-p frame)
           (cfwm-surface--title-bar frame)))
       (ignore changed))))
-(defun cfwm-drag--tab-loop (start-x start-y)
+(defun cfwm-drag--tab-feedback (target dragged label)
+  "Show where dropping LABEL at TARGET would put it.
+A title row takes an insertion bar, because the drop inserts between chips and a
+half-area tint cannot say which side.  A body takes the same tinted half a pane
+drag shows, because the question there is which half of that pane."
+  (cfwm-drag--tab-pending target)
+  (if (and (eq (car-safe target) :content)
+           (nth 4 target)
+           (not (cfwm-drag--same-pane (nth 2 target) dragged)))
+      (cfwm-drag--preview-show (nth 4 target) (nth 3 target) label)
+    (cfwm-drag--preview-hide)))
+
+(defun cfwm-drag--tab-loop (start-x start-y dragged label)
   "Follow the pointer from START-X START-Y and return (TARGET . MOVED).
-Nothing about the tab is needed while the pointer moves: the drop decides where
-it goes.  MOVED says whether the pointer travelled far enough to mean a drag
-rather than a click, which is how one press can do both."
+DRAGGED is the pane it came from and LABEL names the tab, so the feedback can
+leave that pane alone and name what is being carried.  MOVED says whether the
+pointer travelled far enough to mean a drag rather than a click, which is how
+one press can do both."
   (let ((start (float-time))
         (finished nil)
         (hover nil)
@@ -514,7 +535,7 @@ rather than a click, which is how one press can do both."
           (let ((origin (frame-position frame)))
             (let ((target (cfwm-drag--tab-target (+ (car origin) x) (+ (cdr origin) y))))
               (setq hover target)
-              (cfwm-drag--tab-pending target)
+              (cfwm-drag--tab-feedback target dragged label)
               (when (> (+ (abs (- x start-x)) (abs (- y start-y))) 8)
                 (setq moved t))))))
       (sit-for cfwm-drag--poll-interval)
@@ -540,7 +561,13 @@ rather than a click, which is how one press can do both."
                  (origin (frame-position (window-frame (posn-window start))))
                  (at (posn-x-y start))
                  (result (cfwm-drag--tab-loop (+ (car origin) (car at))
-                                              (+ (cdr origin) (cdr at))))
+                                              (+ (cdr origin) (cdr at))
+                                              pane (or (cfwm--tab-title
+                                        (or (cfwm--window-tab
+                                             (cfwm--window-record controller pane) tab)
+                                            (cfwm--window-active
+                                             (cfwm--window-record controller pane))))
+                                       "tab")))
                  (target (car result))
                  (moved (cdr result)))
             (cond

@@ -251,10 +251,17 @@ hidden to discover.
 | a tab | a pane's content | a new pane opens holding that tab |
 | a tab | empty space | a new pane opens holding that tab |
 
-While a pane is being dragged, a translucent frame previews the target. While a
-tab is being dragged, the insertion marker is the preview: a tab has an order,
-not an area, and two kinds of feedback on screen at once would leave the user
-unable to tell which one the drop will obey.
+While a pane is being dragged, a translucent frame covers the half it would take
+and names what would land there.
+
+A tab shows one of two feedbacks, by where the pointer is: over a title row an
+insertion bar, because a tab has an order and the drop lands between two chips;
+over a body the same translucent half, because the question there is which half.
+One drag never shows both, so the screen never gives two answers.
+
+Measured: dragging `notes.md` onto the right half of the right pane tinted that
+half and labelled it `notes.md`, with the preview rectangle matching the half's
+pixels exactly.
 
 ### Dragging a boundary, per layout
 
