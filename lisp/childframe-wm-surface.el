@@ -712,8 +712,12 @@ record its controller no longer has."
         ('pane
          ;; a pane whose controller has no record of it is exactly the frame a
          ;; reload leaves behind: nothing can close it from inside, and its id
-         ;; will never come back
-         (unless (memq frame live)
+         ;; will never come back.  A frame still being built has neither name
+         ;; yet, so it is not a candidate: the sweep runs from a hook that
+         ;; `make-frame' itself can trigger.
+         (when (and (frame-parameter frame 'cfwm-controller)
+                    (frame-parameter frame 'cfwm-window-id)
+                    (not (memq frame live)))
            (push frame out)))
         ('input (unless (eq frame popup) (push frame out)))
         ('preview (unless (eq frame preview) (push frame out)))))
@@ -781,9 +785,6 @@ dock all move together."
 (defun cfwm-surface--start-tracking ()
   "Watch the selected frame while any window is open."
   (add-hook 'post-command-hook #'cfwm-surface--selection-changed)
-  ;; a reload leaves the previous session's panes on the screen, and a pane
-  ;; nothing owns cannot be closed from inside itself: it has to go from here
-  (cfwm-surface--sweep)
   ;; a pane that is pointed at another buffer needs its row, its keys and its
   ;; edge handles there, and the window tells us the moment it happens
   (add-hook 'window-buffer-change-functions #'cfwm-surface--buffer-changed)
