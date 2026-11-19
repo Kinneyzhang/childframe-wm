@@ -49,6 +49,8 @@
                   (from-controller from-id tab-id to-controller to-id index))
 (declare-function cfwm--controller-tree "childframe-wm" (controller))
 (declare-function cfwm--controller-tree-locked "childframe-wm" (controller))
+(declare-function childframe-wm-resize-to "childframe-wm"
+                  (controller id sides position))
 (declare-function cfwm--controller-layout "childframe-wm" (controller))
 (declare-function cfwm--window-rect "childframe-wm-record" (window))
 (declare-function childframe-wm-retile "childframe-wm" (controller))
@@ -205,7 +207,7 @@ pointer sample is what stalls the window server."
   (let* ((target (window-frame window))
          (parent (or (frame-parent target) target))
          (accent (cfwm-drag--accent parent))
-         (stale (not (and (frame-live-p cfwm-drag--preview)
+         (stale (not (and (cfwm--live-frame-p cfwm-drag--preview)
                           (eq (frame-parent cfwm-drag--preview) parent))))
          (rect (cfwm-drag--half-rect window side)))
     (when stale
@@ -235,7 +237,7 @@ the drag that made it, however that drag ends."
 (defun cfwm-drag--preview-expire ()
   "Remove the preview frame when no drag has refreshed it lately."
   (cond
-   ((not (frame-live-p cfwm-drag--preview))
+   ((not (cfwm--live-frame-p cfwm-drag--preview))
     (when (timerp cfwm-drag--keepalive)
       (cancel-timer cfwm-drag--keepalive)
       (setq cfwm-drag--keepalive nil)))
@@ -248,7 +250,7 @@ the drag that made it, however that drag ends."
   (when (timerp cfwm-drag--keepalive)
     (cancel-timer cfwm-drag--keepalive)
     (setq cfwm-drag--keepalive nil))
-  (when (frame-live-p cfwm-drag--preview)
+  (when (cfwm--live-frame-p cfwm-drag--preview)
     (let ((frame cfwm-drag--preview))
       (setq cfwm-drag--preview nil)
       (ignore-errors (delete-frame frame t))))
@@ -271,7 +273,7 @@ the drag that made it, however that drag ends."
 (defun cfwm-drag--pane-frames ()
   "Return the live pane frames of every controller on this display."
   (seq-filter (lambda (frame)
-                (and (frame-live-p frame)
+                (and (cfwm--live-frame-p frame)
                      (frame-parameter frame 'cfwm-window-id)))
               (frame-list)))
 
@@ -501,7 +503,7 @@ Only a title row has an insertion point; anywhere else the marker goes away."
       ;; marker, not necessarily the one the pointer is over
       (dolist (frame (list (car-safe cfwm-title--pending)
                            (car-safe wanted)))
-        (when (frame-live-p frame)
+        (when (cfwm--live-frame-p frame)
           (cfwm-surface--title-bar frame)))
       (ignore changed))))
 (defun cfwm-drag--tab-feedback (target dragged label)
@@ -584,7 +586,7 @@ one press can do both."
         (when (consp cfwm-title--pending)
           (let ((frame (car cfwm-title--pending)))
             (setq cfwm-title--pending nil)
-            (when (frame-live-p frame)
+            (when (cfwm--live-frame-p frame)
               (cfwm-surface--title-bar frame))))
         (setq cfwm-drag--active nil
               cfwm-drag--shown nil
@@ -601,84 +603,59 @@ knows what the layout can move at that edge."
                   (window-body-height window t))))
     (/ (float step) (max 1 (* 2 pixels)))))
 
-(defun cfwm-drag--screen-position (event)
-  "Return EVENT's pointer position in screen pixels, or nil.
-A drag crosses panes, so the event's window changes under the pointer and its
-own coordinates restart at every crossing: only the frame's position plus the
-event's offset describes one continuous motion."
-  (let* ((start (event-start event))
-         (window (posn-window start))
-         (position (and (windowp window) (posn-x-y start))))
-    (when (and (window-live-p window) position
-               (numberp (car position)) (numberp (cdr position)))
-      (let ((origin (frame-position (window-frame window))))
-        (cons (+ (car origin) (car position))
-              (+ (cdr origin) (cdr position)))))))
-
 (defvar cfwm-drag--trace nil
-  "The last few drag samples: what arrived and what it asked for.
+  "The last drag samples: what the pointer said and what was asked of it.
 A drag that does nothing looks the same from the outside on every platform, so
-the events themselves are kept where a user can show them.")
+the samples are kept where a user can show them.")
 
 (defun cfwm-drag--note (entry)
   "Keep ENTRY in the drag trace, newest first."
   (setq cfwm-drag--trace (cons entry (seq-take cfwm-drag--trace 20))))
 
-(defun cfwm-drag--resize-step (controller id sides from to)
-  "Move the boundaries of SIDES from FROM to TO, both screen pixels."
-  (when (and controller from to)
-    (let* ((horizontal (or (memq 'left sides) (memq 'right sides)))
-           (vertical (or (memq 'top sides) (memq 'bottom sides)))
-           (dx (and horizontal (- (car to) (car from))))
-           (dy (and vertical (- (cdr to) (cdr from))))
-           (side-x (if (memq 'left sides) 'left 'right))
-           (side-y (if (memq 'top sides) 'top 'bottom)))
-      (cfwm-drag--note (list :from from :to to :dx dx :dy dy
-                             :layout (cfwm--controller-layout controller)))
-      (when (and dx (/= dx 0))
-        (childframe-wm-resize-edge controller id side-x dx))
-      (when (and dy (/= dy 0))
-        (childframe-wm-resize-edge controller id side-y dy)))))
+(defun cfwm-drag--pointer-point (position)
+  "Return POSITION, as `mouse-pixel-position' reports it, in screen pixels.
+The window system reports the pointer relative to the frame under it, and a drag
+crosses frames, so each sample has to be moved by that frame's own origin."
+  (let ((frame (car position)))
+    (when (and (framep frame) (cfwm--live-frame-p frame)
+               (numberp (cadr position)) (numberp (cddr position)))
+      (let ((origin (frame-position frame)))
+        (cons (+ (car origin) (cadr position))
+              (+ (cdr origin) (cddr position)))))))
 
-(defun cfwm-drag--resize-loop (window id sides position)
-  "Move the boundary at SIDES of the pane in WINDOW by following the pointer.
-SIDES is one edge or, on a corner, two: a corner moves both boundaries with
-the one pointer, and each is asked of the controller, which knows what its
-layout can move.
-
-The release is a position like any other.  A press and release with no motion
-event in between is the common case on macOS, and dropping its travel would
-make every quick drag do nothing."
+(defun cfwm-drag--resize-loop (window id sides)
+  "Follow the pointer until the button is released, resizing pane ID by SIDES.
+Every sample says where the boundary belongs, not how far it moved: a lost or
+coalesced sample then costs nothing, because the next one places the boundary
+from the pointer again.  The position is read from the pointer rather than from
+motion events, which is what keeps a drag working when the events themselves are
+dropped by the window system."
   (let* ((controller (frame-parameter (window-frame window) 'cfwm-controller))
          (sides (if (listp sides) sides (list sides)))
-         (origin (frame-position (window-frame window)))
-         (last (cons (+ (car origin) (car position))
-                     (+ (cdr origin) (cdr position))))
+         (started (float-time))
          (finished nil))
     (when controller
       (setq cfwm-drag--active t)
       (unwind-protect
-          (track-mouse
-            (while (not finished)
-              (let ((event (read-event)))
-                (cond
-                 ((mouse-movement-p event)
-                  (let ((now (cfwm-drag--screen-position event)))
-                    (when now
-                      (cfwm-drag--resize-step controller id sides last now)
-                      (setq last now))))
-                 ((or (and (consp event)
-                           (memq (car event) '(mouse-1 drag-mouse-1 mouse-2 mouse-3)))
-                      (and (numberp event) (memq event (list 27 7))))
-                  (cfwm-drag--note (list :release (and (consp event) (car event))
-                                         :at (and (consp event)
-                                                  (cfwm-drag--screen-position event))))
-                  ;; a release event still carries where the pointer ended up
-                  (let ((now (and (consp event)
-                                  (cfwm-drag--screen-position event))))
-                    (when now
-                      (cfwm-drag--resize-step controller id sides last now)))
-                  (setq finished t))))))
+          (progn
+            (while (and (not finished)
+                        (< (- (float-time) started) cfwm-drag--timeout))
+              (let ((point (cfwm-drag--pointer-point (mouse-pixel-position))))
+                (when point
+                  (cfwm-drag--note (list :point point :sides sides))
+                  (childframe-wm-resize-to controller id sides point)))
+              (while (and (not finished) (input-pending-p))
+                (let ((event (read-event nil nil 0)))
+                  (cond
+                   ((null event) nil)
+                   ((and (consp event)
+                         (memq (car event) '(mouse-1 drag-mouse-1 mouse-2 mouse-3)))
+                    (cfwm-drag--note (list :release (car event)))
+                    (setq finished t))
+                   ((and (numberp event) (memq event (list 27 7)))
+                    (setq finished t)))))
+              (unless finished
+                (sleep-for 0.02))))
         (setq cfwm-drag--active nil)))))
 
 (defconst cfwm-drag--edge-zone 6
@@ -726,10 +703,9 @@ whether or not the buffer happens to have a character there."
 SIDES is a list: one edge, or two for a corner."
   (interactive "e")
   (let* ((start (event-start event))
-         (window (posn-window start))
-         (position (posn-x-y start)))
-    (when (and (window-live-p window) position (not cfwm-drag--active))
-      (cfwm-drag--resize-loop window id sides position))))
+         (window (posn-window start)))
+    (when (and (window-live-p window) (not cfwm-drag--active))
+      (cfwm-drag--resize-loop window id sides))))
 
 
 ;;;; Bindings

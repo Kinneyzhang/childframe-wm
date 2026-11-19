@@ -84,9 +84,9 @@
 The frame is reused across prompts on purpose: a child frame created and
 destroyed for every prompt is what stalls the window server."
   (let ((parent (or parent (cfwm--top-frame (selected-frame)))))
-    (unless (and (frame-live-p cfwm-input--popup)
+    (unless (and (cfwm--live-frame-p cfwm-input--popup)
                  (eq cfwm-input--parent parent))
-      (when (frame-live-p cfwm-input--popup)
+      (when (cfwm--live-frame-p cfwm-input--popup)
         (ignore-errors (delete-frame cfwm-input--popup t)))
       (setq cfwm-input--popup
             (make-frame (list (cons 'parent-frame parent)
@@ -142,11 +142,11 @@ destroyed for every prompt is what stalls the window server."
 The frame parameter takes a window; a frame there is read as `t' and the prompt
 stays inside the pane instead."
   (let ((frame (cfwm-input-frame parent)))
-    (and (frame-live-p frame) (minibuffer-window frame))))
+    (and (cfwm--live-frame-p frame) (minibuffer-window frame))))
 
 (defun cfwm-input--reveal (&rest _)
   "Bring the input frame up while a prompt is open."
-  (when (frame-live-p cfwm-input--popup)
+  (when (cfwm--live-frame-p cfwm-input--popup)
     (when cfwm-input--parked
       (let ((geometry (cfwm-input--geometry cfwm-input--parent)))
         (set-frame-position cfwm-input--popup (nth 0 geometry) (nth 1 geometry))
@@ -158,7 +158,7 @@ stays inside the pane instead."
 Lowering is not enough: a child frame that sits under the panes still shows its
 bottom edge between them, which reads as a stray coloured line.  It stays alive
 so the next prompt does not pay for a new window."
-  (when (frame-live-p cfwm-input--popup)
+  (when (cfwm--live-frame-p cfwm-input--popup)
     (unless cfwm-input--parked
       (set-frame-position cfwm-input--popup 0 -4000)
       (setq cfwm-input--parked t))))
@@ -177,7 +177,7 @@ so the next prompt does not pay for a new window."
 
 (defun cfwm-input--close ()
   "Delete the shared input frame."
-  (when (frame-live-p cfwm-input--popup)
+  (when (cfwm--live-frame-p cfwm-input--popup)
     (let ((frame cfwm-input--popup))
       (setq cfwm-input--popup nil
             cfwm-input--parent nil)

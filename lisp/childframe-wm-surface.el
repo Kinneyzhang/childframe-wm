@@ -79,7 +79,7 @@ It exists so that the space between panes shows one deliberate surface instead
 of whatever buffer the parent frame happens to display, which is what made a
 seam look like a tear in the layout."
   (let ((frame (cdr (assq parent cfwm-surface--mats))))
-    (unless (frame-live-p frame)
+    (unless (cfwm--live-frame-p frame)
       ;; a reload resets the alist but not the window server, so a double can
       ;; survive it and sit on top of the panes it was meant to sit under
       (dolist (other (frame-list))
@@ -115,7 +115,7 @@ seam look like a tear in the layout."
             (cons (cons parent frame) (assq-delete-all parent cfwm-surface--mats)))
       ;; the panes were created before their desk, so put them back on top
       (dolist (pane (cfwm-surface--frames))
-        (when (and (frame-live-p pane) (eq (frame-parent pane) parent))
+        (when (and (cfwm--live-frame-p pane) (eq (frame-parent pane) parent))
           (ignore-errors (raise-frame pane)))))
     frame))
 
@@ -125,7 +125,7 @@ AREA nil drops the mat: nothing is left for it to sit behind."
   (if (null area)
       (let ((frame (cdr (assq parent cfwm-surface--mats))))
         (setq cfwm-surface--mats (assq-delete-all parent cfwm-surface--mats))
-        (when (frame-live-p frame) (ignore-errors (delete-frame frame t))))
+        (when (cfwm--live-frame-p frame) (ignore-errors (delete-frame frame t))))
     (let ((frame (cfwm-surface--mat-frame parent))
           (rect (list (nth 0 area) (nth 1 area) (nth 2 area) (nth 3 area))))
       (childframe-wm-surface-move frame rect))))
@@ -200,7 +200,7 @@ AREA nil drops the mat: nothing is left for it to sit behind."
 
 (defun childframe-wm-surface-close (frame)
   "Delete FRAME when it is still live."
-  (when (frame-live-p frame)
+  (when (cfwm--live-frame-p frame)
     (cfwm-surface--stop-tracking-if-idle)
     (when (frame-parent frame)
       (select-frame (frame-parent frame)))
@@ -208,7 +208,7 @@ AREA nil drops the mat: nothing is left for it to sit behind."
 
 (defun childframe-wm-surface-move (frame rect)
   "Move FRAME to the position of RECT."
-  (when (frame-live-p frame)
+  (when (cfwm--live-frame-p frame)
     (set-frame-parameter frame 'cfwm-syncing t)
     (unwind-protect
         (progn
@@ -227,13 +227,13 @@ AREA nil drops the mat: nothing is left for it to sit behind."
 
 (defun childframe-wm-surface-hide (frame)
   "Take FRAME off the display without deleting it."
-  (when (frame-live-p frame)
+  (when (cfwm--live-frame-p frame)
     (make-frame-invisible frame)))
 
 (defun childframe-wm-surface-show (frame)
   "Put a hidden FRAME back on the display at the rect its record holds.
 A hidden child frame loses its geometry, so the record is the truth here."
-  (when (frame-live-p frame)
+  (when (cfwm--live-frame-p frame)
     (make-frame-visible frame)
     (let ((controller (frame-parameter frame 'cfwm-controller))
           (id (frame-parameter frame 'cfwm-window-id)))
@@ -244,7 +244,7 @@ A hidden child frame loses its geometry, so the record is the truth here."
 
 (defun childframe-wm-surface-raise (frame)
   "Raise FRAME above its siblings and give it the keyboard when it accepts it."
-  (when (frame-live-p frame)
+  (when (cfwm--live-frame-p frame)
     (raise-frame frame)
     (unless (frame-parameter frame 'no-accept-focus)
       (select-frame-set-input-focus frame))))
@@ -257,7 +257,7 @@ keystroke lands in it, and the title row would flicker between the active and
 the idle palette as focus events come and go.  Being the selected frame is the
 stable answer; a click-through window never becomes selected, which is what it
 should report."
-  (and (frame-live-p frame)
+  (and (cfwm--live-frame-p frame)
        (eq (selected-frame) frame)
        t))
 
@@ -355,15 +355,35 @@ has to travel with the scroll or the pane loses its name and its grip."
     (with-current-buffer buffer
       (max (point-min) (min start (point-max))))))
 
-(defun cfwm-surface--pin-title (window _start)
-  "Keep the tab row of WINDOW on the line the scroll left at the top."
+(defun cfwm-surface--pin-title (window start)
+  "Keep the tab row of WINDOW on START, the line this scroll leaves on top.
+The new start arrives as an argument because the window does not report it yet;
+asking the window here is what let the row scroll out of sight."
   (when (and (window-live-p window)
              (frame-parameter (window-frame window) 'cfwm-window-id))
-    (cfwm-surface--title-bar (window-frame window))))
+    (let ((buffer (window-buffer window)))
+      (with-current-buffer buffer
+        (when (overlayp cfwm-surface--title-overlay)
+          (let ((at (max (point-min) (min start (point-max)))))
+            (move-overlay cfwm-surface--title-overlay at
+                          (min (point-max) (1+ at))
+                          buffer)))))))
+
+(defun cfwm-surface--buffer-shown-p (buffer)
+  "Return non-nil when some pane still shows BUFFER."
+  (cl-some (lambda (frame)
+             (and (cfwm--live-frame-p frame)
+                  (window-live-p (frame-root-window frame))
+                  (eq (window-buffer (frame-root-window frame)) buffer)))
+           (cfwm-surface--frames)))
 
 (defun cfwm-surface--drop-title (buffer)
-  "Remove the tab row this package left in BUFFER, if any."
-  (when (buffer-live-p buffer)
+  "Remove the tab row this package left in BUFFER, unless a pane still shows it.
+Two panes can show one buffer, and the row lives in the buffer rather than in
+the window: removing it for the pane that moved on would take the row of the
+pane that stayed."
+  (when (and (buffer-live-p buffer)
+             (not (cfwm-surface--buffer-shown-p buffer)))
     (with-current-buffer buffer
       (when (overlayp cfwm-surface--title-overlay)
         (delete-overlay cfwm-surface--title-overlay))
@@ -413,8 +433,8 @@ drag."
 A timer may fire after the frame is gone, so a dead frame and a dead root window
 are skipped instead of reaching the window functions."
   (let* ((frame (or frame (selected-frame)))
-         (root (and (frame-live-p frame) (frame-root-window frame))))
-    (when (and (frame-live-p frame) (window-live-p root))
+         (root (and (cfwm--live-frame-p frame) (frame-root-window frame))))
+    (when (and (cfwm--live-frame-p frame) (window-live-p root))
       (cfwm-surface--adopt-buffer frame)
       (let* ((title (or (frame-parameter frame 'cfwm-window)
                         cfwm--default-title))
@@ -427,7 +447,7 @@ are skipped instead of reaching the window functions."
 (defun cfwm-surface--mat-repaint (parent)
   "Repaint the mat of PARENT from its current palette."
   (let ((frame (cdr (assq parent cfwm-surface--mats))))
-    (when (frame-live-p frame)
+    (when (cfwm--live-frame-p frame)
       (let ((colour (cfwm-surface--mat-colour parent)))
         (set-frame-parameter frame 'background-color colour)
         (set-face-background 'default colour frame)))))
@@ -446,10 +466,18 @@ are reopened."
   (dolist (pair cfwm-surface--mats)
     (cfwm-surface--mat-repaint (car pair))))
 
+(defun cfwm-surface--live-p (frame)
+  "Return non-nil when FRAME is a frame that still exists.
+`frame-live-p' is not that question on this port: a frame deleted earlier in the
+same command can still be handed to it, and it signals instead of answering.
+Every sweep over the frames goes through here, so one dead object cannot take a
+command down with it."
+  (and (framep frame) (ignore-errors (cfwm--live-frame-p frame)) t))
+
 (defun cfwm-surface--frames ()
   "Return the live windows of every controller on this display."
   (seq-filter (lambda (frame)
-                (and (frame-live-p frame)
+                (and (cfwm--live-frame-p frame)
                      (frame-parameter frame 'cfwm-window)))
               (frame-list)))
 
@@ -498,7 +526,7 @@ frame is being torn down."
                                            (cfwm-surface--frames))))
     (let ((parent (and controller (cfwm--controller-parent controller))))
       (when (and controller
-                 (frame-live-p parent)
+                 (cfwm--live-frame-p parent)
                  (hash-table-p (cfwm--controller-windows controller)))
         (let ((size (cons (frame-pixel-width parent)
                           (frame-pixel-height parent))))
@@ -663,7 +691,7 @@ lookup per command in a pane."
           (cfwm-surface--pane-mode -1)
           (setq cfwm-surface--controller nil
                 cfwm-surface--pane-id nil)
-          (when (and (frame-live-p frame) (frame-parent frame))
+          (when (and (cfwm--live-frame-p frame) (frame-parent frame))
             (ignore-errors (delete-frame frame t))))))))
 
 (defun cfwm-surface--keep-single-window ()
@@ -674,7 +702,7 @@ cannot see and a title row per window.  It stops at the first pane that is
 whole, so the common case costs one `window-list' per frame."
   (catch 'done
     (dolist (frame (cfwm-surface--frames))
-      (when (and (frame-live-p frame) (cdr (window-list frame)))
+      (when (and (cfwm--live-frame-p frame) (cdr (window-list frame)))
         ;; the frame's root window is a window tree, not a live one, so the
         ;; merge has to start from the selected window of that frame
         (with-selected-frame frame
@@ -736,13 +764,26 @@ taskbar."
   (setq cfwm-surface--controllers
         (seq-filter (lambda (controller)
                       (and (cfwm--controller-p controller)
-                           (frame-live-p (cfwm--controller-parent controller))))
+                           (cfwm--live-frame-p (cfwm--controller-parent controller))))
                     cfwm-surface--controllers))
   (dolist (controller cfwm-surface--controllers)
     (dolist (window (cfwm--controller-window-list controller))
       (let ((frame (cfwm--window-frame window)))
-        (when (and (framep frame) (not (frame-live-p frame)))
+        (when (and (framep frame) (not (cfwm--live-frame-p frame)))
           (childframe-wm-close controller (cfwm--window-id window)))))))
+
+(defun cfwm-surface--sync-rows ()
+  "Repaint every pane whose row does not name the buffer it now shows.
+The command loop is the one place that runs after every change, whatever caused
+it: a `C-x b' inside a pane, a program calling `switch-to-buffer', a tab switch.
+Repainting only on the events that are known to change a buffer left panes whose
+row named the previous buffer until something else forced a redraw."
+  (dolist (frame (cfwm-surface--frames))
+    (let* ((root (and (cfwm--live-frame-p frame) (frame-root-window frame)))
+           (buffer (and (window-live-p root) (window-buffer root))))
+      (when (and buffer (frame-parameter frame 'cfwm-window-id)
+                 (not (eq buffer (frame-parameter frame 'cfwm-pane-buffer))))
+        (cfwm-surface--title-bar frame)))))
 
 (defun cfwm-surface--selection-changed ()
   "Repaint the title rows when the selected frame changed, and raise it.
@@ -751,6 +792,7 @@ Moving between frames of one application does not always reach
 notice that the keyboard moved.  This runs after every command, so it does
 nothing at all until the selected frame is actually a different one."
   (cfwm-surface--sweep)
+  (cfwm-surface--sync-rows)
   (let ((selected (selected-frame)))
     (unless (eq selected cfwm-surface--painted-selection)
       (setq cfwm-surface--painted-selection selected)
@@ -778,9 +820,14 @@ dock all move together."
   (let ((frame (cond ((framep frame-or-window) frame-or-window)
                      ((windowp frame-or-window) (window-frame frame-or-window))
                      ((framep (selected-frame)) (selected-frame)))))
-    (when (and (framep frame) (frame-live-p frame)
+    (when (and (framep frame) (cfwm--live-frame-p frame)
                (frame-parameter frame 'cfwm-window-id))
-      (cfwm-surface--title-bar frame))))
+      ;; the hook runs while the window is still being changed, so the repaint
+      ;; is queued: reading the buffer here would name the one being replaced
+      (run-at-time 0 nil (lambda (frame)
+                           (when (cfwm--live-frame-p frame)
+                             (cfwm-surface--title-bar frame)))
+                   frame))))
 
 (defun cfwm-surface--start-tracking ()
   "Watch the selected frame while any window is open."

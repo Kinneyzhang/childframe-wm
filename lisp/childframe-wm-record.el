@@ -18,6 +18,13 @@
 (defconst cfwm--default-rect '(60 80 640 400))
 (defconst cfwm--default-title "window")
 
+(defun cfwm--live-frame-p (frame)
+  "Return non-nil when FRAME is a frame that still exists.
+`frame-live-p' is not that question on this port: a frame deleted earlier in
+the same command can still be handed to it, and it signals instead of answering.
+Every frame a command did not create itself goes through here."
+  (and (framep frame) (ignore-errors (frame-live-p frame)) t))
+
 (cl-defstruct (cfwm--tab (:constructor cfwm--tab-create))
   "One tab inside a pane: a buffer and where the reading was left."
   id title buffer point mark)
