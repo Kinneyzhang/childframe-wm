@@ -263,7 +263,12 @@ hidden to discover.
 | Grab | Drop on | Result |
 | --- | --- | --- |
 | the grip `≡` (middle of the title row) | half of another pane | that pane splits; the arrangement re-tiles |
-| a column of characters at the pane's left or right | drag | move that vertical boundary |
+Anywhere in a pane answers by position: a border resizes, the grip drags the
+whole pane, a chip switches to or drags that tab, the blank part of the row drags
+the pane too, and the body selects text as usual.  It works the same whatever the
+buffer holds, including a directory listing or a read-only buffer.
+
+| a pane's left or right border | drag | move that vertical boundary |
 | the pane's last line | drag | move that horizontal boundary |
 | one of the four corner cells | drag | move both boundaries at once |
 | the grip `≡` | empty space | nothing, the pane returns |

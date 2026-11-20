@@ -37,7 +37,7 @@
 (declare-function cfwm--tab-buffer "childframe-wm-record" (tab))
 (declare-function cfwm--tab-remove "childframe-wm-record" (window id))
 (declare-function cfwm--tab-show "childframe-wm" (window &optional controller))
-(declare-function cfwm-title--tab-at "childframe-wm-title" (pane x))
+(declare-function cfwm-title--tab-at "childframe-wm-title" (pane x columns))
 (declare-function cfwm--window-frame "childframe-wm-record" (window))
 (declare-function cfwm-surface--title-bar "childframe-wm-surface" (&optional frame))
 (defvar cfwm-title--pending)
@@ -51,6 +51,8 @@
 (declare-function cfwm--controller-tree-locked "childframe-wm" (controller))
 (declare-function childframe-wm-resize-to "childframe-wm"
                   (controller id sides position))
+(declare-function childframe-wm-tab-close "childframe-wm" (controller id tab))
+(declare-function childframe-wm-tab-select "childframe-wm" (controller id tab))
 (declare-function cfwm--controller-layout "childframe-wm" (controller))
 (declare-function cfwm--window-rect "childframe-wm-record" (window))
 (declare-function childframe-wm-retile "childframe-wm" (controller))
@@ -433,17 +435,85 @@ current layout can honour."
 ;;;; Dragging a tab
 
 (defun cfwm-drag--tab-press (event)
-  "Return (CONTROLLER PANE TAB) for the tab EVENT pressed, or nil."
+  "Return (CONTROLLER PANE TAB) for the tab EVENT pressed, or nil.
+The press carries no text properties: the whole pane answers through one
+handler, and what was hit is worked out from the pointer's position."
   (let* ((start (event-start event))
          (window (posn-window start))
-         (string (car (posn-string start)))
-         (index (cdr (posn-string start)))
-         (tab (and (stringp string) (get-text-property index 'cfwm-tab-id string)))
+         (position (posn-x-y start))
          (frame (and (window-live-p window) (window-frame window)))
          (controller (and frame (frame-parameter frame 'cfwm-controller)))
-         (pane (and frame (frame-parameter frame 'cfwm-window-id))))
-    (when (and tab controller pane)
-      (list controller pane tab))))
+         (pane (and frame (frame-parameter frame 'cfwm-window-id)))
+         (record (and controller pane (cfwm--window-record controller pane)))
+         (hit (and record position
+                   (cfwm-title--tab-at record (car position)
+                                       (window-body-width window)))))
+    (when (and hit controller pane)
+      (list controller pane (car hit)))))
+
+(defun cfwm-drag--strip-p (window y)
+  "Return non-nil when Y in WINDOW is on the pane's own strip row."
+  (< y (frame-char-height (window-frame window))))
+
+(defun cfwm-drag--grip-p (window x y)
+  "Return non-nil when (X . Y) in WINDOW is the strip's grip.
+The grip is the first cells of the strip, and the answer comes from the
+pointer rather than from a text property: a read-only buffer, an empty one and a
+full one all have to answer the same way."
+  (let* ((frame (window-frame window))
+         (char (frame-char-width frame)))
+    (and (cfwm-drag--strip-p window y)
+         (< x (* char (string-width (concat cfwm-title--grip " ")))))))
+
+(defun cfwm-drag--strip-tab (window x)
+  "Return the tab id at X on WINDOW's strip row, or nil."
+  (let* ((frame (window-frame window))
+         (controller (frame-parameter frame 'cfwm-controller))
+         (id (frame-parameter frame 'cfwm-window-id))
+         (record (and controller id (cfwm--window-record controller id)))
+         (hit (and record (cfwm-title--tab-at record x
+                                              (window-body-width window)))))
+    (car hit)))
+
+(defun cfwm-drag-tab-at (event controller pane tab)
+  "Drag TAB of PANE, of CONTROLLER, from the press EVENT.
+One press means both click and drag: a press that does not travel selects the
+tab, and one that travels moves it."
+  (interactive "e")
+  (when (and tab controller pane (not cfwm-drag--active))
+    (setq cfwm-drag--active t)
+    (unwind-protect
+        (let* ((start (event-start event))
+               (frame (window-frame (posn-window start)))
+               (origin (frame-position frame))
+               (at (posn-x-y start))
+               (record (cfwm--window-record controller pane))
+               (result (cfwm-drag--tab-loop (+ (car origin) (car at))
+                                            (+ (cdr origin) (cdr at))
+                                            pane
+                                            (or (cfwm--tab-title
+                                                 (or (cfwm--window-tab record tab)
+                                                     (cfwm--window-active record)))
+                                                "tab")))
+               (target (car result))
+               (moved (cdr result)))
+          (cond
+           ((not moved) (childframe-wm-tab-select controller pane tab))
+           ((eq (car-safe target) :tabs)
+            (childframe-wm-tab-move controller pane tab
+                                    (nth 1 target) (nth 2 target) (nth 3 target)))
+           ((eq (car-safe target) :content)
+            (cfwm-drag--tab-split controller pane tab (nth 3 target)))
+           (t nil)))
+      (cfwm-drag--preview-hide)
+      (when (consp cfwm-title--pending)
+        (let ((frame (car cfwm-title--pending)))
+          (setq cfwm-title--pending nil)
+          (when (cfwm--live-frame-p frame)
+            (cfwm-surface--title-bar frame))))
+      (setq cfwm-drag--active nil
+            cfwm-drag--shown nil
+            cfwm-drag--hover nil))))
 
 (defun cfwm-drag--tab-target (x y)
   "Return where a tab dropped at screen pixels X Y would go.
@@ -463,7 +533,11 @@ precise target and the body is the forgiving one."
              (dx (- x (car origin)))
              (line (frame-char-height frame)))
         (if (< dy line)
-            (let ((hit (cfwm-title--tab-at (cfwm--window-record controller id) dx)))
+            (let ((hit (cfwm-title--tab-at (cfwm--window-record controller id) dx
+                                           (window-body-width
+                                            (frame-root-window (cfwm--window-frame
+                                                                (cfwm--window-record
+                                                                 controller id)))))))
               (list :tabs controller id (if hit (cdr hit) 99)))
           (list :content controller id (cfwm-drag--half-at window dx dy) window))))))
 
@@ -553,44 +627,8 @@ one press can do both."
   "Drag the tab EVENT pressed to another pane or another place in its strip."
   (interactive "e")
   (let ((press (cfwm-drag--tab-press event)))
-    (when (and press (not cfwm-drag--active))
-      (setq cfwm-drag--active t)
-      (unwind-protect
-          (let* ((controller (nth 0 press))
-                 (pane (nth 1 press))
-                 (tab (nth 2 press))
-                 (start (event-start event))
-                 (origin (frame-position (window-frame (posn-window start))))
-                 (at (posn-x-y start))
-                 (result (cfwm-drag--tab-loop (+ (car origin) (car at))
-                                              (+ (cdr origin) (cdr at))
-                                              pane (or (cfwm--tab-title
-                                        (or (cfwm--window-tab
-                                             (cfwm--window-record controller pane) tab)
-                                            (cfwm--window-active
-                                             (cfwm--window-record controller pane))))
-                                       "tab")))
-                 (target (car result))
-                 (moved (cdr result)))
-            (cond
-             ;; a press that did not travel is a click: switch to that tab
-             ((not moved) (childframe-wm-tab-select controller pane tab))
-             ((eq (car-safe target) :tabs)
-              (childframe-wm-tab-move controller pane tab
-                                      (nth 1 target) (nth 2 target) (nth 3 target)))
-             ((eq (car-safe target) :content)
-              (cfwm-drag--tab-split controller pane tab (nth 3 target)))
-             (t nil)))
-        (cfwm-drag--preview-hide)
-        ;; the marker belongs to the drag, not to the pane
-        (when (consp cfwm-title--pending)
-          (let ((frame (car cfwm-title--pending)))
-            (setq cfwm-title--pending nil)
-            (when (cfwm--live-frame-p frame)
-              (cfwm-surface--title-bar frame))))
-        (setq cfwm-drag--active nil
-              cfwm-drag--shown nil
-              cfwm-drag--hover nil)))))
+    (when press
+      (cfwm-drag-tab-at event (nth 0 press) (nth 1 press) (nth 2 press)))))
 
 ;;;; Resize
 
@@ -682,21 +720,37 @@ the border empty."
                         (when (>= y (- height zone 1)) 'bottom)))))))
 
 (defun cfwm-drag--press (event)
-  "Start a resize when EVENT presses a pane's border, otherwise set point.
-One press handler for the whole pane, so every pixel of every border answers
-whether or not the buffer happens to have a character there."
+  "Answer a press inside a pane, deciding by position what was hit.
+A border starts a resize, the strip's grip or its blank part drags the pane, a
+tab selects or drags that tab, and anywhere else is an ordinary press.  One
+handler for the whole pane means every pixel of it answers, whatever the buffer
+contains and whether or not it is read-only."
   (interactive "e")
   (let* ((start (event-start event))
          (window (posn-window start))
+         (position (posn-x-y start))
          (frame (and (window-live-p window) (window-frame window)))
+         (controller (and frame (frame-parameter frame 'cfwm-controller)))
          (id (and frame (frame-parameter frame 'cfwm-window-id)))
          (sides (and id (cfwm-drag--border-sides start))))
-    (if sides
-        (cfwm-drag-resize event id sides)
-      ;; anywhere else the press is the ordinary one, selection included: a
-      ;; handler that only set point would make selecting text by dragging
-      ;; impossible inside a pane
-      (mouse-drag-region event))))
+    (cond
+     (sides (cfwm-drag-resize event id sides))
+     ((and controller id position
+           (eq (event-basic-type event) 'mouse-2)
+           (cfwm-title--tab-at (cfwm--window-record controller id) (car position)
+                               (window-body-width window)))
+      (childframe-wm-tab-close controller id
+                               (car (cfwm-title--tab-at
+                                     (cfwm--window-record controller id)
+                                     (car position)
+                                     (window-body-width window)))))
+     ((and controller id position (cfwm-drag--strip-p window (cdr position)))
+      (let ((tab (and (not (cfwm-drag--grip-p window (car position) (cdr position)))
+                      (cfwm-drag--strip-tab window (car position)))))
+        (if tab
+            (cfwm-drag-tab-at event controller id tab)
+          (cfwm-drag-pane event))))
+     (t (mouse-drag-region event)))))
 
 (defun cfwm-drag-resize (event id sides)
   "Move the boundary at SIDES of the pane EVENT pressed.
@@ -710,93 +764,18 @@ SIDES is a list: one edge, or two for a corner."
 
 ;;;; Bindings
 
-(defun cfwm-drag-bind-grip (buffer)
-  "Give BUFFER's first line the handle that starts a pane drag.
-A header line belongs to the window system, and whether a press there reaches
-Elisp depends on the port; the first line of the pane is plain buffer text, so
-it starts the same drag wherever a press can be trusted."
+(defun cfwm-drag-bind-pane (buffer)
+  "Let BUFFER answer a press anywhere in the pane it fills.
+The pane is one window showing one buffer, so one binding is enough: the handler
+works out from the pointer whether the press was on a border, the grip, a tab or
+the body.  Nothing is written into the buffer, which matters because a pane can
+show a read-only or a generated one."
   (when (buffer-live-p buffer)
     (with-current-buffer buffer
-      ;; a pane can show a buffer that is read-only, a directory listing for
-      ;; one; text properties are not content, but writing them still asks the
-      ;; buffer first
-      (let ((inhibit-read-only t))
-        (save-excursion
-        (goto-char (point-min))
-        (let* ((beg (point))
-               (end (line-end-position))
-               (map (make-sparse-keymap))
-               ;; the first and last cell of the row belong to the resize
-               ;; handles: a grip that covered them would take the corner drag
-               (from (min end (1+ beg)))
-               (to (max from (1- end))))
-          (define-key map [down-mouse-1] #'cfwm-drag-pane)
-          (when (< from to)
-            (put-text-property from to 'local-map map)
-            (put-text-property from to 'help-echo
-                               "拖这一行，把窗格放到别的窗格的一半"))))))))
-
-(defun cfwm-drag-bind-edges (buffer id)
-  "Give BUFFER's edges the handles that move the boundary beside pane ID.
-The first and last cell of every line take the split to the left or right, the
-corner cells take two boundaries at once, and the last line is the bottom edge.
-The grip keeps the middle of the first line, so pressing the row moves the pane
-while pressing its ends resizes it."
-  (when (buffer-live-p buffer)
-    (with-current-buffer buffer
-      ;; read-only buffers show up here too, and text properties are not
-      ;; content: a directory listing must still answer the pane's handles
-      (let ((inhibit-read-only t))
-      ;; the borders answer by pixel distance: the per-character handles only
-      ;; cover the cells the text happens to reach
       (let ((map (copy-keymap (or (current-local-map) (make-sparse-keymap)))))
         (define-key map [down-mouse-1] #'cfwm-drag--press)
-        (use-local-map map))
-      (let ((maps (make-hash-table :test #'equal)))
-        (cl-labels ((map-for (sides)
-                             (or (gethash sides maps)
-                                 (puthash sides
-                                          (let ((m (make-sparse-keymap)))
-                                            (define-key m [down-mouse-1]
-                                                        (lambda (event)
-                                                          (interactive "e")
-                                                          (cfwm-drag-resize
-                                                           event id sides)))
-                                            m)
-                                          maps)))
-                    (mark (beg end sides)
-                          (when (< beg end)
-                            (let ((m (map-for sides)))
-                              (put-text-property beg end 'local-map m)
-                              (put-text-property beg end 'pointer 'hand)
-                              (put-text-property beg end 'help-echo
-                                                 (if (cdr sides)
-                                                     "拖动这个角，同时移动两条边界"
-                                                   "拖动这条边，移动这里的分屏边界"))))))
-          (save-excursion
-            ;; the per-line edges go on first and the corners last: a corner is
-            ;; one cell of a row that also has an edge, and the more specific
-            ;; handle is the one the pointer must find
-            (goto-char (point-min))
-            (while (not (eobp))
-              (let ((beg (point))
-                    (end (line-end-position)))
-                (when (< (1+ beg) end)
-                  (mark beg (1+ beg) '(left))
-                  (mark (1- end) end '(right)))
-                (forward-line 1)))
-            (goto-char (point-min))
-            (let ((first-end (line-end-position)))
-              (mark (point-min) (min (1+ (point-min)) first-end) '(top left))
-              (mark (max (point-min) (1- first-end)) first-end '(top right)))
-            (goto-char (point-max))
-            (skip-chars-backward "\n")
-            (let* ((last-end (point))
-                   (last-beg (progn (goto-char last-end) (line-beginning-position))))
-              (when (> last-end last-beg)
-                (mark last-beg last-end '(bottom))
-                (mark (max last-beg (1- last-end)) last-end '(bottom right))
-                (mark last-beg (min last-end (1+ last-beg)) '(bottom left)))))))))))
+        (use-local-map map)))))
+
 
 (provide 'childframe-wm-drag)
 ;;; childframe-wm-drag.el ends here

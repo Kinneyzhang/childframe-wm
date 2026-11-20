@@ -691,8 +691,6 @@ Return WORKSPACE.  Signals `childframe-wm-error' for an unknown workspace."
   (delq nil (mapcar (lambda (id) (gethash id (cfwm--controller-windows controller)))
                     (cfwm--controller-stack controller))))
 
-(declare-function cfwm-drag-bind-edges "childframe-wm-drag" (buffer id))
-(declare-function cfwm-drag-bind-grip "childframe-wm-drag" (buffer))
 (declare-function cfwm-surface--hide-mode-line "childframe-wm-surface" (buffer))
 (declare-function cfwm-surface--pane-mode "childframe-wm-surface" (&optional arg))
 (declare-function cfwm-surface--sweep "childframe-wm-surface" ())
@@ -712,8 +710,7 @@ keys are a property of the buffer rather than of the frame."
       (setq cfwm-surface--controller controller
             cfwm-surface--pane-id id)
       (cfwm-surface--pane-mode 1))
-    (cfwm-drag-bind-edges buffer id)
-    (cfwm-drag-bind-grip buffer)))
+    (cfwm-drag-bind-pane buffer)))
 
 (defun cfwm--tab-show (window &optional controller)
   "Show the active tab of WINDOW, or the first one that still has a buffer.

@@ -180,13 +180,11 @@ AREA nil drops the mat: nothing is left for it to sit behind."
     ;; mounts itself in one, and the grip, the tab strip and the pane keys work
     ;; there exactly as they do over plain text
     (with-current-buffer (window-buffer (frame-root-window frame))
-      (let ((buffer (window-buffer (frame-root-window frame)))
-            (id (frame-parameter frame 'cfwm-window-id)))
+      (let ((buffer (window-buffer (frame-root-window frame))))
         (cfwm-surface--hide-mode-line buffer)
         (setq cfwm-surface--controller (frame-parameter frame 'cfwm-controller)
               cfwm-surface--pane-id (frame-parameter frame 'cfwm-window-id))
-        (cfwm-drag-bind-edges buffer id)
-        (cfwm-drag-bind-grip buffer)
+        (cfwm-drag-bind-pane buffer)
         (cfwm-surface--pane-mode 1)))
     ;; Focus first: the title row paints its controls from the focus state.
     ;; `select-frame' alone leaves the window system's keyboard where it was,

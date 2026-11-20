@@ -102,64 +102,30 @@ colour as the text underneath look like text rather than controls."
 A single-tab pane has almost no blank space beside its tab, so the two drags the
 row has to offer need a piece of the row that belongs to neither of them.")
 
-(defun cfwm-title--tab-at (pane x)
+(defun cfwm-title--tab-at (pane x columns)
   "Return (TAB-ID . INDEX) for the tab at pixel X in PANE's title row.
 PANE is the window record, not an Emacs window: the row is drawn from the
-record's tabs and measured in the pane's own frame.  INDEX counts from zero
-among the tabs that are actually drawn, so a drop can ask where between them the
-pointer is.  Returns nil on the grip or on the blank part of the row, which is
-where a pane drag starts instead."
+record's tabs and measured in the pane's own frame.  COLUMNS is the row's width,
+which sets how wide a chip may be: the hit test has to cut the names exactly the
+way the drawing did, or a press lands on the neighbour.  INDEX counts from zero
+among the tabs that are actually drawn.  Returns nil on the grip or on the blank
+part of the row, which is where a pane drag starts instead."
   (let* ((tabs (cfwm--window-tabs pane))
          (frame (cfwm--window-frame pane))
          (char (if (framep frame) (frame-char-width frame) (frame-char-width)))
+         (columns (max 1 (1- (or columns 80))))
+         (cap (max 6 (min cfwm-title--tab-width (/ columns 3))))
          (cursor (* char (string-width (concat cfwm-title--grip " "))))
          (found nil))
     (cl-loop for tab in tabs
              for index from 0
-             for label = (cfwm-title--tab-label tab)
+             for label = (cfwm-title--tab-label tab nil cap)
              for width = (* char (string-width label))
              when (and (<= cursor x) (< x (+ cursor width)))
              do (setq found (cons (cfwm--tab-id tab) index))
              while (not found)
              do (setq cursor (+ cursor width)))
     found))
-
-(defvar cfwm-title--tab-map
-  (let ((map (make-sparse-keymap)))
-    (define-key map [down-mouse-1] #'cfwm-drag-tab)
-    (define-key map [mouse-2] #'cfwm-title--tab-close)
-    map)
-  "Key map that turns a press on a tab into a switch to that tab.")
-
-(defun cfwm-title--tab-press (event)
-  "Switch to the tab EVENT pressed.
-The tab under the pointer is read from the text property the row was built
-with, so the hit test and the drawing cannot disagree."
-  (interactive "e")
-  (let* ((start (event-start event))
-         (window (posn-window start))
-         (string (car (posn-string start)))
-         (index (cdr (posn-string start)))
-         (id (and (stringp string) (get-text-property index 'cfwm-tab-id string)))
-         (frame (and (window-live-p window) (window-frame window)))
-         (controller (and frame (frame-parameter frame 'cfwm-controller)))
-         (pane (and frame (frame-parameter frame 'cfwm-window-id))))
-    (when (and id controller pane)
-      (childframe-wm-tab-select controller pane id))))
-
-(defun cfwm-title--tab-close (event)
-  "Close the tab EVENT pressed, the way a middle click closes a browser tab."
-  (interactive "e")
-  (let* ((start (event-start event))
-         (window (posn-window start))
-         (string (car (posn-string start)))
-         (index (cdr (posn-string start)))
-         (id (and (stringp string) (get-text-property index 'cfwm-tab-id string)))
-         (frame (and (window-live-p window) (window-frame window)))
-         (controller (and frame (frame-parameter frame 'cfwm-controller)))
-         (pane (and frame (frame-parameter frame 'cfwm-window-id))))
-    (when (and id controller pane)
-      (childframe-wm-tab-close controller pane id))))
 
 (defvar cfwm-title--pending nil
   "Where a dragged tab would be inserted, as (FRAME . INDEX).
@@ -199,7 +165,6 @@ the row, so a long file name cannot push its neighbours out of sight."
                             :foreground (cdr block)
                             :weight 'bold)
                 'cfwm-tab-id (cfwm--tab-id tab)
-                'local-map cfwm-title--tab-map
                 'help-echo "点一下切到这个标签；中键关掉它")))
 
 (defun cfwm-title--idle (label frame)
@@ -213,7 +178,6 @@ palette's muted ink so it stays readable on the title strip in either theme."
                 'face (list :background (cfwm-title--dim colour frame)
                             :foreground (plist-get palette :ink-muted))
                 'cfwm-tab-id (get-text-property 0 'cfwm-tab-id label)
-                'local-map cfwm-title--tab-map
                 'help-echo "点一下切到这个标签；中键关掉它")))
 
 (defun cfwm-title-string (window columns &optional focus frame)
@@ -277,8 +241,7 @@ line whose last cell is filled wraps, which puts a blank row under every title."
                              (propertize "▏" 'face (list :background
                                                          (cfwm-title--bar frame)
                                                          :foreground "gray70")))))
-      (cfwm-title--grabbable
-       ;; the row face is *appended*, not written over: a single `propertize'
+      ;; the row face is *appended*, not written over: a single `propertize'
        ;; across the whole row would replace the chips' own faces and the tabs
        ;; would come out as plain text on the strip.  Appending keeps the chip
        ;; as the more specific face and still paints the padding and the
@@ -303,32 +266,7 @@ line whose last cell is filled wraps, which puts a blank row under every title."
                                                      (plist-get palette :ink-muted))
                                        :extend t)
                                  t text)
-         text)))))
-
-(defvar cfwm-title--drag-map
-  (let ((map (make-sparse-keymap)))
-    ;; A press on a header line arrives as [header-line down-mouse-1]; the bare
-    ;; event is what a buffer delivers, and a title row can be shown in either.
-    (define-key map [header-line down-mouse-1] #'cfwm-drag-pane)
-    (define-key map [mode-line down-mouse-1] #'cfwm-drag-pane)
-    (define-key map [down-mouse-1] #'cfwm-drag-pane)
-    (define-key map [header-line mouse-1] #'cfwm-drag-pane)
-    map)
-  "Keymap that starts a pane drag from the title row.")
-
-(defun cfwm-title--grabbable (title)
-  "Return TITLE row as text that starts a pane drag when pressed.
-The map covers the whole row: a header line reads the `keymap' property and a
-buffer reads `local-map', so both are set and the drag starts wherever on the
-row the pointer lands, not only on the words."
-  (let ((map cfwm-title--drag-map)
-        (end (length title)))
-    (add-text-properties 0 end
-                         (list 'help-echo "拖动标题，把这个窗格放到别的窗格的一半"
-                               'keymap map
-                               'local-map map)
-                         title)
-    title))
+         text))))
 
 (provide 'childframe-wm-title)
 ;;; childframe-wm-title.el ends here
