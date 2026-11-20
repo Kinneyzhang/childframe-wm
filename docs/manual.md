@@ -279,6 +279,11 @@ buffer holds, including a directory listing or a read-only buffer.
 While a pane is being dragged, a translucent frame covers the half it would take
 and names what would land there.
 
+A pane with a single tab drags the pane when you drag that tab: there is no second
+tab to reorder, and carrying the only tab away can only mean carrying the pane.
+With two or more tabs a tab drag moves that tab, and dropping it on a body opens a
+new pane for it.
+
 A tab shows one of two feedbacks, by where the pointer is: over a title row an
 insertion bar, because a tab has an order and the drop lands between two chips;
 over a body the same translucent half, because the question there is which half.

@@ -682,16 +682,22 @@ dropped by the window system."
                 (when point
                   (cfwm-drag--note (list :point point :sides sides))
                   (childframe-wm-resize-to controller id sides point)))
-              (while (and (not finished) (input-pending-p))
-                (let ((event (read-event nil nil 0)))
-                  (cond
-                   ((null event) nil)
-                   ((and (consp event)
-                         (memq (car event) '(mouse-1 drag-mouse-1 mouse-2 mouse-3)))
-                    (cfwm-drag--note (list :release (car event)))
-                    (setq finished t))
-                   ((and (numberp event) (memq event (list 27 7)))
-                    (setq finished t)))))
+              ;; reading with no wait can come back empty while something is
+              ;; still queued, and an unbounded loop around that is what pins
+              ;; Emacs at full CPU: a few events per sample is plenty, and an
+              ;; empty read ends the drain for this sample
+              (let ((drained 0))
+                (while (and (not finished) (input-pending-p) (< drained 20))
+                  (setq drained (1+ drained))
+                  (let ((event (read-event nil nil 0)))
+                    (cond
+                     ((null event) (setq drained 20))
+                     ((and (consp event)
+                           (memq (car event) '(mouse-1 drag-mouse-1 mouse-2 mouse-3)))
+                      (cfwm-drag--note (list :release (car event)))
+                      (setq finished t))
+                     ((and (numberp event) (memq event (list 27 7)))
+                      (setq finished t))))))
               (unless finished
                 (sleep-for 0.02))))
         (setq cfwm-drag--active nil)))))
@@ -719,12 +725,29 @@ the border empty."
                         (when (<= y zone) 'top)
                         (when (>= y (- height zone 1)) 'bottom)))))))
 
+(defun cfwm-drag--press-intent (sides strip grip tab tabs)
+  "Return what a press means, from what lies under it.
+SIDES are the borders it touched, STRIP and GRIP say whether it landed on the
+pane's row and its handle, TAB is the chip under it and TABS how many chips the
+pane has.  The answer is `resize', `pane', `tab' or `body'.
+
+A pane with one chip answers `pane' there: carrying the only tab of a pane to
+another pane cannot mean `open this buffer somewhere else', because to the user
+it is the same gesture as carrying the pane.  Opening a duplicate is what made a
+drag look like a copy."
+  (cond
+   (sides 'resize)
+   ((not strip) 'body)
+   (grip 'pane)
+   ((and tab (> (or tabs 1) 1)) 'tab)
+   (t 'pane)))
+
 (defun cfwm-drag--press (event)
   "Answer a press inside a pane, deciding by position what was hit.
-A border starts a resize, the strip's grip or its blank part drags the pane, a
-tab selects or drags that tab, and anywhere else is an ordinary press.  One
-handler for the whole pane means every pixel of it answers, whatever the buffer
-contains and whether or not it is read-only."
+A border starts a resize, the strip drags the pane, a chip in a pane with
+several tabs selects or drags that tab, and anywhere else is an ordinary press.
+One handler for the whole pane means every pixel of it answers, whatever the
+buffer contains and whether or not it is read-only."
   (interactive "e")
   (let* ((start (event-start event))
          (window (posn-window start))
@@ -732,25 +755,21 @@ contains and whether or not it is read-only."
          (frame (and (window-live-p window) (window-frame window)))
          (controller (and frame (frame-parameter frame 'cfwm-controller)))
          (id (and frame (frame-parameter frame 'cfwm-window-id)))
-         (sides (and id (cfwm-drag--border-sides start))))
-    (cond
-     (sides (cfwm-drag-resize event id sides))
-     ((and controller id position
-           (eq (event-basic-type event) 'mouse-2)
-           (cfwm-title--tab-at (cfwm--window-record controller id) (car position)
-                               (window-body-width window)))
-      (childframe-wm-tab-close controller id
-                               (car (cfwm-title--tab-at
-                                     (cfwm--window-record controller id)
-                                     (car position)
-                                     (window-body-width window)))))
-     ((and controller id position (cfwm-drag--strip-p window (cdr position)))
-      (let ((tab (and (not (cfwm-drag--grip-p window (car position) (cdr position)))
-                      (cfwm-drag--strip-tab window (car position)))))
-        (if tab
-            (cfwm-drag-tab-at event controller id tab)
-          (cfwm-drag-pane event))))
-     (t (mouse-drag-region event)))))
+         (record (and controller id (cfwm--window-record controller id)))
+         (sides (and id (cfwm-drag--border-sides start)))
+         (strip (and position (cfwm-drag--strip-p window (cdr position))))
+         (grip (and position (cfwm-drag--grip-p window (car position) (cdr position))))
+         (tab (and record position (not grip)
+                   (cfwm-drag--strip-tab window (car position))))
+         (tabs (and record (length (cfwm--window-tabs record))))
+         (intent (cfwm-drag--press-intent sides strip grip tab tabs)))
+    (pcase intent
+      ('resize (cfwm-drag-resize event id sides))
+      ('tab (if (eq (event-basic-type event) 'mouse-2)
+                (childframe-wm-tab-close controller id tab)
+              (cfwm-drag-tab-at event controller id tab)))
+      ('pane (cfwm-drag-pane event))
+      (_ (mouse-drag-region event)))))
 
 (defun cfwm-drag-resize (event id sides)
   "Move the boundary at SIDES of the pane EVENT pressed.
