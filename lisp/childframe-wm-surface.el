@@ -426,21 +426,31 @@ drag."
                        (eq cfwm-surface--controller controller)))
           (cfwm--pane-buffer-setup buffer controller id))))))
 
+(defvar cfwm-surface--drawing nil
+  "Non-nil while a row is being drawn.
+Drawing a row can change what a window shows, which announces itself as another
+reason to draw a row.  Without this a repaint could ask for itself and Emacs
+would sit at full CPU instead of showing anything.")
+
 (defun cfwm-surface--title-bar (&optional frame)
-  "Rebuild FRAME's header line from its title and width.
+  "Rebuild FRAME's row from its tabs and width.
 A timer may fire after the frame is gone, so a dead frame and a dead root window
-are skipped instead of reaching the window functions."
-  (let* ((frame (or frame (selected-frame)))
-         (root (and (cfwm--live-frame-p frame) (frame-root-window frame))))
-    (when (and (cfwm--live-frame-p frame) (window-live-p root))
-      (cfwm-surface--adopt-buffer frame)
-      (let* ((title (or (frame-parameter frame 'cfwm-window)
-                        cfwm--default-title))
-             (style (cfwm-title-system childframe-wm-title-style))
-             (focus (cfwm-surface--focused-p frame)))
-        (set-frame-parameter frame 'cfwm-drawn-focus focus)
-        (set-window-parameter root 'header-line-format nil)
-        (cfwm-surface--show-title frame root title style focus)))))
+are skipped instead of reaching the window functions.  Drawing can change what a
+window shows, which announces itself as another reason to draw; the guard makes
+that second request a no-op instead of a loop that pins Emacs at full CPU."
+  (unless cfwm-surface--drawing
+    (let* ((frame (or frame (selected-frame)))
+           (root (and (cfwm--live-frame-p frame) (frame-root-window frame)))
+           (cfwm-surface--drawing t))
+      (when (and (cfwm--live-frame-p frame) (window-live-p root))
+        (cfwm-surface--adopt-buffer frame)
+        (let* ((title (or (frame-parameter frame 'cfwm-window)
+                          cfwm--default-title))
+               (style (cfwm-title-system childframe-wm-title-style))
+               (focus (cfwm-surface--focused-p frame)))
+          (set-frame-parameter frame 'cfwm-drawn-focus focus)
+          (set-window-parameter root 'header-line-format nil)
+          (cfwm-surface--show-title frame root title style focus))))))
 
 (defun cfwm-surface--mat-repaint (parent)
   "Repaint the mat of PARENT from its current palette."
