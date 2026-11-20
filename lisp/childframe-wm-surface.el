@@ -42,6 +42,8 @@
 (declare-function childframe-wm-close "childframe-wm" (controller id))
 (declare-function cfwm--window-record "childframe-wm" (controller id))
 (declare-function childframe-wm-retile "childframe-wm" (controller))
+(declare-function cfwm--controller-tile-weights "childframe-wm" (controller))
+(declare-function cfwm--tile-area "childframe-wm" (controller))
 (declare-function cfwm--controller-windows "childframe-wm" (controller))
 (declare-function cfwm--controller-parent "childframe-wm" (controller))
 (declare-function cfwm--controller-p "childframe-wm" (object))
@@ -506,8 +508,14 @@ pointer, then settles back once, instead of fighting every motion event."
            (window (and controller id (cfwm--window-record controller id))))
       (when (and window
                  (eq (cfwm--controller-layout controller) 'tile)
-                 (not (equal (cfwm-surface--frame-rect frame)
-                             (cfwm--window-rect window))))
+                 (or (not (equal (cfwm-surface--frame-rect frame)
+                                 (cfwm--window-rect window)))
+                     ;; the panes cover an area that changed under them: a dock
+                     ;; line appeared, the frame was resized, or a sibling pane
+                     ;; moved the seam they were placed against
+                     (let ((shape (cfwm--controller-tile-weights controller)))
+                       (not (equal (plist-get shape :area)
+                                   (cfwm--tile-area controller))))))
         (childframe-wm-retile controller)))))
 
 (defun cfwm-surface--schedule-snap (&rest _)

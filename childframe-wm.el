@@ -1448,15 +1448,57 @@ every seam.  The gaps land on the mat, never on the frame behind the panes."
                (max 1 (- h yt yb)))))
      cells)))
 
+(defun cfwm--seam-inset ()
+  "Return (LO . HI): the pixels a pane gives up on each side of an inner seam.
+Both halves are computed from one number so an odd gap stays odd, the same rule
+`cfwm--inset' paints with."
+  (let* ((inner (max 0 (- childframe-wm-tile-gap 2)))
+         (lo (/ inner 2)))
+    (cons lo (- inner lo))))
+
+(defun cfwm--seam-of-edge (edge painted)
+  "Return the seam PAINTED, a visible edge at EDGE, really is.
+A pane stops short of the seam it shares, so the visible edge and the boundary
+the layout stores are a few pixels apart.  A drag reports what the user sees, so
+the seam is derived from it: without this every drag would shift the boundary by
+that half gutter the moment it started."
+  (let ((inset (cfwm--seam-inset)))
+    (pcase edge
+      ((or 'right 'bottom) (+ painted (cdr inset)))
+      (_ (- painted (car inset))))))
+
+(defun cfwm--painted-of-edge (edge seam)
+  "Return the visible edge at EDGE for SEAM, the inverse of `cfwm--seam-of-edge'."
+  (let ((inset (cfwm--seam-inset)))
+    (pcase edge
+      ((or 'right 'bottom) (- seam (cdr inset)))
+      (_ (+ seam (car inset))))))
+
+(defun cfwm--painted-position (controller id edge)
+  "Return where EDGE of pane ID is drawn, in screen pixels.
+A tiled pane stops short of the boundary it shares; a pane in another layout
+owns its own rectangle, so there the drawn edge is the stored one.  The keyboard
+steps from what the user can see, so the layouts are told apart here rather than
+in `childframe-wm-resize-to', which speaks seams."
+  (if (eq (cfwm--controller-layout controller) 'tile)
+      (cfwm--painted-of-edge edge (cfwm--seam-position controller id edge))
+    (cfwm--boundary-position
+     (cfwm--window-rect (cfwm--window-record controller id)) edge)))
+
 (defun cfwm--tile-rects (controller windows)
   "Return (ID . RECT) for WINDOWS of CONTROLLER under its layout.
 The rectangles tile the area with no space between them: every pane paints
 `childframe-wm-tile-gap' of its own surface along its edges, so the gutter is
 drawn rather than left open."
   (let* ((area (cfwm--tile-area controller))
-         (cells (cfwm--inset
-                 (cfwm--tile-cells controller area (length windows))
-                 area)))
+         ;; the shape is stored as it is used: the arrangement then knows which
+         ;; area it describes, and a later command can tell that the frame grew
+         ;; or a dock appeared under it instead of leaving the panes a few pixels
+         ;; where they were
+         (shape (cfwm--tile-shape controller (length windows)))
+         (cells (progn
+                  (setf (cfwm--controller-tile-weights controller) shape)
+                  (cfwm--inset (cfwm--cells-from-shape shape) area))))
     (cl-loop for window in windows
              for cell in cells
              collect (cons (cfwm--window-id window) cell))))
@@ -1666,7 +1708,8 @@ because the next one states the position again."
       (let ((seam (cfwm--tile-seam controller id side)))
         (when seam
           (cfwm--tile-set-boundary shape (nth 0 seam) (nth 1 seam)
-                                   (if (eq (nth 0 seam) 'x) x y)))))
+                                   (cfwm--seam-of-edge side
+                                                       (if (eq (nth 0 seam) 'x) x y))))))
     ;; a sample that asks for the boundary it already has must not repaint: the
     ;; window server is the expensive part of a drag, and a slow sample would
     ;; otherwise queue another, and another
@@ -1792,7 +1835,9 @@ reach and is handed to `childframe-wm-resize-to': one path decides every layout.
 Returns the rect the pane ends with."
   (let* ((window (cfwm--window-record controller id))
          (rect (and window (cfwm--window-rect window)))
-         (current (and rect (cfwm--seam-position controller id edge)))
+         ;; the keyboard steps from the visible edge, the same place the pointer
+         ;; reports, so both paths move the boundary by the pixels asked for
+         (current (and rect (cfwm--painted-position controller id edge)))
          (axis (cfwm--axis-of edge)))
     (unless window
       (signal 'childframe-wm-error (list "unknown window" id)))
