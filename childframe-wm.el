@@ -1362,11 +1362,13 @@ the minimum size, so the arrangement still fills the area after the move."
                    (+ origin total))
                   minimum)))
     (when (and (>= index 0) (< index (length positions)) (<= low high))
-      (setf (nth index positions) (max low (min high (round coordinate))))
-      (if (eq axis 'x)
-          (setf (plist-get shape :x) positions)
-        (setf (plist-get shape :y)
-              (cons positions (cdr (plist-get shape :y))))))
+      (let ((value (max low (min high (round coordinate)))))
+        (unless (equal value (nth index positions))
+          (setf (nth index positions) value)
+          (if (eq axis 'x)
+              (setf (plist-get shape :x) positions)
+            (setf (plist-get shape :y)
+                  (cons positions (cdr (plist-get shape :y))))))))
     shape))
 
 (defun cfwm--tile-seam (controller id edge)
@@ -1655,17 +1657,22 @@ minimum size keeps the pointer from folding the rectangle over itself."
 Each boundary is set to where the pointer is, so a drag lands exactly there and
 the panes either side trade the space; a dropped pointer sample costs nothing,
 because the next one states the position again."
-  (let ((shape (cfwm--tile-shape controller
-                                 (length (cfwm--visible-windows controller))))
-        (x (car position))
-        (y (cdr position)))
+  (let* ((windows (cfwm--visible-windows controller))
+         (shape (cfwm--tile-shape controller (length windows)))
+         (before (copy-sequence shape))
+         (x (car position))
+         (y (cdr position)))
     (dolist (side sides)
       (let ((seam (cfwm--tile-seam controller id side)))
         (when seam
           (cfwm--tile-set-boundary shape (nth 0 seam) (nth 1 seam)
                                    (if (eq (nth 0 seam) 'x) x y)))))
-    (setf (cfwm--controller-tile-weights controller) shape)
-    (childframe-wm-retile controller)
+    ;; a sample that asks for the boundary it already has must not repaint: the
+    ;; window server is the expensive part of a drag, and a slow sample would
+    ;; otherwise queue another, and another
+    (unless (equal before shape)
+      (setf (cfwm--controller-tile-weights controller) shape)
+      (childframe-wm-retile controller))
     (cfwm--window-rect (cfwm--window-record controller id))))
 
 (defun cfwm--tree-set-boundary (controller id edge coordinate)
@@ -1719,12 +1726,14 @@ or two for a corner.  Returns the pane's rect."
       (signal 'childframe-wm-error (list "unknown window" id)))
     (pcase (cfwm--controller-layout controller)
       ('floating
-       (let ((rect (cfwm--floating-resized-rect (cfwm--window-rect window) sides
-                                                (car position) (cdr position)))
-             (frame (cfwm--window-frame window)))
-         (setf (cfwm--window-rect window) rect)
-         (when (framep frame)
-           (cfwm-present-move (cfwm--controller-presenter controller) frame rect))
+       (let* ((old (cfwm--window-rect window))
+              (rect (cfwm--floating-resized-rect old sides
+                                                 (car position) (cdr position)))
+              (frame (cfwm--window-frame window)))
+         (unless (equal old rect)
+           (setf (cfwm--window-rect window) rect)
+           (when (framep frame)
+             (cfwm-present-move (cfwm--controller-presenter controller) frame rect)))
          rect))
       ('tile (cfwm--tile-resize-to controller id sides position))
       (_ (cfwm--tree-resize-to controller id sides position)))))
