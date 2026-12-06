@@ -1,5 +1,6 @@
 ;;; childframe-wm-drag.el --- Drag a pane onto half of another -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Kinneyzhang
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 ;;; Commentary:

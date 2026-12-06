@@ -1651,5 +1651,12 @@ to the frame's own commands."
     (should (= 1 (length (childframe-wm-windows c))))
     (kill-buffer buf)))
 
+(ert-deftest childframe-wm-mode-binds-no-default-prefix ()
+  "Enabling `childframe-wm-mode' binds no reserved `C-c <letter>' prefix."
+  (should-not (keymap-lookup childframe-wm-mode-map "C-c"))
+  (let ((hit (keymap-lookup childframe-wm-mode-map "C-c w")))
+    (should-not (or (commandp hit) (keymapp hit))))
+  (should (keymapp childframe-wm-command-map)))
+
 (provide 'childframe-wm-tests)
 ;;; childframe-wm-tests.el ends here

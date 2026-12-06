@@ -1,0 +1,52 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - uses: purcell/setup-emacs@master
+        with:
+          version: '30.1'
+
+      - name: Verify tag matches package Version header
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          PKG_VER="$(sed -n 's/^;; Version: *\([^ ]*\).*/\1/p' childframe-wm.el | head -n 1)"
+          echo "Tag version:     ${TAG}"
+          echo "Package version: ${PKG_VER}"
+          if [ "${TAG}" != "${PKG_VER}" ]; then
+            echo "Error: tag v${TAG} does not match childframe-wm.el Version ${PKG_VER}" >&2
+            exit 1
+          fi
+
+      - name: Run full release verification
+        run: make check
+
+      - name: Package release tarball and checksums
+        run: |
+          make clean
+          VER="${GITHUB_REF_NAME#v}"
+          STAGE="dist/childframe-wm-${VER}"
+          mkdir -p "${STAGE}"
+          cp -R childframe-wm.el lisp docs examples README.md README.zh-CN.md CHANGELOG.md LICENSE "${STAGE}/"
+          tar -C dist -czf "dist/childframe-wm-${VER}.tar.gz" "childframe-wm-${VER}"
+          (cd dist && sha256sum "childframe-wm-${VER}.tar.gz" > SHA256SUMS.txt)
+          ls -lh dist/
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/childframe-wm-*.tar.gz
+            dist/SHA256SUMS.txt

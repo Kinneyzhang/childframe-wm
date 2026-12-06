@@ -1,96 +1,158 @@
 # childframe-wm
 
-给 Emacs 加窗格。每个窗格是一个真的 child frame，里面装的是普通 buffer，所以 isearch、
-补全、各种 major mode 和你自己的按键都照常在窗格里用，不需要为窗格改任何东西。
-窗格记录、叠放顺序、焦点历史、工作区、标签和几何都由一个 controller 管，frame 只是它
-画出来的样子。
+[English](README.md) | 简体中文
+
+[![CI](https://github.com/Kinneyzhang/childframe-wm/actions/workflows/ci.yml/badge.svg)](https://github.com/Kinneyzhang/childframe-wm/actions/workflows/ci.yml)
+[![Repository structure](https://github.com/Kinneyzhang/childframe-wm/actions/workflows/structure.yml/badge.svg)](https://github.com/Kinneyzhang/childframe-wm/actions/workflows/structure.yml)
+[![License: GPL-3.0-or-later](https://img.shields.io/badge/License-GPLv3%2B-blue.svg)](LICENSE)
+[![Emacs 30.1+](https://img.shields.io/badge/Emacs-30.1%2B-7F5AB6.svg)](https://www.gnu.org/software/emacs/)
+
+基于原生 child frame 的 Emacs 窗口管理器，提供自动平铺、分割树与自由浮动三种布局、窗格内多标签、多工作区、顶部任务栏、居中命令浮层与临时弹窗管理。
+
+每个窗格都是真实的 child frame，里面显示普通 Emacs buffer，因此 `isearch`、补全、各 major mode 与你原有的键位都能原生工作。窗格记录、叠放顺序、焦点历史、工作区、标签与几何状态统一由 controller 维护，frame 只是呈现层。
 
 ```
-  ┌──────────────────────────────────────────────┐
-  │  notes.org  todo.org                         │  ← 原生 tab-line 标签条，支持点击切换与拖拽
-  ├──────────────────────────────────────────────┤
-  │ * [X] 任务栏（窗格 │ ⌂ 工作区 + │ 布局）       │
-  │   - [X] 平铺、分割树与浮动三种布局            │
-  │   - [X] 会话、多工作区与撤销                  │
-  └──────────────────────────────────────────────┘
+  ┌───────────────────────────────────────────────────────────┐
+  │  notes.org*  todo.org                                     │  ← 原生 tab-line 标签条
+  ├───────────────────────────────────────────────────────────┤
+  │  * [X] 自动平铺、分割树与自由浮动三种布局                   │
+  │  * [X] 窗格多标签、多工作区、撤销历史与会话恢复              │
+  │  * [X] 任务栏：[当前窗格] │ [⌂ 工作区 +] │ [布局]            │
+  └───────────────────────────────────────────────────────────┘
 ```
 
-## 有什么
+## 核心特性
 
-- **真 buffer**：窗格里是 buffer 本身，不是把一段文字画成图片；左右内置 10px fringe 内边距，不受 `margin-mode` 影响。
-- **三种布局**：`tile` 自动平铺（`master`、`grid`、`columns` 三种样式）、`tree` 分割树
-  （按你的分屏与拖放保留形状）、`floating` 自由浮动。mode line 和任务栏最右端均以两字胶囊（`平铺` / `分割` / `浮动`）标出当前布局，点一下即可循环切换；拖动行为随当前布局而变。
-- **任务栏**：tab-bar 右端从左到右依次放 `[当前工作区的窗格]` │ `[⌂ 工作区列表 +]` │ `[平铺/分割/浮动]`；点工作区切换并同步更新左侧窗格，点窗格聚焦或恢复最小化，中键可直接关闭。
-- **标签页**：窗格顶部一行就是标签条——新建、切换、中键关闭、文件未保存 `*` 标记、每标签独立记忆光标/滚动位置、同窗格拖拽重排、跨窗格拖入标签条或拖到内容区/空白处拆出新窗格；溢出折叠为可点击的 `+N`，当前标签始终可见。
-- **多工作区**：窗格归属工作区，支持新建、重命名、删除与跨区移动，每个工作区独立保存各自的布局树与独占状态，切换时自动显隐。
-- **弹窗接管**：可选启用 `childframe-wm-display-buffer-mode`，让窗格内触发的 `*Help*`、`*grep*`、`*compilation*`、`*Completions*` 等特殊缓冲区以临时浮窗（或标签/分屏）弹出而不打乱平铺，按 `q` 关闭。
-- **撤销与会话**：每种布局都支持 `C-c w u` 撤销；默认 controller 在退出 Emacs 时把工作区、
-  布局、分割树与多标签存盘，下次可完整恢复。
-- **窗格不占 mode line**：窗格按 window 级别隐藏自身 mode line，不污染原 buffer（主窗口
-  同时打开同一 buffer 时 mode line、键位与显示完全不受影响），当前窗格的状态栏在回显区提示。
-- **保留 Emacs 原生键位**：在窗格内通过 `remap` 接管 `C-x 2`、`C-x 3`、`C-x 0`、`C-x 1`、
-  `C-x o`、`C-x 5 o` 与 `C-x t` 标签命令，无需重学键位，且 `C-x` 其余前缀照常可用。
+- **真 buffer 显示**：每个窗格直接承载真实 buffer，内置 10 px fringe 内边距，不受 `window-margins` 影响。
+- **三种布局**：`tile` 自动平铺（`master` / `grid` / `columns`）、`tree` 分割树（保留手工分屏结构与正交列宽，切布局不丢树）与 `floating` 自由浮动。
+- **窗格原生多标签**：基于 `tab-line` 零滚动开销渲染，支持未保存 `*` 标记、完整路径 tooltip、每标签独立光标/滚动记忆、溢出 `+N` 选择器，以及拖拽排序/跨窗格合并/拖出拆窗格。
+- **直接鼠标交互**：拖标题栏移动或拆分窗格；拖四边、左右内边距、四角或窗格间 8 px 缝隙（含十字交叉点）调整尺寸；拖动中按 `ESC` / `C-g` 取消还原。
+- **任务栏与多工作区**：tab-bar 右端显示 `[当前工作区窗格] │ [⌂ 工作区 +] │ [平铺/分割/浮动]`；支持新建、重命名、删除工作区与跨区移动窗格，每工作区独立维护布局树与独占状态。
+- **居中输入浮层与弹窗接管**：内置居中 minibuffer 浮层（`childframe-wm-input-style`），可选启用 `childframe-wm-display-buffer-mode` 将 `*Help*`、`*grep*`、`*compilation*`、`*Completions*` 等特殊缓冲区显示为临时浮窗而不打乱平铺，按 `q` 关闭。
+- **不写死全局按键**：默认不占用任何 `C-c <字母>` 等用户保留键位；全部功能均以交互命令（`childframe-wm-*`）暴露，由用户按个人习惯自由绑定（同时提供默认未绑定的可选前缀键图 `childframe-wm-command-map`）。在窗格内部通过 `[remap ...]` 自动适配 Emacs 标准窗口与标签命令。
+- **撤销与会话持久化**：支持最多 20 步布局/标签撤销，退出 Emacs 时自动保存并可完整恢复会话。
 
-## 需要什么
+## 环境要求
 
-需要 Emacs 30.1 以上。要画出真实 child frame，需要图形界面（macOS、Windows、Linux
-X11/PGTK 均可）；Emacs 31 在终端里也可通过 `tty-child-frames` 绘制。其余逻辑部分
-在批处理里用 `null` presenter 即可运行。
+- **Emacs 30.1** 及以上（零外部 Lisp 与二进制依赖）。
+- 图形界面（macOS、Windows、Linux X11/PGTK）或 Emacs 31 终端 `tty-child-frames` 即可使用 `frames` presenter。
+- 批处理与测试环境可通过 `null` presenter 无界面运行。
 
-## 怎么装
+## 安装与配置
+
+### 方式一：Emacs 30+ 内置 `package-vc-install`
+
+```elisp
+(package-vc-install "https://github.com/Kinneyzhang/childframe-wm")
+```
+
+### 方式二：`use-package` + `:vc`（推荐）
+
+`childframe-wm-mode` **默认不绑定任何全局键盘快捷键**。你可以把需要的命令直接绑到顺手的键位，也可以按需把可选前缀键图 `childframe-wm-command-map` 绑到任意前缀键：
+
+```elisp
+(use-package childframe-wm
+  :vc (:url "https://github.com/Kinneyzhang/childframe-wm"
+       :rev :newest)
+  :bind
+  ;; 方案 A：按需把单个命令绑到自己顺手的键位
+  (("s-o" . childframe-wm-open-file)
+   ("s-b" . childframe-wm-open-buffer)
+   ("s-n" . childframe-wm-cycle)
+   ("s-l" . childframe-wm-toggle-layout)
+   ("s-=" . childframe-wm-balance)
+   ("s-u" . childframe-wm-undo))
+  :config
+  ;; 方案 B：若习惯前缀键，可自行把可选键图绑到任意前缀
+  ;; (keymap-global-set "C-c w" childframe-wm-command-map)
+  (childframe-wm-mode 1)                 ; 窗格标题/边框鼠标交互 + mode line 布局指示
+  (childframe-wm-dock-mode 1)            ; tab-bar 顶部任务栏
+  (childframe-wm-display-buffer-mode 1)) ; 可选：接管 *Help*/*grep* 等弹窗缓冲区
+```
+
+### 方式三：手动克隆安装
+
+```sh
+git clone https://github.com/Kinneyzhang/childframe-wm.git ~/src/childframe-wm
+```
 
 ```elisp
 (add-to-list 'load-path "~/src/childframe-wm")
-(add-to-list 'load-path "~/src/childframe-wm/lisp")
 (require 'childframe-wm)
-(childframe-wm-mode 1)                ; C-c w 前缀与 mode line 布局指示
-(childframe-wm-dock-mode 1)           ; tab-bar 上的任务栏
-(childframe-wm-display-buffer-mode 1) ; 可选：接管 *Help*/*grep* 等弹窗缓冲区
+(childframe-wm-mode 1)
+(childframe-wm-dock-mode 1)
 ```
 
-`childframe-wm-dock-mode` 会顺手把 tab-bar 打开；如果 tab-bar 是它打开的，关掉任务栏时
-也会一并关回，你自己开着的不动。
+只需将仓库根目录加入 `load-path` 即可（入口文件已内置兼容 `.eln` 原生编译的 `lisp/` 自动查找逻辑）。
 
-## 先用起来
+## 常用命令
 
-| 按键 | 作用 |
-| --- | --- |
-| `C-c w f` | 在新窗格里打开文件 |
-| `C-c w b` | 在新窗格里打开 buffer |
-| `C-c w n` | 切到下一个窗格（窗格内 `C-x o` 相同） |
-| `C-c w c` | 关掉当前窗格（窗格内 `C-x 0` 相同） |
-| `C-c w m` / `r` | 最小化当前窗格，或把最小化的窗格叫回来 |
-| `C-c w h` `j` `k` `l` | 按方向聚焦相邻窗格 |
-| `C-c w s` / `v` | 向下/向右分出新窗格（窗格内 `C-x 2` / `C-x 3`） |
-| `C-c w M` | 最大化当前窗格，再按一次还原（窗格内 `C-x 1`） |
-| `C-c w L` / `y` / `=` | 循环布局（`tree` → `tile` → `floating`）、切换平铺样式、均衡窗格比例 |
-| `C-c w g` | 调整窗格间距（像素） |
-| `C-c w x` | 把当前窗格送到 `master` 主位 |
-| `C-c w u` | 撤销上一次布局或标签改动 |
-| `C-c w o` | 隐藏窗格回到主窗口，再按一次恢复（窗格内 `C-x 5 o`） |
-| `C-c w t` / `T` / `]` / `[` / `1`…`9` | 新建、关闭、切换或直达第 N 个标签 |
-| `C-c w w` / `S` / `R` / `D` / `V` | 切换、新建、重命名、删除工作区，或把窗格移去别的工作区 |
-| `C-c w <方向键>` / `S-<方向键>` | 按像素微调位置或边界尺寸 |
+所有功能均可通过 `M-x` 调用，或由用户自行绑定快捷键：
 
-按住标题栏空白处（或单标签窗格的标签块）可拖动整个窗格，多标签窗格按住标签块可切换或拖拽移动标签，按住四边/左右内边距/四角或直接按住窗格之间的可见缝隙（含十字交叉点）均可拖动边界调整尺寸，拖动中按 `ESC` / `C-g` 可取消还原。
+| 分类 | 命令 | 说明 |
+| --- | --- | --- |
+| **窗格开关** | `childframe-wm-open-file` | 在新窗格中打开文件 |
+| | `childframe-wm-open-buffer` | 在新窗格中打开 buffer |
+| | `childframe-wm-close-focused` | 关闭当前窗格 |
+| | `childframe-wm-minimize-focused` / `childframe-wm-restore-window` | 最小化当前窗格 / 恢复已最小化窗格 |
+| | `childframe-wm-toggle-maximize-focused` | 当前窗格独占最大化 / 还原 |
+| | `childframe-wm-home` | 暂存当前工作区窗格回到主 frame（再调恢复） |
+| **焦点导航** | `childframe-wm-cycle` | 循环切换到下一个可见窗格 |
+| | `childframe-wm-focus-left` / `down` / `up` / `right` | 按方向聚焦相邻窗格 |
+| **布局几何** | `childframe-wm-split-below` / `childframe-wm-split-right` | 向下 / 向右分出新窗格 |
+| | `childframe-wm-toggle-layout` | 循环切换布局（`tree` → `tile` → `floating`） |
+| | `childframe-wm-set-tile-style` | 切换 `tile` 样式（`master` / `grid` / `columns`） |
+| | `childframe-wm-balance` | 一键均衡分割树比例或重置平铺缝隙权重 |
+| | `childframe-wm-set-tile-gap` | 设置窗格间距（像素） |
+| | `childframe-wm-swap-master-focused` | 将当前窗格换到 `master` 主位 |
+| | `childframe-wm-nudge` | 方向键微调位置 / Shift+方向键调尺寸（支持连按） |
+| **窗格标签** | `childframe-wm-tab-new-buffer` / `childframe-wm-tab-new` | 选 buffer 新建标签 / 复制当前标签 |
+| | `childframe-wm-tab-close-focused` / `childframe-wm-tab-close-others-focused` | 关闭当前标签 / 关闭其他标签 |
+| | `childframe-wm-tab-next-focused` / `childframe-wm-tab-previous-focused` | 切换下 / 上一个标签 |
+| | `childframe-wm-tab-goto` | 按序号直达第 N 个标签 |
+| **工作区** | `childframe-wm-switch-workspace-interactively` | 切换工作区 |
+| | `childframe-wm-new-workspace` / `childframe-wm-rename-current-workspace` | 新建 / 重命名当前工作区 |
+| | `childframe-wm-delete-current-workspace` | 删除当前工作区并迁移其窗格 |
+| | `childframe-wm-move-focused-to-workspace` | 将当前窗格移动到其他工作区 |
+| **历史会话** | `childframe-wm-undo` | 撤销上一次布局或标签改动 |
+| | `childframe-wm-save-session` / `childframe-wm-restore-session` | 保存 / 恢复工作区与窗格会话 |
 
-## 文档
+在窗格内部，Emacs 原生窗口与标签命令（`split-window-below`、`split-window-right`、`delete-window`、`delete-other-windows`、`other-window`、`other-frame`、`windmove-*`、`tab-new`、`tab-next`、`tab-previous`、`tab-close`、`tab-close-other`，以及弹窗中的 `quit-window`）通过 `[remap ...]` 自动作用于窗格与标签，无论你把它们绑定在什么按键上都能沿用原有肌肉记忆。
 
-- [docs/manual.zh-CN.md](docs/manual.zh-CN.md)：中文完整手册（含一屏快捷键/鼠标速查表、每个命令、布局、标签、任务栏、输入浮层、会话、配置项与排错）。
-- [docs/manual.md](docs/manual.md)：英文手册。
+## 文档索引
+
+- [docs/manual.zh-CN.md](docs/manual.zh-CN.md)：中文完整手册（概念、全部命令、按键自定义、布局、标签、任务栏、输入浮层、弹窗、会话、配置项与排错）。
+- [docs/manual.md](docs/manual.md)：英文完整手册。
 - [docs/architecture.zh-CN.md](docs/architecture.zh-CN.md)：架构设计与实测记录。
-- `childframe-wm.el` 的 Commentary 是公开接口的唯一清单，函数和变量的签名以它为准。
+- [CHANGELOG.md](CHANGELOG.md)：版本变更记录。
+- [childframe-wm.el](childframe-wm.el) 开头的 `Commentary` 是公开 API 的权威清单。
 
-## 开发
+## 开发、贡献与发布流程
+
+### 本地验证
 
 ```sh
-make check     # 仓库结构检查、零警告字节编译、83 个 ERT 用例、公开接口签名核对
-make compile   # 字节编译，警告即错误
-make test      # 只跑 ERT 用例
+make setup-hooks  # 安装仓库 pre-commit 与 commit-msg 钩子
+make check        # 结构策略检查（policy 12）、零警告字节编译、84 个 ERT 用例、公开 API 核对
+make compile      # 字节编译（警告即错误）
+make test         # 仅运行 ERT 验收测试（走 headless null presenter）
 ```
 
-用例走 `null` presenter，不碰任何 frame。
+### 贡献规范
+
+1. 提交信息遵守 [Conventional Commits](https://www.conventionalcommits.org/)（`type(scope): summary`，标题不超过 72 字符），正文说明改动原因并附带 `Validation:` 实测记录，由 [scripts/check-commit-message.py](scripts/check-commit-message.py) 校验。
+2. 公开接口变更须同步更新 [childframe-wm.el](childframe-wm.el) 的 `Commentary` 并在 [tests/acceptance.json](tests/acceptance.json) 登记对应的公开 API 验收用例。
+3. 提交 PR 前本地运行 `make check`，GitHub Actions 会自动执行 [CI](.github/workflows/ci.yml) 与 [Repository structure](.github/workflows/structure.yml)。
+
+### 正式发布流程
+
+发布遵循 [语义化版本（SemVer）](https://semver.org/)：
+
+1. 更新 [childframe-wm.el](childframe-wm.el) 中的 `;; Version:`，并在 [CHANGELOG.md](CHANGELOG.md) 中整理对应版本发布说明。
+2. 本地执行 `make check` 确认零错误零警告。
+3. 提交版本更新并推送 `main`，再打上与 `Version` 一致的标签（如 `v0.1.0`）并推送。
+4. [Release 工作流](.github/workflows/release.yml) 会自动校验标签与 `Version` 一致性、运行 `make check`、打包发布归档与 `SHA256SUMS.txt` 并生成 GitHub Release。
 
 ## 许可
 
-GPL-3.0-or-later。
+采用 [GNU General Public License v3.0 or later](LICENSE)（`GPL-3.0-or-later`）开源许可。

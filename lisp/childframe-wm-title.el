@@ -1,5 +1,6 @@
 ;;; childframe-wm-title.el --- Title bar strings per window system -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Kinneyzhang
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 ;;; Commentary:

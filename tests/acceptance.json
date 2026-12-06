@@ -421,6 +421,11 @@
    "name": "childframe-wm-split-rejects-unknown-side",
    "file": "tests/childframe-wm-tests.el",
    "purpose": "Splitting with an invalid side signals childframe-wm-error without creating an orphan pane."
+  },
+  {
+   "name": "childframe-wm-mode-binds-no-default-prefix",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Global minor mode binds no hardcoded user-reserved keyboard prefix while keeping an optional command map."
   }
  ]
 }

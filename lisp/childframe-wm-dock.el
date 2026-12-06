@@ -1,5 +1,6 @@
 ;;; childframe-wm-dock.el --- Show the windows in the tab bar -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Kinneyzhang
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 ;;; Commentary:

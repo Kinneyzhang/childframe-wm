@@ -1,5 +1,6 @@
 ;;; childframe-wm-minibuffer.el --- A centred input frame -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Kinneyzhang
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 ;;; Commentary:

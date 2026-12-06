@@ -1,5 +1,6 @@
 ;;; childframe-wm-theme.el --- The palette every surface reads -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Kinneyzhang
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 ;;; Commentary:

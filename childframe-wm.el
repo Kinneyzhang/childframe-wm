@@ -1,22 +1,29 @@
 ;;; childframe-wm.el --- Manage floating windows in child frames -*- lexical-binding: t; -*-
 
-;; Copyright (C) 2026 childframe-wm contributors
+;; Copyright (C) 2026 Kinneyzhang
 ;; SPDX-License-Identifier: GPL-3.0-or-later
-;; Author: childframe-wm contributors
+;; Author: Kinneyzhang <kinneyzhang666@gmail.com>
 ;; Version: 0.1.0
 ;; Package-Requires: ((emacs "30.1"))
 ;; Keywords: frames, convenience
-;; URL: https://forgejo.vhkd.top/geekinney/childframe-wm
+;; URL: https://github.com/Kinneyzhang/childframe-wm
 
 ;;; Commentary:
 
-;; Public API
+;; A child-frame window manager for Emacs supporting tiled, split-tree, and
+;; floating layouts, per-pane tabs, workspaces, a tab-bar taskbar, a centred
+;; minibuffer popup, and transient `display-buffer' popups.
 ;;
-;; Put a window anywhere on top of your Emacs session: each window is a real
-;; child frame that holds an ordinary buffer, so every major mode, key binding
-;; and completion command keeps working inside it.  A controller owns the
-;; records, the stacking order, the focus history and the geometry; the frames
-;; are only its presentation.
+;; Each window is a real child frame that holds an ordinary buffer, so every
+;; major mode, key binding, and completion command keeps working inside it.
+;; A controller owns the records, the stacking order, the focus history, and
+;; the geometry; the frames are only its presentation.
+;;
+;; No global keyboard shortcuts are bound by default: all operations are
+;; exposed as interactive commands (`childframe-wm-*') for users to bind as
+;; they prefer, with an optional unbound `childframe-wm-command-map'.
+;;
+;; Public API
 ;;
 ;; Load this package with (require 'childframe-wm).  Only the interfaces listed
 ;; below are supported for use by other packages; unlisted symbols are internal
@@ -350,14 +357,15 @@
 ;; Where the default controller is saved on exit.
 ;;
 ;; Variable: childframe-wm-mode-map
-;; Key map of `childframe-wm-mode', with the prefix `C-c w'.
+;; Key map of `childframe-wm-mode' (mouse chrome/border bindings and optional
+;; home-return remapping; binds no global keyboard prefix by default).
 ;;
 ;; Function: childframe-wm-mode (&optional arg)
 ;;;###autoload (autoload 'childframe-wm-mode "childframe-wm" nil t)
-;; Global minor mode that installs `childframe-wm-mode-map'.  Its prefix `C-c w'
-;; carries `f' open a file, `b' open a buffer, `n' the next window, `c' close the
-;; focused one, `m' minimize it, `r' restore a minimized window, `L' the layout
-;; and `g' the gap between panes.
+;; Global minor mode that enables pane mouse chrome handling, the layout
+;; indicator in the mode line, and `childframe-wm-mode-map'.  Does not bind
+;; any global keyboard shortcuts by default; bind individual `childframe-wm-*'
+;; commands or bind `childframe-wm-command-map' to your preferred prefix.
 ;;
 ;; Variable: childframe-wm-title-style
 ;; Controls whether panes draw their `tab-line' title strip: `auto' (default)
@@ -463,7 +471,9 @@
 ;; Resize the focused window of the default controller by DW and DH pixels.
 
 ;; Variable: childframe-wm-command-map
-;; Key map.
+;; Optional prefix keymap of interactive `childframe-wm-*' commands, unbound by
+;; default so users can bind it to their preferred prefix or bind commands
+;; individually.
 ;;
 ;; Variable: childframe-wm-pane-padding
 ;; Inner left and right pixel padding (via fringes) inside every pane frame.
@@ -522,6 +532,27 @@
 ;; Close a transient `display-buffer' popup pane cleanly and restore focus.
 
 ;;; Code:
+
+;;;###autoload
+(eval-and-compile
+  (let ((lisp-dir
+         (catch 'found
+           (dolist (file (list (bound-and-true-p byte-compile-current-file)
+                               (and load-file-name
+                                    (not (string-suffix-p ".eln" load-file-name))
+                                    load-file-name)
+                               (locate-library "childframe-wm")
+                               buffer-file-name))
+             (when (stringp file)
+               (let* ((dir (file-name-directory file))
+                      (sub (and dir (expand-file-name "lisp" dir))))
+                 (when (and sub
+                            (file-directory-p sub)
+                            (or (file-exists-p (expand-file-name "childframe-wm.el" dir))
+                                (file-exists-p (expand-file-name "childframe-wm.elc" dir))))
+                   (throw 'found sub))))))))
+    (when lisp-dir
+      (add-to-list 'load-path lisp-dir))))
 
 (require 'cl-lib)
 (require 'childframe-wm-record)
@@ -1277,7 +1308,7 @@ when WORKSPACE is unknown, TARGET is invalid, or WORKSPACE is the last one."
     (unless (cdr spaces)
       (user-error "只有一个工作区，无法删除"))
     (when (or (= count 0)
-              (y-or-n-p (format "删除工作区 %s？（其中 %d 个窗格将移至相邻工作区）"
+              (y-or-n-p (format "删除工作区 %s（其中 %d 个窗格将移至相邻工作区）? "
                                 ws count)))
       (let ((dest (childframe-wm-delete-workspace controller ws)))
         (message "已删除工作区 %s，当前工作区：%s" ws dest)
@@ -1285,8 +1316,7 @@ when WORKSPACE is unknown, TARGET is invalid, or WORKSPACE is the last one."
 
 (defun childframe-wm-tab-goto (number)
   "Show the NUMBERth tab of the focused pane.
-When invoked via a digit key such as `C-c w 1' .. `C-c w 9', jumps directly to
-that tab without prompting."
+When invoked via a digit key 1..9, jumps directly to that tab without prompting."
   (interactive
    (list (if (and (characterp last-command-event)
                   (<= ?1 last-command-event ?9))
@@ -2783,7 +2813,12 @@ wherever the user is looking; the mode line is the one bar every frame shows."
                                     (cfwm--controller-layout controller)))
                     'face 'mode-line-emphasis
                     'mouse-face 'mode-line-highlight
-                    'help-echo "当前布局，点一下切换（C-c w L）"
+                    'help-echo (let ((keys (where-is-internal
+                                            #'childframe-wm-toggle-layout nil t)))
+                                 (if keys
+                                     (format "当前布局，点一下切换（%s）"
+                                             (key-description keys))
+                                   "当前布局，点一下切换（M-x childframe-wm-toggle-layout）"))
                     'local-map cfwm-layout-mode-line-map)
       "")))
 
@@ -3585,9 +3620,20 @@ keys always step cleanly back and forth."
 (defconst childframe-wm-nudge-step 10
   "Pixels one arrow key moves or resizes a window.")
 
+(defvar-keymap cfwm--nudge-map
+  :doc "Transient arrow keymap kept active after `childframe-wm-nudge'."
+  "<left>" #'childframe-wm-nudge
+  "<right>" #'childframe-wm-nudge
+  "<up>" #'childframe-wm-nudge
+  "<down>" #'childframe-wm-nudge
+  "S-<left>" #'childframe-wm-nudge
+  "S-<right>" #'childframe-wm-nudge
+  "S-<up>" #'childframe-wm-nudge
+  "S-<down>" #'childframe-wm-nudge)
+
 (defun childframe-wm-nudge ()
   "Move the focused window by an arrow key, or resize it with Shift held.
-The prefix stays armed afterwards, so the arrows can be held down."
+Arrow keys stay active transiently afterwards so they can be pressed repeatedly."
   (interactive)
   (let* ((controller (cfwm--active-controller))
          (key (event-basic-type last-command-event))
@@ -3601,7 +3647,7 @@ The prefix stays armed afterwards, so the arrows can be held down."
     (if resize
         (childframe-wm-resize-focused dx dy)
       (childframe-wm-move-focused dx dy))
-    (set-transient-map childframe-wm-command-map)))
+    (set-transient-map cfwm--nudge-map)))
 
 (defun childframe-wm-close-focused ()
   "Close the focused window of the default controller."
@@ -3728,6 +3774,7 @@ The prefix stays armed afterwards, so the arrows can be held down."
   (cons #'cfwm--display-buffer-condition '((cfwm--display-buffer-in-pane)))
   "Rule added to `display-buffer-alist' by `childframe-wm-display-buffer-mode'.")
 
+;;;###autoload
 (define-minor-mode childframe-wm-display-buffer-mode
   "Route special `display-buffer' popups opened from a pane into visible panes.
 Prevents `*Help*', `*Completions*', `*grep*', `*compilation*', etc. from being
@@ -3742,7 +3789,10 @@ merging."
     (push cfwm--display-buffer-rule display-buffer-alist)))
 
 (defvar-keymap childframe-wm-command-map
-  :doc "Prefix map of `childframe-wm-mode'."
+  :doc "Optional prefix map of `childframe-wm' commands (unbound by default).
+Bind this map to a prefix key of your choice, e.g.
+  (keymap-global-set \"C-c w\" childframe-wm-command-map)
+or bind individual `childframe-wm-*' commands directly."
   "f" #'childframe-wm-open-file
   "b" #'childframe-wm-open-buffer
   "n" #'childframe-wm-cycle
@@ -3801,7 +3851,8 @@ merging."
 
 (defvar childframe-wm-mode-map
   (let ((map (make-sparse-keymap)))
-    (define-key map (kbd "C-c w") childframe-wm-command-map)
+    ;; No global keyboard prefix is bound by default; users bind individual
+    ;; `childframe-wm-*' commands or `childframe-wm-command-map' as they wish.
     (define-key map [remap other-frame]
                 `(menu-item "" ,#'childframe-wm-home
                             :filter cfwm--home-return-filter))
@@ -3840,6 +3891,7 @@ merging."
   (require 'childframe-wm-dock)
   (cfwm-dock-tabs))
 
+;;;###autoload
 (define-minor-mode childframe-wm-dock-mode
   "Show the windows of the active workspace in the tab bar."
   :global t
@@ -3851,8 +3903,11 @@ merging."
       (childframe-wm-dock-enable)
     (childframe-wm-dock-disable)))
 
+;;;###autoload
 (define-minor-mode childframe-wm-mode
-  "Install the window manager's key map and its layout indicator."
+  "Enable pane chrome mouse handling and the mode-line layout indicator.
+Binds no global keyboard prefix by default; bind `childframe-wm-*' commands
+directly or bind `childframe-wm-command-map' to your preferred prefix."
   :global t
   :group 'childframe-wm
   :keymap childframe-wm-mode-map

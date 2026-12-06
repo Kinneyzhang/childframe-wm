@@ -1,5 +1,6 @@
 ;;; childframe-wm-tree.el --- Split tree for a tiled workspace -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Kinneyzhang
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 ;;; Commentary:

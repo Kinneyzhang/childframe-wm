@@ -1066,6 +1066,7 @@ w3 是 `("one.txt" "todo.md")`；再从 w1 拖一个标签到内容区，窗格�
 - **输入浮层动态切换**：窗格改为通过 `minibuffer-follows-selected-frame` 与 `minibuffer-setup-hook` 配合共享 popup 浮层，普通 echo 消息不弹窗，`childframe-wm-input-style`（`popup` / `parent`）即时生效无需重建 frame。
 - **正交轴均衡与垫层缝隙直拖**：`tree` 分割树按同轴跨度（`axis-span`）均衡，纵向分屏不再挤窄相邻横向列宽，并提供 `C-c w =` 一键均衡；底层垫层 frame（mat）直接响应窗格间 8px 可见缝隙与十字交叉点的鼠标拖拽缩放，拖动中按 `ESC` / `C-g` 可取消还原。
 - **`display-buffer` 弹窗集成**：新增 `childframe-wm-display-buffer-mode`，可将 `*Help*`、`*grep*`、`*compilation*`、`*Completions*` 等特殊缓冲区路由为居中临时浮窗（或标签/分屏）而不打乱平铺，按 `q` 关闭并返回原窗格。
+- **不写死全局快捷键与包规范就绪**：`childframe-wm-mode-map` 已移除写死的 `C-c w` 绑定，所有功能作为独立交互命令提供，`childframe-wm-command-map` 退为默认未绑定的可选前缀键图；入口文件内置 `.eln` 兼容的 `lisp/` 自动查找与全局 minor mode 自动加载，通过 `elpa-readiness` 全项校验。
 - **生命周期健壮性**：通过 `kill-buffer-hook` 自动清理被杀缓冲区对应的标签/窗格；共享同一缓冲区的分屏窗格在关闭其一时将 buffer-local 指针重绑给存活窗格；单窗口守卫从每次按键的 `post-command-hook` 迁至 `window-configuration-change-hook`。
 
 ## 第 8 章 地基：已经还掉的债

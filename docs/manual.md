@@ -31,12 +31,21 @@ Four words are used throughout:
 
 ## 2. Install and start
 
+Install with Emacs 30+'s built-in `package-vc-install`, or clone the repository
+and add only its root directory to `load-path` (`childframe-wm.el` automatically
+discovers `lisp/`, including under native compilation):
+
 ```elisp
+;; Option 1: built-in package-vc-install
+(package-vc-install "https://github.com/Kinneyzhang/childframe-wm")
+
+;; Option 2: manual clone
 (add-to-list 'load-path "~/src/childframe-wm")
-(add-to-list 'load-path "~/src/childframe-wm/lisp")
 (require 'childframe-wm)
-(childframe-wm-mode 1)        ; the C-c w prefix, and the layout indicator
-(childframe-wm-dock-mode 1)   ; the taskbar in the tab bar
+
+(childframe-wm-mode 1)                 ; pane chrome mouse handling + layout indicator (no forced keys)
+(childframe-wm-dock-mode 1)            ; taskbar in the tab bar
+(childframe-wm-display-buffer-mode 1)  ; optional: route *Help*/*grep* popups into panes
 ```
 
 `childframe-wm-dock-mode` turns the tab bar on, because that row is the place
@@ -46,7 +55,7 @@ that turned it on.
 Then open something:
 
 ```elisp
-(childframe-wm-open-file "~/notes.org")   ; also C-c w f
+(childframe-wm-open-file "~/notes.org")   ; also M-x childframe-wm-open-file
 ```
 
 Or, from Lisp, with full control:
@@ -74,20 +83,21 @@ side instead of stacking one over the other.  To change that default:
 
 `childframe-wm-tile-style` picks the arrangement: `master` (the default: a column
 plus a stack), `grid`, or `columns`.  To change the layout of panes that are
-already open, press `C-c w L` or click the layout indicator in the mode line.
+already open, run `M-x childframe-wm-toggle-layout` or click the layout indicator
+in the mode line or taskbar.
 
 ## 3. The first minute
 
-| Step | Key | What happens |
+| Step | Command / In-pane standard key | What happens |
 | --- | --- | --- |
-| open a file | `C-c w f` | a pane appears and takes the keyboard |
-| split it | `C-x 2` / `C-x 3` | a new pane below or to the right |
-| move between panes | `C-x o`, or `C-c w h/j/k/l` | the keyboard follows you |
-| give one pane everything | `C-x 1` | the other panes hide; press again to bring them back |
-| add a tab | `C-x t 2` | a second tab in the same pane, showing the same buffer |
-| close the pane | `C-x 0` | the pane goes away, its buffer stays |
-| go home | `C-x 5 o` or `C-c w o` | the panes hide and the keyboard returns to the frame; press again to bring them back |
-| undo | `C-c w u` | the last layout or tab change is reversed |
+| open a file | `M-x childframe-wm-open-file` | a pane appears and takes the keyboard |
+| split it | `C-x 2` / `C-x 3` (remapped) | a new pane below or to the right |
+| move between panes | `C-x o`, or `windmove-*` | the keyboard follows you |
+| give one pane everything | `C-x 1` (remapped) | the other panes hide; press again to bring them back |
+| add a tab | `C-x t 2` (remapped) | a second tab in the same pane, showing the same buffer |
+| close the pane | `C-x 0` (remapped) | the pane goes away, its buffer stays |
+| go home | `C-x 5 o` or `M-x childframe-wm-home` | the panes hide and the keyboard returns to the frame; invoke again to bring them back |
+| undo | `M-x childframe-wm-undo` | the last layout or tab change is reversed |
 
 ## 4. Keys inside a pane
 
@@ -110,77 +120,91 @@ rebinding `C-x 2` in a minor mode map would leave a `C-x` prefix holding only
 | `C-x t 1` | close other tabs | close this pane's other tabs |
 | `M-x windmove-*` | move between windows | move between panes |
 
-## 5. The `C-c w` prefix
+## 5. Interactive commands and key bindings
 
-`childframe-wm-mode` installs one prefix. Everything below is also a command, so
-`M-x` and your own bindings reach the same functions.
+Following Emacs Key Binding Conventions, `childframe-wm-mode` **does not bind
+any global keyboard shortcuts by default**. Every operation is a standalone
+interactive command; bind individual commands to your preferred keys, or
+optionally bind `childframe-wm-command-map` to a prefix key of your choice:
+
+```elisp
+;; Option A: bind individual commands directly
+(keymap-global-set "s-o" #'childframe-wm-open-file)
+(keymap-global-set "s-b" #'childframe-wm-open-buffer)
+(keymap-global-set "s-n" #'childframe-wm-cycle)
+(keymap-global-set "s-l" #'childframe-wm-toggle-layout)
+(keymap-global-set "s-=" #'childframe-wm-balance)
+(keymap-global-set "s-u" #'childframe-wm-undo)
+
+;; Option B: optionally bind the ready-made prefix map to any prefix key
+(keymap-global-set "C-c w" childframe-wm-command-map)
+```
+
+The tables below list every command alongside its key inside the optional
+unbound `childframe-wm-command-map`:
 
 ### Opening and closing
 
-| Key | Command | Does |
+| Command | Optional map key | Does |
 | --- | --- | --- |
-| `C-c w f` | `childframe-wm-open-file` | open a file in a new pane |
-| `C-c w b` | `childframe-wm-open-buffer` | open a buffer in a new pane |
-| `C-c w c` | `childframe-wm-close-focused` | close the focused pane |
-| `C-c w m` | `childframe-wm-minimize-focused` | hide it, keeping its record |
-| `C-c w r` | `childframe-wm-restore-window` | bring a minimized pane back |
-| `C-c w M` | `childframe-wm-toggle-maximize-focused` | give it the whole area, or give the others back |
+| `childframe-wm-open-file` | `f` | open a file in a new pane |
+| `childframe-wm-open-buffer` | `b` | open a buffer in a new pane |
+| `childframe-wm-close-focused` | `c` | close the focused pane |
+| `childframe-wm-minimize-focused` | `m` | hide it, keeping its record |
+| `childframe-wm-restore-window` | `r` | bring a minimized pane back |
+| `childframe-wm-toggle-maximize-focused` | `M` | give it the whole area, or give the others back |
 
 ### Moving the keyboard
 
-| Key | Command | Does |
+| Command | Optional map key | Does |
 | --- | --- | --- |
-| `C-c w n` | `childframe-wm-cycle` | next pane, wrapping |
-| `C-c w h` `j` `k` `l` | `childframe-wm-focus-left` (and down, up, right) | the nearest pane that way |
-| `C-c w o` | `childframe-wm-home` | hide the panes and go to the parent frame; again to come back |
-| `C-c w w` | `childframe-wm-switch-workspace-interactively` | pick a workspace by name |
+| `childframe-wm-cycle` | `n` | next pane, wrapping |
+| `childframe-wm-focus-left` / `down` / `up` / `right` | `h` `j` `k` `l` | the nearest pane that way |
+| `childframe-wm-home` | `o` | hide the panes and go to the parent frame; again to come back |
+| `childframe-wm-switch-workspace-interactively` | `w` | pick a workspace by name |
 
 ### Splitting and geometry
 
-| Key | Command | Does |
+| Command | Optional map key | Does |
 | --- | --- | --- |
-| `C-c w s` | `childframe-wm-split-below` | split the focused pane downward |
-| `C-c w v` | `childframe-wm-split-right` | split it to the right |
-| `C-c w <arrow>` | `childframe-wm-nudge` | move the pane by `childframe-wm-nudge-step` pixels; the prefix stays armed, so the arrow can be held |
-| `C-c w S-<arrow>` | `childframe-wm-nudge` with Shift | resize it instead of moving it |
-| `C-c w x` | `childframe-wm-swap-master-focused` | send it to the master slot of a tiled layout |
+| `childframe-wm-split-below` | `s` | split the focused pane downward |
+| `childframe-wm-split-right` | `v` | split it to the right |
+| `childframe-wm-nudge` | `<arrow>` / `S-<arrow>` | move (or Shift-resize) by `childframe-wm-nudge-step` pixels; arrows stay transiently repeatable |
+| `childframe-wm-swap-master-focused` | `x` | send it to the master slot of a tiled layout |
 
 ### Layout and spacing
 
-| Key | Command | Does |
+| Command | Optional map key | Does |
 | --- | --- | --- |
-| `C-c w L` | `childframe-wm-toggle-layout` | cycle `tree` → `tile` → `floating` |
-| `C-c w y` | `childframe-wm-set-tile-style` | pick `tile` style (`master` / `grid` / `columns`) and apply immediately |
-| `C-c w =` | `childframe-wm-balance` | rebalance `tree` ratios or reset `tile` seam weights |
-| `C-c w g` | `childframe-wm-set-tile-gap` | ask for a new gap in pixels and apply it at once |
+| `childframe-wm-toggle-layout` | `L` | cycle `tree` → `tile` → `floating` |
+| `childframe-wm-set-tile-style` | `y` | pick `tile` style (`master` / `grid` / `columns`) and apply immediately |
+| `childframe-wm-balance` | `=` | rebalance `tree` ratios or reset `tile` seam weights |
+| `childframe-wm-set-tile-gap` | `g` | ask for a new gap in pixels and apply it at once |
 
 ### Tabs
 
-| Key | Command | Does |
+| Command | Optional map key | Does |
 | --- | --- | --- |
-| `C-c w t` | `childframe-wm-tab-new-buffer` | add a tab and ask for a buffer |
-| `C-c w T` | `childframe-wm-tab-close-focused` | close the current tab (the pane closes if it was the last one) |
-| `C-c w ]` | `childframe-wm-tab-next-focused` | next tab |
-| `C-c w [` | `childframe-wm-tab-previous-focused` | previous tab |
-| `C-c w 1` … `9` | `childframe-wm-tab-goto` | jump to the nth tab |
-
-The digit jump lives on this prefix because `C-x t 1` … `C-x t 9` already mean
-tab-bar's own commands, and fighting those would teach the wrong key.
+| `childframe-wm-tab-new-buffer` | `t` | add a tab and ask for a buffer |
+| `childframe-wm-tab-close-focused` | `T` | close the current tab (the pane closes if it was the last one) |
+| `childframe-wm-tab-next-focused` | `]` | next tab |
+| `childframe-wm-tab-previous-focused` | `[` | previous tab |
+| `childframe-wm-tab-goto` | `1` … `9` | jump to the nth tab (direct when invoked from a digit key) |
 
 ### Workspaces
 
-| Key | Command | Does |
+| Command | Optional map key | Does |
 | --- | --- | --- |
-| `C-c w S` | `childframe-wm-new-workspace` | add a workspace and switch to it |
-| `C-c w R` | `childframe-wm-rename-current-workspace` | rename the active one |
-| `C-c w D` | `childframe-wm-delete-current-workspace` | delete the active workspace and migrate its panes |
-| `C-c w V` | `childframe-wm-move-focused-to-workspace` | move the focused pane to another workspace |
+| `childframe-wm-new-workspace` | `S` | add a workspace and switch to it |
+| `childframe-wm-rename-current-workspace` | `R` | rename the active one |
+| `childframe-wm-delete-current-workspace` | `D` | delete the active workspace and migrate its panes |
+| `childframe-wm-move-focused-to-workspace` | `V` | move the focused pane to another workspace |
 
 ### History
 
-| Key | Command | Does |
+| Command | Optional map key | Does |
 | --- | --- | --- |
-| `C-c w u` | `childframe-wm-undo` | reverse the last layout or tab change |
+| `childframe-wm-undo` | `u` | reverse the last layout or tab change |
 
 ## 6. Layouts
 
@@ -198,7 +222,7 @@ either cycles them.
 `C-x 2` or dropping a pane leaves you in 分割, because the shape is then yours;
 splitting a column vertically rebalances only the vertical axis and keeps any
 custom column widths intact.  Cycling away from `tree` and back preserves your
-existing split tree; press `C-c w =` (`childframe-wm-balance`) whenever you want
+existing split tree; invoke `M-x childframe-wm-balance` whenever you want
 equal ratios again.  The display labels can be customized via
 `childframe-wm-layout-labels`.
 
@@ -247,7 +271,7 @@ A pane's title row *is* the tab strip (with no extra grip icon): one chip per ta
 `C-x b` and `C-x C-f` *replace* what the current tab shows rather than adding a
 tab: pressing `C-x b` means "show another file in this cell", not "open another
 cell". The tab's name, its button in the dock and the title row all follow. A new
-tab appears via `C-c w t` (pick a buffer), `C-x t 2` (duplicate the current tab),
+tab appears via `childframe-wm-tab-new-buffer` (pick a buffer), `C-x t 2` (duplicate the current tab),
 or dragging a tab from another pane.
 
 - a chip takes at most 20 columns and never more than a third of the row, so two
@@ -310,7 +334,7 @@ its promise rather than turning into loose rectangles.
 | `tile` (`master`, `grid`, `columns`) | moves any interior horizontal or vertical seam; neighbours trade space, stored per controller | nothing |
 | `floating` | resizes this pane alone | the same |
 
-`C-c w S-<arrow>` is the keyboard equivalent. Measured in a real frame: in `tree`
+`childframe-wm-nudge` (Shift+arrow) or `childframe-wm-resize-focused` is the keyboard equivalent. Measured in a real frame: in `tree`
 dragging the left pane's right edge by 120 pixels took it from 469 to 590 and the
 right pane from 947 to 826, still aligned; in `tile:master` a 90 pixel drag on the
 master seam took `master-size` from 0.6 to 0.661 and the column from 852 to 939;
@@ -328,10 +352,12 @@ including which one had the keyboard.
 (childframe-wm-switch-workspace controller 'docs)
 ```
 
-`C-c w S` adds one, `C-c w R` renames the current one, `C-c w D` deletes the
+Use `childframe-wm-new-workspace` to add one, `childframe-wm-rename-current-workspace`
+to rename the active one, `childframe-wm-delete-current-workspace` to delete the
 current workspace (migrating its panes to a surviving workspace; the last
-workspace cannot be deleted), and `C-c w V` moves the focused pane into another.
-Each workspace keeps its own split tree, tile weights, and `C-x 1` solo state.
+workspace cannot be deleted), and `childframe-wm-move-focused-to-workspace` to
+move the focused pane into another. Each workspace keeps its own split tree,
+tile weights, and `C-x 1` solo state.
 
 ## 10. The taskbar
 
@@ -417,7 +443,7 @@ the focused pane, per-workspace split trees and tile weights, and per pane its
 tabs (including saved `point` and `window-start`), the active tab, the workspace
 and the rectangle. Restoring closes the panes that are open first, because a
 session is the arrangement the user left rather than a second copy of it. Panes
-parked via `C-c w o` (`childframe-wm-home`) are saved as visible so restoring
+parked via `childframe-wm-home` are saved as visible so restoring
 never leaves them permanently minimized.
 
 A tab whose buffer came from an existing file comes back from that file; missing
@@ -449,16 +475,16 @@ layout restored from one is a statement of sizes only.
 | `childframe-wm-input-max-width` | 900 | largest prompt width in pixels |
 | `childframe-wm-input-lines` | 10 | candidate rows in the prompt |
 | `childframe-wm-default-controller` | nil | the controller the prefix commands use when no pane has the keyboard |
-| `childframe-wm-command-map` | `C-c w` | the prefix map, if you want another key |
-| `childframe-wm-mode-map` | — | the global map `childframe-wm-mode` installs |
+| `childframe-wm-command-map` | unbound by default | optional prefix map users may bind to any prefix key |
+| `childframe-wm-mode-map` | — | keymap installed by `childframe-wm-mode` (chrome mouse handlers and home-return remap only; no global keyboard shortcuts) |
 
 `childframe-wm-title-style` affects whether the pane tab strip is drawn; when
 enabled, a pane's top row is always its native `tab-line` strip.
 
-To put the prefix somewhere else:
+To bind the optional prefix map to a prefix of your choice (for example `C-c w`):
 
 ```elisp
-(define-key childframe-wm-mode-map (kbd "C-c m") 'childframe-wm-command-map)
+(keymap-global-set "C-c w" childframe-wm-command-map)
 ```
 
 ## 14. Colours
@@ -550,8 +576,8 @@ touches a frame, which is how the test suite runs:
 | two title rows in one pane | something bypassed the merge guard | it runs on `window-configuration-change-hook`; check that `cfwm-surface--pane-mode` is on |
 | `Wrong type argument: cfwm--window, nil` after a reload | the old panes' frames outlived the records a new controller made | fixed: a title row for a frame with no record draws nothing, and such a pane retires itself and its frame on its next command |
 | the prompt appears in the parent frame | `childframe-wm-input-style` is set to `parent`, or an external package like `vertico-posframe` is active | set `childframe-wm-input-style` to `'popup` (takes effect immediately without reopening panes) |
-| seams show text from behind | the mat frame was deleted (a reload resets it) | any retile recreates it; `C-c w g` forces one |
-| `C-c w g` refuses a value | gap must be a whole number of pixels | pass an integer |
+| seams show text from behind | the mat frame was deleted (a reload resets it) | any retile recreates it; `M-x childframe-wm-set-tile-gap` forces one |
+| `childframe-wm-set-tile-gap` refuses a value | gap must be a whole number of pixels | pass an integer |
 
 ## 19. Where the code lives
 

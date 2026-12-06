@@ -1,5 +1,6 @@
 ;;; childframe-wm-present.el --- Presenters: real child frames or a recorder -*- lexical-binding: t; -*-
 
+;; Copyright (C) 2026 Kinneyzhang
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 ;;; Commentary:

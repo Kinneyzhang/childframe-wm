@@ -1,43 +1,63 @@
 # Changelog
 
-## Unreleased
+All notable changes to `childframe-wm` are documented in this file.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
 
 ### Added
 
-- A controller with window records, a stacking order, focus history, workspaces
-  and close policies.
-- A `null` presenter for batch tests and a `frames` presenter that opens a real
-  child frame per window.
-- Title-bar layouts for macOS and Windows, derived from the window system and
-  overridable with `childframe-wm-title-style`.
-- Interactive commands on the `C-c w` prefix: open a file or a buffer, cycle,
-  close, minimize and restore.
-- Minimized windows keep their record and can be brought back with
-  `childframe-wm-cycle` or `childframe-wm-restore-window`.
-- Workspaces: `childframe-wm-switch-workspace` hides the windows of the others,
-  and a window joins a workspace at open time.
-- Geometry commands `childframe-wm-move`, `-resize`, `-maximize`, `-unmaximize`
-  and `-toggle-maximize`; geometry the user drags is written back to the record.
-- A dock in the tab bar (`childframe-wm-dock-mode`) with one clickable chip per
-  window; the real tabs keep their space and the chips give way first.
-- Sessions: `childframe-wm-save-session`, `-restore-session` and an automatic
-  save of the default controller when Emacs exits.
-- `:keys' and `:fit' window policies, plus `childframe-wm-fit'.
-- The controller keeps the frame it floats over, so windows opened one after
-  another stay siblings instead of nesting inside the previous child frame.
-- `childframe-wm-status-line` echoes the focused window's mode line, because a
-  child frame has none.
-- Layouts: `floating` and `tile` per controller, with the `master`, `grid` and
-  `columns` tile styles, `childframe-wm-master-count`, `-master-size`, `-tile-gap`
-  and `childframe-wm-swap-master` (`C-c w l`, `C-c w x`).
-- A focused window is raised above its siblings, so clicking a window that was
-  behind another one brings it to the front.
-- Taskbar buttons keep the order the windows were opened in, and a click runs
-  through `menu-item`, the same mechanism the tab bar uses for its own buttons.
-- Maximizing and tiling stay inside the parent frame's text area, so they never
-  cover the tab bar.
-- Dismiss policies: a number closes the window after that many seconds, `t`
-  closes it when it loses the focus.
-- Close policy `bury` now really buries the buffer.
-- The title bar follows a resize and repaints its controls on focus changes, and
-  reveals the control symbols when the pointer rests on them.
+- **Controller & presenters**: Core controller managing window records, stacking
+  order, focus history, workspaces, layouts, undo snapshots, and close/dismiss
+  policies, with `frames` (real child frames) and `null` (headless batch/test)
+  presenters.
+- **Three layouts**: Automatic `tile` (`master`, `grid`, `columns`), manual
+  binary split `tree` with orthogonal-axis balancing, and free `floating`
+  placement, plus `childframe-wm-balance`, `childframe-wm-set-tile-style`,
+  `childframe-wm-set-tile-gap`, `childframe-wm-swap-master-focused`, and
+  customizable `childframe-wm-layout-labels`.
+- **Native per-pane tabs**: `tab-line`-based tab strips with zero scroll
+  overhead, modified `*` badges, full-path tooltips, independent per-tab
+  `point`/`window-start` memory, `+N` overflow picker, middle-click close,
+  reordering, cross-pane merging, and drag-out splitting.
+- **Direct mouse gestures**: Drag title bars to move or split panes; drag edges,
+  fringes, corners, or the 8 px mat gutter (including 4-way intersections) to
+  resize seams; press `ESC` or `C-g` to cancel and revert.
+- **Workspaces & taskbar**: Create, switch, rename, and delete workspaces
+  (`childframe-wm-delete-workspace`), move panes across workspaces, and manage
+  everything from the tab-bar taskbar (`childframe-wm-dock-mode`) ordered as
+  `[active panes] │ [⌂ workspaces +] │ [layout]`.
+- **Centred prompt & `display-buffer` popups**: Centred minibuffer overlay
+  (`childframe-wm-input-style`) and `childframe-wm-display-buffer-mode` to route
+  `*Help*`, `*grep*`, `*compilation*`, and `*Completions*` into transient
+  floating popups (or tabs/splits) without disrupting tiled layouts.
+- **Sessions & undo**: `:version 2` session save/restore (workspaces, layout,
+  tile style, focus, trees, weights, per-tab cursor state) with dead-buffer
+  pruning, plus 20-step undo history.
+- **Theme-derived palette**: Adaptive light/dark palette enforcing WCAG AA
+  contrast (`>= 4.5:1`) on text and all tab chips (active, unfocused, and idle).
+- **Packaging & GitHub workflows**: `.eln`-safe automatic `lisp/` loading,
+  autoloaded global minor modes, zero-hardcoded-keybindings `childframe-wm-mode`
+  with optional unbound `childframe-wm-command-map`, 84 ERT acceptance tests,
+  GitHub Actions CI/Release workflows, and YAML issue templates.
+
+### Changed
+
+- Removed the hardcoded `C-c w` prefix binding from `childframe-wm-mode-map` to
+  comply with Emacs Key Binding Conventions; all operations are provided as
+  interactive commands (`childframe-wm-*`) with `childframe-wm-command-map`
+  available as an optional unbound prefix map.
+- Moved single-window merging from per-keystroke `post-command-hook` to
+  `window-configuration-change-hook`, and isolated solo maximize and home state
+  per workspace.
+
+### Fixed
+
+- Rebind shared split buffers to the surviving pane on close instead of retiring
+  live frames; clean up dead tabs and panes automatically via `kill-buffer-hook`.
+- Preserve existing `tab-bar-format-align-right` when toggling
+  `childframe-wm-dock-mode`, and ignore middle-clicks on non-pane dock items.
+- Fix directional focus alignment, forward same-pane tab moves, dead-buffer
+  session restore pruning, and `tree-drop` undo from `tile` layout.

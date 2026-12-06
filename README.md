@@ -1,108 +1,163 @@
 # childframe-wm
 
-Floating windows for Emacs. Each window is a real child frame that shows an
-ordinary buffer, so isearch, completion, major modes and your own key bindings
-work inside it without any of them being rewritten. A controller keeps the
-window records, the stacking order, the focus history, the workspaces and the
-geometry; the frames are only how a controller draws itself.
+English | [简体中文](README.zh-CN.md)
+
+[![CI](https://github.com/Kinneyzhang/childframe-wm/actions/workflows/ci.yml/badge.svg)](https://github.com/Kinneyzhang/childframe-wm/actions/workflows/ci.yml)
+[![Repository structure](https://github.com/Kinneyzhang/childframe-wm/actions/workflows/structure.yml/badge.svg)](https://github.com/Kinneyzhang/childframe-wm/actions/workflows/structure.yml)
+[![License: GPL-3.0-or-later](https://img.shields.io/badge/License-GPLv3%2B-blue.svg)](LICENSE)
+[![Emacs 30.1+](https://img.shields.io/badge/Emacs-30.1%2B-7F5AB6.svg)](https://www.gnu.org/software/emacs/)
+
+A child-frame window manager for Emacs supporting tiled, split-tree, and floating
+layouts, per-pane tabs, workspaces, a tab-bar taskbar, a centred minibuffer
+popup, and transient `display-buffer` popups.
+
+Each pane is a real child frame showing an ordinary Emacs buffer, so `isearch`,
+completion, major modes, and your own key bindings continue to work natively. A
+controller tracks window records, stacking order, focus history, workspaces, and
+geometry; child frames are purely its presentation layer.
 
 ```
-  ┌──────────────────────────────────────────────┐
-  │  notes.org  todo.org                         │  ← native tab-line strip, click or drag
-  ├──────────────────────────────────────────────┤
-  │ * [X]   the taskbar (panes │ ⌂ ws + │ layout)│
-  │   - [X] floating, tree and tiled layouts     │
-  │   - [X] sessions, workspaces and undo        │
-  └──────────────────────────────────────────────┘
+  ┌───────────────────────────────────────────────────────────┐
+  │  notes.org*  todo.org                                     │  ← native tab-line strip
+  ├───────────────────────────────────────────────────────────┤
+  │  * [X] tiled, split-tree, and floating layouts            │
+  │  * [X] per-pane tabs, workspaces, undo, and sessions      │
+  │  * [X] taskbar: [panes] │ [⌂ workspaces +] │ [layout]     │
+  └───────────────────────────────────────────────────────────┘
 ```
 
-## What it gives you
+## Features
 
-- **Real buffers.** A window holds a buffer, not a rendered picture of one, with 10px fringe padding immune to `margin-mode`.
-- **Three layouts.** `floating` panes you place and drag, `tile` arrangements
-  (`master`, `grid`, `columns`) that fill the frame by themselves, and `tree`
-  where a drop or a split decides the arrangement. The mode line and far-right taskbar badge name the
-  current one (`平铺` / `分割` / `浮动`) and a click cycles it; what a drag does follows the layout.
-- **A taskbar.** At the right end of the tab bar, ordered `[active workspace panes] │ [⌂ workspaces +] │ [layout]`. Clicking a workspace switches to it and updates the panes on its left; clicking a pane focuses or restores it; middle-clicking closes it.
-- **Tabs.** A pane's title row is a strip of tabs: add, switch, close, modified `*` badges, independent cursor memory per tab, and drag a tab into another pane or out into a pane of its own.
-- **Workspaces.** Panes belong to a workspace; create, rename, delete, or move panes across workspaces; switching hides the others.
-- **Popup buffers.** Optional `childframe-wm-display-buffer-mode` routes `*Help*`, `*grep*`, `*compilation*`, and `*Completions*` opened from a pane into transient floating popups (or tabs/splits) without breaking your tiled layout; press `q` to dismiss.
-- **Sessions.** The default controller writes its panes, their tabs and the
-  arrangement to disk when Emacs exits and reopens them later.
-- **No mode line in a pane.** The title row is the whole chrome; the parent
-  frame keeps the mode line that names the layout.
-- **Emacs keys keep their meaning.** Inside a pane, `C-x 2`, `C-x o`,
-  `C-x 1` and the tab keys act on panes and tabs through `remap`, so nothing has
-  to be relearned and `C-x` keeps working.
+- **Real buffers**: Every pane displays a live buffer with 10 px fringe padding unaffected by `window-margins`.
+- **Three layouts**: Automatic `tile` (`master`, `grid`, `columns`), manual binary split `tree` (preserving orthogonal widths across splits and layout switches), and free `floating` placement.
+- **Native per-pane tabs**: Rendered in `tab-line` with zero scroll overhead, modified `*` badges, full-path tooltips, independent per-tab `point`/`window-start` memory, `+N` overflow picker, drag-to-reorder, and drag-out to split.
+- **Direct mouse manipulation**: Drag title bars to move or split panes; drag borders, fringes, corners, or the 8 px gutter (including 4-way intersections) to resize; press `ESC` or `C-g` to cancel.
+- **Taskbar & workspaces**: Tab-bar taskbar `[active panes] │ [⌂ workspaces +] │ [layout]`; create, rename, delete workspaces, and move panes across them with per-workspace trees and solo state.
+- **Transient popups & centred prompt**: Centred minibuffer overlay (`childframe-wm-input-style`) and optional `childframe-wm-display-buffer-mode` to show `*Help*`, `*grep*`, `*compilation*`, and `*Completions*` without breaking tiled layouts.
+- **Emacs-friendly key design**: No global keyboard prefix is bound by default; every action is an interactive command for you to bind as you prefer. Inside a pane, standard Emacs window/tab commands (`split-window-below`, `other-window`, `delete-window`, etc.) are automatically remapped via `[remap ...]`.
+- **Sessions & undo**: Up to 20 undo steps across layouts/tabs, plus automatic session save/restore on exit.
 
 ## Requirements
 
-Emacs 30.1 or newer for the mouse-driven frame geometry. A graphical display is
-needed for the `frames` presenter; Emacs 31 can also draw child frames in a
-terminal. Nothing else is required: a pane shows an ordinary buffer, so a package
-that draws into one (ETAF, for instance) appears in a pane without being asked.
-Everything else, including the controller and the layouts, runs in batch with the
-`null` presenter.
+- **Emacs 30.1** or newer (zero external Lisp or binary dependencies).
+- Graphical display (macOS, Windows, Linux X11/PGTK) or Emacs 31 `tty-child-frames` for the `frames` presenter.
+- Headless batch execution is supported everywhere via the `null` presenter.
 
-## Install
+## Installation
+
+### Emacs 30+ built-in `package-vc-install`
+
+```elisp
+(package-vc-install "https://github.com/Kinneyzhang/childframe-wm")
+```
+
+### `use-package` with `:vc` (recommended)
+
+`childframe-wm-mode` binds **no global keyboard shortcuts by default**. Bind individual commands to your own keys, or bind the optional `childframe-wm-command-map` to a prefix key of your choice:
+
+```elisp
+(use-package childframe-wm
+  :vc (:url "https://github.com/Kinneyzhang/childframe-wm"
+       :rev :newest)
+  :bind
+  ;; Option A: bind individual commands directly to your preferred keys
+  (("s-o" . childframe-wm-open-file)
+   ("s-b" . childframe-wm-open-buffer)
+   ("s-n" . childframe-wm-cycle)
+   ("s-l" . childframe-wm-toggle-layout)
+   ("s-=" . childframe-wm-balance)
+   ("s-u" . childframe-wm-undo))
+  :config
+  ;; Option B: optionally bind the ready-made prefix map to any prefix you choose
+  ;; (keymap-global-set "C-c w" childframe-wm-command-map)
+  (childframe-wm-mode 1)                 ; pane chrome mouse handling + layout indicator
+  (childframe-wm-dock-mode 1)            ; taskbar in the tab bar
+  (childframe-wm-display-buffer-mode 1)) ; optional: route *Help*/*grep* popups into panes
+```
+
+### Manual installation
+
+```sh
+git clone https://github.com/Kinneyzhang/childframe-wm.git ~/src/childframe-wm
+```
 
 ```elisp
 (add-to-list 'load-path "~/src/childframe-wm")
-(add-to-list 'load-path "~/src/childframe-wm/lisp")
 (require 'childframe-wm)
-(childframe-wm-mode 1)                ; the C-c w prefix
-(childframe-wm-dock-mode 1)           ; the taskbar in the tab bar
-(childframe-wm-display-buffer-mode 1) ; optional: route *Help*/*grep* popups into panes
+(childframe-wm-mode 1)
+(childframe-wm-dock-mode 1)
 ```
 
-`childframe-wm-dock-mode` turns the tab bar on, because that row is the only
-place Emacs reserves for a taskbar, and turns it off again when the dock was the
-one that turned it on.
+Adding only the repository root to `load-path` is sufficient (the entry file automatically locates `lisp/`, including under native compilation `.eln`).
 
-## First steps
+## Interactive Commands
 
-| Key | What it does |
-| --- | --- |
-| `C-c w f` | open a file in a pane |
-| `C-c w b` | open a buffer in a pane |
-| `C-c w n` | next pane (`C-x o` does the same inside a pane) |
-| `C-c w c` | close the focused pane (`C-x 0`) |
-| `C-c w m` / `r` | minimize it, or bring a minimized pane back |
-| `C-c w h` `j` `k` `l` | focus the pane in that direction |
-| `C-c w s` / `v` | split the focused pane below or right (`C-x 2` / `C-x 3`) |
-| `C-c w L` / `y` / `=` | cycle layout (`tree`/`tile`/`floating`), pick tile style, or balance ratios |
-| `C-c w g` | set the gap between panes |
-| `C-c w u` | undo the last layout or tab change |
-| `C-c w o` | back to the parent frame (`C-x 5 o`) |
-| `C-c w T` / `]` / `[` | close, next or previous tab |
-| `C-c w w` / `S` / `R` / `D` / `V` | switch, create, rename, delete workspace, or move focused pane |
-| `C-c w <arrow>` | move the pane by 10 pixels; with Shift, resize it |
+Invoke via `M-x` or bind to your own keys:
 
-The manual lists every command and every variable.
+| Category | Command | Description |
+| --- | --- | --- |
+| **Panes** | `childframe-wm-open-file` | Open a file in a new pane |
+| | `childframe-wm-open-buffer` | Open a buffer in a new pane |
+| | `childframe-wm-close-focused` | Close the focused pane |
+| | `childframe-wm-minimize-focused` / `childframe-wm-restore-window` | Minimize or restore a pane |
+| | `childframe-wm-toggle-maximize-focused` | Solo-maximize or restore the focused pane |
+| | `childframe-wm-home` | Park panes to return to parent frame (toggle) |
+| **Navigation** | `childframe-wm-cycle` | Cycle to the next visible pane |
+| | `childframe-wm-focus-left` / `down` / `up` / `right` | Move focus directionally |
+| **Layout** | `childframe-wm-split-below` / `childframe-wm-split-right` | Split the focused pane vertically or horizontally |
+| | `childframe-wm-toggle-layout` | Cycle layouts (`tree` → `tile` → `floating`) |
+| | `childframe-wm-set-tile-style` | Pick `tile` style (`master`, `grid`, `columns`) |
+| | `childframe-wm-balance` | Rebalance split-tree ratios or reset tile weights |
+| | `childframe-wm-set-tile-gap` | Set the pixel gap between panes |
+| | `childframe-wm-swap-master-focused` | Move focused pane to the `master` slot |
+| | `childframe-wm-nudge` | Arrow-key move / Shift-arrow resize (repeatable) |
+| **Tabs** | `childframe-wm-tab-new-buffer` / `childframe-wm-tab-new` | Add a tab from a buffer or duplicate current tab |
+| | `childframe-wm-tab-close-focused` / `childframe-wm-tab-close-others-focused` | Close current or other tabs |
+| | `childframe-wm-tab-next-focused` / `childframe-wm-tab-previous-focused` | Cycle tabs in the focused pane |
+| | `childframe-wm-tab-goto` | Jump to the Nth tab |
+| **Workspaces** | `childframe-wm-switch-workspace-interactively` | Switch workspace |
+| | `childframe-wm-new-workspace` / `childframe-wm-rename-current-workspace` | Create or rename workspace |
+| | `childframe-wm-delete-current-workspace` | Delete workspace and migrate its panes |
+| | `childframe-wm-move-focused-to-workspace` | Move focused pane to another workspace |
+| **History & Session** | `childframe-wm-undo` | Undo the last layout or tab change |
+| | `childframe-wm-save-session` / `childframe-wm-restore-session` | Save or restore workspace/pane/tab session |
 
-Drag a window by its title bar. Drag its edge, fringe, or the visible gutter
-between two panes to resize it (`ESC`/`C-g` cancels); the new geometry is
-written back into the record, so the next command starts from where the window
-really is.
+Inside any pane, Emacs's standard window and tab commands (`split-window-below`, `split-window-right`, `delete-window`, `delete-other-windows`, `other-window`, `other-frame`, `windmove-*`, `tab-new`, `tab-next`, `tab-previous`, `tab-close`, `tab-close-other`, and `quit-window` on popups) are automatically remapped to act on panes and tabs regardless of what keys you bind them to.
 
 ## Documentation
 
-- [docs/manual.md](docs/manual.md) — concepts, every command, layout tuning,
-  policies, sessions, batch use and troubleshooting.
-- [docs/manual.zh-CN.md](docs/manual.zh-CN.md) — the same manual in Chinese.
-- The Commentary in `childframe-wm.el` is the authoritative list of public
-  functions and variables, with their signatures.
+- [docs/manual.md](docs/manual.md) — Complete English manual (concepts, commands, customization, mouse gestures, sessions, batch usage, and troubleshooting).
+- [docs/manual.zh-CN.md](docs/manual.zh-CN.md) — Complete Chinese manual.
+- [docs/architecture.zh-CN.md](docs/architecture.zh-CN.md) — Architecture design and GUI measurements.
+- [CHANGELOG.md](CHANGELOG.md) — Release history.
+- The `Commentary` section in [childframe-wm.el](childframe-wm.el) is the authoritative Public API reference.
 
-## Development
+## Development, Contributing & Releases
+
+### Local checks
 
 ```sh
-make check     # structure, 83 ERT scenarios, public API signatures
-make compile   # byte-compile with warnings as errors
-make test      # the ERT scenarios alone
+make setup-hooks  # install repository pre-commit and commit-msg hooks
+make check        # structure check (policy 12), zero-warning byte-compile, 84 ERT tests, API check
+make compile      # byte-compile with warnings as errors
+make test         # run ERT acceptance tests only (uses headless `null` presenter)
 ```
 
-The tests use the `null` presenter, so they never touch a frame.
+### Contributing guidelines
+
+1. Keep commits in [Conventional Commits](https://www.conventionalcommits.org/) format (`type(scope): summary`, <= 72 chars) with a descriptive body and a `Validation:` line reporting checks run (validated by [scripts/check-commit-message.py](scripts/check-commit-message.py)).
+2. Keep public API changes documented in [childframe-wm.el](childframe-wm.el)'s `Commentary` and covered by public-API ERT tests registered in [tests/acceptance.json](tests/acceptance.json).
+3. Run `make check` before opening a pull request; GitHub Actions verifies both [CI](.github/workflows/ci.yml) and [Repository structure](.github/workflows/structure.yml).
+
+### Release process
+
+Releases follow [Semantic Versioning](https://semver.org/):
+
+1. Update `;; Version:` in [childframe-wm.el](childframe-wm.el) and move entries under a dated version heading in [CHANGELOG.md](CHANGELOG.md).
+2. Run `make check` and verify clean native/byte compilation.
+3. Commit the version bump, push `main`, and push an annotated tag `vX.Y.Z` (matching `;; Version:`).
+4. [Release workflow](.github/workflows/release.yml) automatically validates the version match, runs `make check`, builds the tarball and `SHA256SUMS.txt`, and publishes the GitHub Release.
 
 ## License
 
-GPL-3.0-or-later.
+Licensed under the [GNU General Public License v3.0 or later](LICENSE) (`GPL-3.0-or-later`).
