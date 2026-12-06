@@ -4,26 +4,40 @@
 
 ;;; Commentary:
 
-;; Internal: the `frames' presenter.  One child frame per window, its title bar
-;; on the header line through the window parameter `header-line-format', so the
-;; buffer keeps its own mode line and header line untouched.
-;;
-;; Colours come from the frame's theme: the window surface is lifted from the
-;; frame background, the title row a little more, and the border more again.  A
-;; dark theme lifts toward white, a light theme toward black.
+;; Internal: the `frames' presenter.  One child frame per window, with its
+;; mode line hidden per-window (`mode-line-format' window parameter) and its
+;; title/tab strip rendered in the window's native `tab-line' chrome
+;; (`tab-line-format' window parameter) with a fixed height pinned to the
+;; parent frame's default font.  Buffers are never mutated with overlays and
+;; scrolling runs at native speed with zero hooks.
 
 ;;; Code:
 
 (require 'cl-lib)
 (require 'color)
 (require 'childframe-wm-record)
+(require 'childframe-wm-theme)
 (require 'childframe-wm-title)
 (require 'childframe-wm-minibuffer)
 (require 'childframe-wm-drag)
 
 (defvar cfwm--controllers)
-(declare-function cfwm--pane-padding "childframe-wm" ())
+(defvar cfwm-surface--pane-mode)
+(defvar cfwm-surface--palettes)
 (declare-function cfwm--pane-buffer-setup "childframe-wm" (buffer controller id))
+(declare-function cfwm--refresh-dock "childframe-wm" ())
+(declare-function cfwm--announce-focus "childframe-wm" (controller))
+(declare-function cfwm--sync-selected-pane "childframe-wm" (controller id))
+(declare-function cfwm-drag--clear-cache "childframe-wm-drag" ())
+(declare-function cfwm-drag--mouse-2-up "childframe-wm-drag" (event))
+(declare-function cfwm-drag--tab-line-up "childframe-wm-drag" (event))
+(declare-function cfwm-drag--pointer-point "childframe-wm-drag" (position))
+(declare-function cfwm-drag--mat-press "childframe-wm-drag" (event))
+(declare-function cfwm-input--restyle "childframe-wm-minibuffer" (&optional frame))
+(declare-function cfwm-input--cleanup "childframe-wm-minibuffer" ())
+(declare-function cfwm-dock--restyle "childframe-wm-dock" (&optional frame))
+(declare-function childframe-wm-dock-enabled-p "childframe-wm-dock" ())
+(declare-function childframe-wm-quit-popup-window "childframe-wm" ())
 
 (declare-function childframe-wm-split-below "childframe-wm" ())
 (declare-function childframe-wm-split-right "childframe-wm" ())
@@ -41,26 +55,32 @@
 (declare-function childframe-wm-tab-next-focused "childframe-wm" (&optional n))
 (declare-function childframe-wm-close "childframe-wm" (controller id))
 (declare-function cfwm--window-record "childframe-wm" (controller id))
+(declare-function cfwm--push-undo "childframe-wm" (controller))
+(declare-function childframe-wm-resize-to "childframe-wm" (controller id sides position))
 (declare-function childframe-wm-retile "childframe-wm" (controller))
 (declare-function cfwm--controller-tile-weights "childframe-wm" (controller))
+(declare-function cfwm--controller-layout "childframe-wm" (controller))
+(declare-function cfwm--controller-presenter "childframe-wm" (controller))
 (declare-function cfwm--tile-area "childframe-wm" (controller))
 (declare-function cfwm--controller-windows "childframe-wm" (controller))
 (declare-function cfwm--controller-parent "childframe-wm" (controller))
 (declare-function cfwm--controller-p "childframe-wm" (object))
 (declare-function cfwm--controller-window-list "childframe-wm" (controller))
-(declare-function cfwm--window-id "childframe-wm-record" (window))
-(declare-function childframe-wm-minimize "childframe-wm" (controller id))
-(declare-function childframe-wm-toggle-maximize "childframe-wm" (controller id))
 
 (defvar cfwm-surface--painted-selection nil
   "Frame the title rows were last painted for.")
-
-(declare-function childframe-wm-palette "childframe-wm-theme" (&optional frame))
 
 (defvar childframe-wm-title-style 'auto
   "Which title-bar layout to draw: `auto' derives it from the window system.
 `ns' puts round controls on the left with a centred title; `w32' puts caption
 buttons on the right with a left-aligned title.  Nil draws no title bar.")
+
+(defcustom childframe-wm-pane-padding 10
+  "Inner left and right pixel padding (via fringes) inside every pane frame.
+Because fringes are independent of `window-margins', packages such as
+`margin-mode' cannot erase this horizontal breathing room or loop against it."
+  :type 'integer
+  :group 'childframe-wm)
 
 (defun childframe-wm-surface-supported-p ()
   "Return non-nil where a child frame can be displayed."
@@ -89,35 +109,46 @@ seam look like a tear in the layout."
                    (eq (frame-parent other) parent))
           (ignore-errors (delete-frame other t))))
       (setq frame
-            (make-frame (list (cons 'parent-frame parent)
-                              (cons 'cfwm-role 'mat)
-                              (cons 'undecorated t)
-                              (cons 'no-accept-focus t)
-                              (cons 'no-focus-on-map t)
-                              (cons 'skip-taskbar t)
-                              (cons 'minibuffer nil)
-                              (cons 'cursor-type nil)
-                              (cons 'tab-bar-lines 0)
-                              (cons 'tab-line-lines 0)
-                              (cons 'menu-bar-lines 0)
-                              (cons 'tool-bar-lines 0)
-                              (cons 'vertical-scroll-bars nil)
-                              (cons 'horizontal-scroll-bars nil)
-                              (cons 'internal-border-width 0)
-                              (cons 'background-color (cfwm-surface--mat-colour parent)))))
-      (let ((buffer (get-buffer-create " *cfwm-mat*")))
+            (let ((frame-resize-pixelwise t))
+              (make-frame (list (cons 'parent-frame parent)
+                                (cons 'cfwm-role 'mat)
+                                (cons 'undecorated t)
+                                (cons 'no-accept-focus t)
+                                (cons 'no-focus-on-map t)
+                                (cons 'skip-taskbar t)
+                                (cons 'minibuffer nil)
+                                (cons 'cursor-type nil)
+                                (cons 'tab-bar-lines 0)
+                                (cons 'tab-line-lines 0)
+                                (cons 'menu-bar-lines 0)
+                                (cons 'tool-bar-lines 0)
+                                (cons 'vertical-scroll-bars nil)
+                                (cons 'horizontal-scroll-bars nil)
+                                (cons 'drag-with-tab-line nil)
+                                (cons 'drag-internal-border nil)
+                                (cons 'left-fringe 0)
+                                (cons 'right-fringe 0)
+                                (cons 'internal-border-width 0)
+                                (cons 'background-color (cfwm-surface--mat-colour parent))))))
+      (let ((buffer (get-buffer-create " *cfwm-mat*"))
+            (mat-map (make-sparse-keymap)))
+        (define-key mat-map [down-mouse-1] #'cfwm-drag--mat-press)
         (with-current-buffer buffer
           (setq-local mode-line-format nil)
           (setq-local header-line-format nil)
           (setq-local cursor-type nil)
-          (setq-local truncate-lines t))
+          (setq-local truncate-lines t)
+          (use-local-map mat-map))
         (set-window-buffer (frame-root-window frame) buffer)
         (set-window-dedicated-p (frame-root-window frame) t))
       (setq cfwm-surface--mats
             (cons (cons parent frame) (assq-delete-all parent cfwm-surface--mats)))
-      ;; the panes were created before their desk, so put them back on top
+      ;; the panes were created before their desk, so put visible ones back on top
+      ;; without waking hidden panes belonging to other workspaces or minimized ones
       (dolist (pane (cfwm-surface--frames))
-        (when (and (cfwm--live-frame-p pane) (eq (frame-parent pane) parent))
+        (when (and (cfwm--live-frame-p pane)
+                   (eq (frame-parent pane) parent)
+                   (frame-visible-p pane))
           (ignore-errors (raise-frame pane)))))
     frame))
 
@@ -132,15 +163,74 @@ AREA nil drops the mat: nothing is left for it to sit behind."
           (rect (list (nth 0 area) (nth 1 area) (nth 2 area) (nth 3 area))))
       (childframe-wm-surface-move frame rect))))
 
+(defconst cfwm-surface--tab-line-spec
+  '((:eval (cfwm-surface--tab-line-value)))
+  "Window `tab-line-format' parameter that reads the frame's cached title bar.")
+
+(defun cfwm-surface--escape-percent (str)
+  "Escape `%' in STR to `%%' while preserving text properties on each match."
+  (if (and (stringp str) (string-match-p "%" str))
+      (replace-regexp-in-string
+       "%"
+       (lambda (m)
+         (apply #'propertize "%%" (text-properties-at 0 m)))
+       str t t)
+    str))
+
+(defun cfwm-surface--tab-line-value ()
+  "Return the cached `%' -escaped title strip for the window being drawn.
+Stored pre-escaped in `cfwm-tab-line-str' so `%'-constructs in file or buffer
+names display literally while scrolling does zero work."
+  (or (frame-parameter (window-frame) 'cfwm-tab-line-str) ""))
+
+(defun cfwm-surface--apply-rect (frame rect)
+  "Position and size FRAME so its outer pixel geometry matches RECT.
+Binds `frame-resize-pixelwise' to t and updates position and size atomically
+via `modify-frame-parameters' when possible, eliminating frame-grid rounding
+and visible move/resize double-jumps."
+  (when (cfwm--live-frame-p frame)
+    (let* ((frame-resize-pixelwise t)
+           (x (nth 0 rect))
+           (y (nth 1 rect))
+           (w (nth 2 rect))
+           (h (nth 3 rect))
+           (extra-w (max 0 (- (frame-pixel-width frame) (frame-text-width frame))))
+           (extra-h (max 0 (- (frame-pixel-height frame) (frame-text-height frame))))
+           (tw (max 1 (- w extra-w)))
+           (th (max 1 (- h extra-h))))
+      (unless (and (equal (frame-position frame) (cons x y))
+                   (= (frame-pixel-width frame) w)
+                   (= (frame-pixel-height frame) h))
+        (modify-frame-parameters
+         frame
+         (list (cons 'left x)
+               (cons 'top y)
+               (cons 'width (cons 'text-pixels tw))
+               (cons 'height (cons 'text-pixels th))))
+        ;; second pass if first-time chrome metrics shifted after resizing
+        (unless (and (equal (frame-position frame) (cons x y))
+                     (= (frame-pixel-width frame) w)
+                     (= (frame-pixel-height frame) h))
+          (let ((ew (max 0 (- (frame-pixel-width frame) (frame-text-width frame))))
+                (eh (max 0 (- (frame-pixel-height frame) (frame-text-height frame)))))
+            (set-frame-position frame x y)
+            (set-frame-size frame (max 1 (- w ew)) (max 1 (- h eh)) t)))))))
+
 (defun childframe-wm-surface-open (window controller)
-  "Create the frame for WINDOW of CONTROLLER and return it."
+  "Create the frame for WINDOW of CONTROLLER and return it.
+In `tile' and `tree' layouts the frame starts hidden so `childframe-wm-retile'
+places it at its final cell before it becomes visible, eliminating open/split
+flashing and jumping."
   (unless (childframe-wm-surface-supported-p)
     (signal 'childframe-wm-error (list "this display cannot show child frames")))
   (childframe-wm-input-enable)
-  (let* ((parent (or (cfwm--controller-parent controller) (selected-frame)))
+  (let* ((frame-resize-pixelwise t)
+         (parent (or (cfwm--controller-parent controller) (selected-frame)))
          (rect (cfwm--window-rect window))
+         (defer-show (memq (cfwm--controller-layout controller) '(tile tree)))
          (params `((parent-frame . ,parent)
                    (undecorated . t)
+                   (visibility . ,(not defer-show))
                    (left . ,(nth 0 rect))
                    (top . ,(nth 1 rect))
                    (minibuffer . ,(or (cfwm-input-window parent) nil))
@@ -148,77 +238,72 @@ AREA nil drops the mat: nothing is left for it to sit behind."
                    ;; `internal-border-width' and `child-frame-border-width'
                    ;; onto the same edge, and setting either to 0 draws none
                    (internal-border-width . 1)
+                   (left-fringe . ,(max 0 childframe-wm-pane-padding))
+                   (right-fringe . ,(max 0 childframe-wm-pane-padding))
                    (tab-bar-lines . 0)
                    (tool-bar-lines . 0)
                    (menu-bar-lines . 0)
                    (vertical-scroll-bars . nil)
                    (horizontal-scroll-bars . nil)
                    (drag-with-header-line . nil)
+                   (drag-with-tab-line . nil)
+                   (drag-internal-border . nil)
                    (top-visible . 24)
                    (bottom-visible . 24)
-                   (keep-ratio . t)
+                   (keep-ratio . nil)
                    (cfwm-role . pane)
                    (title . ,(cfwm--window-title window))))
          (frame (make-frame (if (cfwm--window-keys window)
                                 params
                               (cons '(no-accept-focus . t) params)))))
-    ;; width and height are pixel values, so they must not go through the
-    ;; character-based frame parameters.
-    ;; `set-frame-size' with PIXELWISE asks for the text area, while the frame
-    ;; reports its size including the internal border on both sides; without
-    ;; this the pane spills over its rect by two pixels and covers the mode line
-    (let ((border (* 2 (or (frame-parameter frame 'internal-border-width) 0))))
-      (set-frame-size frame (max 1 (- (nth 2 rect) border))
-                      (max 1 (- (nth 3 rect) border)) t))
     (set-frame-parameter frame 'cfwm-window (cfwm--window-title window))
     (set-frame-parameter frame 'cfwm-window-id (cfwm--window-id window))
     (set-frame-parameter frame 'cfwm-controller controller)
     (cfwm-surface--remember controller)
+    (let ((root (frame-root-window frame))
+          (buf (cfwm--window-buffer window)))
+      (set-window-buffer root buf)
+      (set-window-dedicated-p root (cfwm--window-dedicated window))
+      (set-window-parameter root 'mode-line-format 'none)
+      (set-window-parameter root 'tab-line-format cfwm-surface--tab-line-spec)
+      (set-frame-parameter frame 'cfwm-pane-buffer buf)
+      (set-frame-parameter frame 'cfwm-pane-buffer-name (and (buffer-live-p buf) (buffer-name buf)))
+      (set-frame-parameter frame 'cfwm-pane-modified
+                           (and (buffer-live-p buf) (buffer-file-name buf) (buffer-modified-p buf)))
+      (let ((pad (max 0 childframe-wm-pane-padding)))
+        (set-window-fringes root pad pad nil)))
     (cfwm-surface--restyle frame)
-    (let ((root (frame-root-window frame)))
-      (set-window-buffer root (plist-get (cfwm--window-host window) :buffer))
-      (set-window-dedicated-p root (cfwm--window-dedicated window)))
-    ;; a pane is a frame showing a buffer, whatever that buffer holds: ETAF
-    ;; mounts itself in one, and the grip, the tab strip and the pane keys work
-    ;; there exactly as they do over plain text
-    (with-current-buffer (window-buffer (frame-root-window frame))
-      (let ((buffer (window-buffer (frame-root-window frame))))
-        (cfwm-surface--hide-mode-line buffer)
-        (setq cfwm-surface--controller (frame-parameter frame 'cfwm-controller)
-              cfwm-surface--pane-id (frame-parameter frame 'cfwm-window-id))
-        (cfwm-drag-bind-pane buffer)
-        (cfwm-surface--pane-mode 1)))
-    ;; Focus first: the title row paints its controls from the focus state.
-    ;; `select-frame' alone leaves the window system's keyboard where it was,
-    ;; so the next keystroke would still reach the frame underneath.
-    (if (cfwm--window-keys window)
-        (select-frame-set-input-focus frame)
-      (select-frame frame))
+    (cfwm-surface--apply-rect frame rect)
+    (cfwm--pane-buffer-setup (window-buffer (frame-root-window frame))
+                             controller (cfwm--window-id window))
+    (unless defer-show
+      (if (cfwm--window-keys window)
+          (select-frame-set-input-focus frame)
+        (select-frame frame)))
     (cfwm-surface--title-bar frame)
     (cfwm-surface--start-tracking)
     frame))
 
+(defun cfwm-surface--delete-frame-overlay (frame)
+  "Clear cached title strip state on FRAME."
+  (when (cfwm--live-frame-p frame)
+    (set-frame-parameter frame 'cfwm-tab-line-str nil)))
+
 (defun childframe-wm-surface-close (frame)
   "Delete FRAME when it is still live."
   (when (cfwm--live-frame-p frame)
+    (cfwm-surface--delete-frame-overlay frame)
     (cfwm-surface--stop-tracking-if-idle)
-    (when (frame-parent frame)
+    (when (cfwm--live-frame-p (frame-parent frame))
       (select-frame (frame-parent frame)))
     (delete-frame frame)))
 
 (defun childframe-wm-surface-move (frame rect)
-  "Move FRAME to the position of RECT."
+  "Move and size FRAME to RECT."
   (when (cfwm--live-frame-p frame)
     (set-frame-parameter frame 'cfwm-syncing t)
     (unwind-protect
-        (progn
-          (set-frame-position frame (nth 0 rect) (nth 1 rect))
-          ;; `set-frame-size' with PIXELWISE asks for the text area, while the frame
-    ;; reports its size including the internal border on both sides; without
-    ;; this the pane spills over its rect by two pixels and covers the mode line
-    (let ((border (* 2 (or (frame-parameter frame 'internal-border-width) 0))))
-      (set-frame-size frame (max 1 (- (nth 2 rect) border))
-                      (max 1 (- (nth 3 rect) border)) t)))
+        (cfwm-surface--apply-rect frame rect)
       (set-frame-parameter frame 'cfwm-syncing nil))))
 
 (defun childframe-wm-surface-resize (frame rect)
@@ -234,13 +319,17 @@ AREA nil drops the mat: nothing is left for it to sit behind."
   "Put a hidden FRAME back on the display at the rect its record holds.
 A hidden child frame loses its geometry, so the record is the truth here."
   (when (cfwm--live-frame-p frame)
-    (make-frame-visible frame)
-    (let ((controller (frame-parameter frame 'cfwm-controller))
-          (id (frame-parameter frame 'cfwm-window-id)))
-      (let ((window (and controller id (cfwm--window-record controller id))))
-        (when window
-          (childframe-wm-surface-move frame (cfwm--window-rect window)))))
-    (raise-frame frame)))
+    (let* ((frame-resize-pixelwise t)
+           (controller (frame-parameter frame 'cfwm-controller))
+           (id (frame-parameter frame 'cfwm-window-id))
+           (window (and controller id (cfwm--window-record controller id)))
+           (rect (and window (cfwm--window-rect window))))
+      (when rect
+        (childframe-wm-surface-move frame rect))
+      (make-frame-visible frame)
+      (when (and rect (not (equal (cfwm-surface--frame-rect frame) rect)))
+        (childframe-wm-surface-move frame rect))
+      (raise-frame frame))))
 
 (defun childframe-wm-surface-raise (frame)
   "Raise FRAME above its siblings and give it the keyboard when it accepts it."
@@ -270,161 +359,115 @@ which controller the command belongs to.")
 (defvar-local cfwm-surface--pane-id nil
   "The pane of `cfwm-surface--controller' that shows this buffer.")
 
-(defvar-local cfwm-surface--saved-mode-line nil
-  "The buffer's own `mode-line-format', parked while a pane shows it.
-`mode-line-format' answers to the buffer, not to a window parameter, so a pane
-without a mode line has to take the value off the buffer and put it back when
-the last pane showing it closes.")
+(defun cfwm-surface--buffer-owner (buffer)
+  "Return `(CONTROLLER . ID)' for a live pane owning BUFFER, or nil."
+  (cl-loop for controller in cfwm--controllers
+           when (cfwm--controller-p controller)
+           thereis
+           (cl-loop for window in (cfwm--controller-window-list controller)
+                    when (or (eq (cfwm--window-buffer window) buffer)
+                             (cl-some (lambda (tab)
+                                        (eq (cfwm--tab-buffer tab) buffer))
+                                      (cfwm--window-tabs window)))
+                    return (cons controller (cfwm--window-id window)))))
 
-(defun cfwm-surface--hide-mode-line (buffer)
-  "Take BUFFER's mode line away while a pane shows it."
+(defun cfwm-surface--buffer-owned-p (buffer)
+  "Return non-nil when any live pane record in any controller references BUFFER."
+  (and (cfwm-surface--buffer-owner buffer) t))
+
+(defun cfwm-surface--release-buffer (buffer)
+  "Clean up pane-local state on BUFFER, or rebind it to a surviving owner pane."
   (when (buffer-live-p buffer)
-    (with-current-buffer buffer
-      (unless cfwm-surface--saved-mode-line
-        (setq cfwm-surface--saved-mode-line (cons t mode-line-format))
-        (setq-local mode-line-format nil)))))
-
-(defun cfwm-surface--show-mode-line (buffer)
-  "Give BUFFER its mode line back when no pane shows it any more."
-  (when (buffer-live-p buffer)
-    (with-current-buffer buffer
-      (when (and cfwm-surface--saved-mode-line
-                 (not (cl-some (lambda (frame)
-                                 (eq (window-buffer (frame-root-window frame)) buffer))
-                               (cfwm-surface--frames))))
-        (setq-local mode-line-format (cdr cfwm-surface--saved-mode-line))
-        (kill-local-variable 'cfwm-surface--saved-mode-line)))))
-
-(defvar-local cfwm-surface--title-overlay nil
-  "Overlay that draws the pane's title as its first row.")
+    (let ((owner (cfwm-surface--buffer-owner buffer)))
+      (with-current-buffer buffer
+        (if owner
+            (setq cfwm-surface--controller (car owner)
+                  cfwm-surface--pane-id (cdr owner))
+          (when cfwm-surface--pane-mode
+            (cfwm-surface--pane-mode -1))
+          (setq cfwm-surface--controller nil
+                cfwm-surface--pane-id nil))))))
 
 (defun cfwm-surface--show-title (frame root title style focus)
-  "Show TITLE on the first row of ROOT's buffer in FRAME.
-The row is buffer content shown through an overlay rather than a header line:
-a header line is the window system's, and on macOS a press there never reached
-the drag command, while buffer text properties always do."
-  (let* ((buffer (window-buffer root))
-         ;; a frame can outlive the record that described it: a reload makes a
-         ;; fresh controller while the frames of the old one are still on the
-         ;; screen.  Such a frame has no tabs to draw, and asking for them would
-         ;; signal on every command that repaints the row
-         (record (cfwm--window-record (frame-parameter frame 'cfwm-controller)
+  "Paint TITLE/tabs into ROOT's native `tab-line' chrome on FRAME.
+Because the strip lives in the window's `tab-line' parameter instead of a
+buffer overlay, it never inherits buffer heading faces or `text-scale-mode',
+never touches buffer text, and costs zero work during scrolling."
+  (let* ((record (cfwm--window-record (frame-parameter frame 'cfwm-controller)
                                       (frame-parameter frame 'cfwm-window-id)))
-         ;; the drawn row carries its own newline so the last cell of the line
-         ;; is part of the bar; the plain title fallback still needs one
-         (text (cond ((and record (eq style 'tty)) (concat title "\n"))
-                     (record (cfwm-title-string record (window-body-width root)
+         (text (cond ((and record (eq style 'tty)) nil)
+                     (record (cfwm-title-string record (window-total-width root)
                                                 focus frame))
-                     ((eq style 'tty) (concat title "\n"))
-                     (t nil))))
-    (with-current-buffer buffer
-      (if (null text)
-          (when (overlayp cfwm-surface--title-overlay)
-            (delete-overlay cfwm-surface--title-overlay)
-            (setq cfwm-surface--title-overlay nil))
-        ;; the row belongs on the first line the user can see, not on the
-        ;; buffer's first line: a scrolled pane would otherwise lose its row and
-        ;; look like a bare strip with no name and no handles
-        (let ((start (cfwm-surface--title-position root)))
-          (if (overlayp cfwm-surface--title-overlay)
-              (move-overlay cfwm-surface--title-overlay start
-                            (min (point-max) (1+ start))
-                            buffer)
-            (setq cfwm-surface--title-overlay
-                  (make-overlay start (min (point-max) (1+ start)) buffer))))
-        ;; the row is rebuilt whenever anything asks, and the selected frame
-        ;; follows the pointer across panes, so the redraw is skipped unless the
-        ;; text actually changed: a forced update per ask repaints the pane for
-        ;; nothing and reads as a flicker under the pointer.
-        ;; the comparison includes text properties: `equal' on strings compares
-        ;; characters only, so a change of colour alone would be skipped
-        (unless (equal-including-properties
-                 text (overlay-get cfwm-surface--title-overlay 'before-string))
-          (overlay-put cfwm-surface--title-overlay 'before-string text)
-          (force-window-update root))))))
+                     ((eq style 'tty) nil)
+                     (t (format " %s " title)))))
+    (if (null text)
+        (progn
+          (set-frame-parameter frame 'cfwm-tab-line-str nil)
+          (unless (eq (window-parameter root 'tab-line-format) 'none)
+            (set-window-parameter root 'tab-line-format 'none)
+            (force-mode-line-update)))
+      (let* ((escaped (cfwm-surface--escape-percent text))
+             (changed (not (equal-including-properties
+                            escaped (frame-parameter frame 'cfwm-tab-line-str))))
+             (need-param (not (equal (window-parameter root 'tab-line-format)
+                                     cfwm-surface--tab-line-spec))))
+        (when changed
+          (set-frame-parameter frame 'cfwm-tab-line-str escaped))
+        (when need-param
+          (set-window-parameter root 'tab-line-format cfwm-surface--tab-line-spec))
+        (when (or changed need-param)
+          (force-mode-line-update))))))
 
-(defun cfwm-surface--title-position (window)
-  "Return where WINDOW's tab row belongs: the first line it shows.
-A pane is a window like any other, so a long buffer scrolls inside it; the row
-has to travel with the scroll or the pane loses its name and its grip."
-  (let* ((buffer (window-buffer window))
-         (start (if (and (window-live-p window)
-                         (eq (window-buffer window) buffer))
-                    (window-start window)
-                  (with-current-buffer buffer (point-min)))))
-    (with-current-buffer buffer
-      (max (point-min) (min start (point-max))))))
-
-(defun cfwm-surface--pin-title (window start)
-  "Keep the tab row of WINDOW on START, the line this scroll leaves on top.
-The new start arrives as an argument because the window does not report it yet;
-asking the window here is what let the row scroll out of sight."
-  (when (and (window-live-p window)
-             (frame-parameter (window-frame window) 'cfwm-window-id))
-    (let ((buffer (window-buffer window)))
-      (with-current-buffer buffer
-        (when (overlayp cfwm-surface--title-overlay)
-          (let ((at (max (point-min) (min start (point-max)))))
-            (move-overlay cfwm-surface--title-overlay at
-                          (min (point-max) (1+ at))
-                          buffer)))))))
-
-(defun cfwm-surface--buffer-shown-p (buffer)
-  "Return non-nil when some pane still shows BUFFER."
-  (cl-some (lambda (frame)
-             (and (cfwm--live-frame-p frame)
-                  (window-live-p (frame-root-window frame))
-                  (eq (window-buffer (frame-root-window frame)) buffer)))
-           (cfwm-surface--frames)))
-
-(defun cfwm-surface--drop-title (buffer)
-  "Remove the tab row this package left in BUFFER, unless a pane still shows it.
-Two panes can show one buffer, and the row lives in the buffer rather than in
-the window: removing it for the pane that moved on would take the row of the
-pane that stayed."
-  (when (and (buffer-live-p buffer)
-             (not (cfwm-surface--buffer-shown-p buffer)))
-    (with-current-buffer buffer
-      (when (overlayp cfwm-surface--title-overlay)
-        (delete-overlay cfwm-surface--title-overlay))
-      (setq cfwm-surface--title-overlay nil))))
-
-(defun cfwm-surface--sync-tab-buffer (controller id buffer)
+(defun cfwm-surface--sync-tab-buffer (controller id buffer &optional renamed)
   "Make the active tab of pane ID show BUFFER.
 `C-x b' and `C-x C-f' mean \"show another file in this pane\", not \"open another
 pane\", so the tab's buffer and name follow the window; without this the row and
-the dock would keep naming the buffer the pane no longer displays."
+the dock would keep naming the buffer the pane no longer displays.  When RENAMED
+is non-nil, update the title after `rename-buffer' or `write-file'."
   (when (and controller id buffer (buffer-live-p buffer)
              (not (minibufferp buffer)))
     (let* ((window (cfwm--window-record controller id))
            (tab (and window (cfwm--window-active window))))
-      (when (and tab (not (eq (cfwm--tab-buffer tab) buffer)))
+      (when (and tab (or renamed (not (eq (cfwm--tab-buffer tab) buffer))))
         (setf (cfwm--tab-buffer tab) buffer
               (cfwm--tab-title tab) (buffer-name buffer)
-              (cfwm--window-title window) (buffer-name buffer))))))
+              (cfwm--window-title window) (buffer-name buffer))
+        (cfwm--refresh-dock)
+        (when (eq (cfwm--window-frame window) (selected-frame))
+          (cfwm--announce-focus controller))))))
 
 (defun cfwm-surface--adopt-buffer (frame)
   "Make the buffer FRAME shows behave like a pane: keys, grip and edges.
-A pane can switch tabs or be pointed at another buffer, and the minor mode, the
-row's grip and the edge handles are buffer-local text properties; without this a
-second tab would show the row but answer no pane key and offer no boundary to
-drag."
-  (let* ((root (frame-root-window frame))
+A pane can switch tabs or be pointed at another buffer; without this a second
+tab would show the row but answer no pane key."
+  (let* ((frame-resize-pixelwise t)
+         (root (cfwm--live-window frame))
          (controller (frame-parameter frame 'cfwm-controller))
          (id (frame-parameter frame 'cfwm-window-id))
          (buffer (and (window-live-p root) (window-buffer root))))
     (when (and buffer controller id (cfwm--window-record controller id))
-      (let ((known (frame-parameter frame 'cfwm-pane-buffer)))
-        (unless (eq buffer known)
-          ;; the row lives in the buffer, so the one left behind has to go
+      (set-window-parameter root 'mode-line-format 'none)
+      (let ((pad (max 0 childframe-wm-pane-padding)))
+        (unless (equal (window-fringes root) (list pad pad nil nil))
+          (set-window-fringes root pad pad nil)))
+      (let ((known (frame-parameter frame 'cfwm-pane-buffer))
+            (known-name (frame-parameter frame 'cfwm-pane-buffer-name))
+            (cur-name (buffer-name buffer))
+            (cur-mod (and (buffer-file-name buffer) (buffer-modified-p buffer))))
+        (set-frame-parameter frame 'cfwm-pane-modified cur-mod)
+        (cond
+         ((not (eq buffer known))
+          (set-frame-parameter frame 'cfwm-pane-buffer buffer)
+          (set-frame-parameter frame 'cfwm-pane-buffer-name cur-name)
+          (cfwm-surface--sync-tab-buffer controller id buffer)
           (when (and known (buffer-live-p known) (not (eq known buffer)))
-            (cfwm-surface--drop-title known))
-          (set-frame-parameter frame 'cfwm-pane-buffer buffer))
-        (cfwm-surface--sync-tab-buffer controller id buffer)
-        (unless (and (with-current-buffer buffer
-                       (and cfwm-surface--pane-mode
-                            (eq cfwm-surface--pane-id id)))
-                     (with-current-buffer buffer
+            (cfwm-surface--release-buffer known)))
+         ((and known-name (not (equal cur-name known-name)))
+          (set-frame-parameter frame 'cfwm-pane-buffer-name cur-name)
+          (cfwm-surface--sync-tab-buffer controller id buffer t)))
+        (unless (with-current-buffer buffer
+                  (and cfwm-surface--pane-mode
+                       (eq cfwm-surface--pane-id id)
                        (eq cfwm-surface--controller controller)))
           (cfwm--pane-buffer-setup buffer controller id))))))
 
@@ -435,14 +478,12 @@ reason to draw a row.  Without this a repaint could ask for itself and Emacs
 would sit at full CPU instead of showing anything.")
 
 (defun cfwm-surface--title-bar (&optional frame)
-  "Rebuild FRAME's row from its tabs and width.
+  "Rebuild FRAME's `tab-line' title strip from its tabs and width.
 A timer may fire after the frame is gone, so a dead frame and a dead root window
-are skipped instead of reaching the window functions.  Drawing can change what a
-window shows, which announces itself as another reason to draw; the guard makes
-that second request a no-op instead of a loop that pins Emacs at full CPU."
+are skipped instead of reaching the window functions."
   (unless cfwm-surface--drawing
     (let* ((frame (or frame (selected-frame)))
-           (root (and (cfwm--live-frame-p frame) (frame-root-window frame)))
+           (root (cfwm--live-window frame))
            (cfwm-surface--drawing t))
       (when (and (cfwm--live-frame-p frame) (window-live-p root))
         (cfwm-surface--adopt-buffer frame)
@@ -451,7 +492,6 @@ that second request a no-op instead of a loop that pins Emacs at full CPU."
                (style (cfwm-title-system childframe-wm-title-style))
                (focus (cfwm-surface--focused-p frame)))
           (set-frame-parameter frame 'cfwm-drawn-focus focus)
-          (set-window-parameter root 'header-line-format nil)
           (cfwm-surface--show-title frame root title style focus))))))
 
 (defun cfwm-surface--mat-repaint (parent)
@@ -463,26 +503,21 @@ that second request a no-op instead of a loop that pins Emacs at full CPU."
         (set-face-background 'default colour frame)))))
 
 (defun cfwm-surface--theme-changed (&rest _)
-  "Repaint every pane and mat after the theme changed.
-A palette is derived from the frame's faces, so a new theme makes every stored
-one stale; without this the panes keep the previous theme's colours until they
-are reopened."
+  "Repaint every pane, mat, input popup and drag accent after a theme change.
+A palette is derived from the parent frame's faces, so a new theme makes every
+stored one stale; without this the surfaces keep the previous theme's colours."
   (clrhash cfwm-surface--palettes)
+  (cfwm-drag--clear-cache)
   (dolist (frame (cfwm-surface--frames))
     (let ((parent (frame-parent frame)))
       (cfwm-surface--restyle frame)
       (cfwm-surface--title-bar frame)
       (when parent (cfwm-surface--mat-repaint parent))))
   (dolist (pair cfwm-surface--mats)
-    (cfwm-surface--mat-repaint (car pair))))
-
-(defun cfwm-surface--live-p (frame)
-  "Return non-nil when FRAME is a frame that still exists.
-`frame-live-p' is not that question on this port: a frame deleted earlier in the
-same command can still be handed to it, and it signals instead of answering.
-Every sweep over the frames goes through here, so one dead object cannot take a
-command down with it."
-  (and (framep frame) (ignore-errors (cfwm--live-frame-p frame)) t))
+    (cfwm-surface--mat-repaint (car pair)))
+  (cfwm-input--restyle)
+  (when (fboundp 'cfwm-dock--restyle)
+    (cfwm-dock--restyle)))
 
 (defun cfwm-surface--frames ()
   "Return the live windows of every controller on this display."
@@ -497,30 +532,81 @@ command down with it."
 (defvar cfwm-surface--snap-timer nil
   "One-shot idle timer that puts tiled windows back where the layout wants them.")
 
-(defun cfwm-surface--snap-tiled ()
-  "Restore the tile geometry of a window the user just dragged.
-Running on an idle timer keeps the drag responsive: the frame follows the
-pointer, then settles back once, instead of fighting every motion event."
-  (setq cfwm-surface--snap-timer nil)
-  (dolist (frame (cfwm-surface--frames))
-    (let* ((controller (frame-parameter frame 'cfwm-controller))
-           (id (frame-parameter frame 'cfwm-window-id))
-           (window (and controller id (cfwm--window-record controller id))))
-      (when (and window
-                 (eq (cfwm--controller-layout controller) 'tile)
-                 (or (not (equal (cfwm-surface--frame-rect frame)
-                                 (cfwm--window-rect window)))
-                     ;; the panes cover an area that changed under them: a dock
-                     ;; line appeared, the frame was resized, or a sibling pane
-                     ;; moved the seam they were placed against
-                     (let ((shape (cfwm--controller-tile-weights controller)))
-                       (not (equal (plist-get shape :area)
-                                   (cfwm--tile-area controller))))))
-        (childframe-wm-retile controller)))))
+(defun cfwm-surface--native-resize (controller id old cur)
+  "Apply a native window-system border drag from OLD rect to CUR rect.
+On macOS NS, grabbing the outer 1-3px border of a child frame invokes native
+AppKit resizing without sending `down-mouse-1' to Emacs.  Only acts when the
+pointer is actually near the moved edge so spurious system/font jitter never
+mutates the layout."
+  (let* ((ox (nth 0 old)) (oy (nth 1 old))
+         (ow (nth 2 old)) (oh (nth 3 old))
+         (oright (+ ox ow)) (obottom (+ oy oh))
+         (cx (nth 0 cur)) (cy (nth 1 cur))
+         (cw (nth 2 cur)) (ch (nth 3 cur))
+         (cright (+ cx cw)) (cbottom (+ cy ch))
+         (pt (cfwm-drag--pointer-point (mouse-pixel-position)))
+         (px (car-safe pt))
+         (py (cdr-safe pt))
+         (sides nil)
+         (tx cx)
+         (ty cy))
+    (when (and px (>= (abs (- cw ow)) 4))
+      (let* ((left-d (abs (- cx ox)))
+             (right-d (abs (- cright oright)))
+             (side (if (> left-d right-d) 'left 'right))
+             (edge-x (if (eq side 'left) cx cright)))
+        (when (<= (abs (- px edge-x)) 48)
+          (setq sides (cons side sides) tx edge-x))))
+    (when (and py (>= (abs (- ch oh)) 4))
+      (let* ((top-d (abs (- cy oy)))
+             (bot-d (abs (- cbottom obottom)))
+             (side (if (> top-d bot-d) 'top 'bottom))
+             (edge-y (if (eq side 'top) cy cbottom)))
+        (when (<= (abs (- py edge-y)) 48)
+          (setq sides (cons side sides) ty edge-y))))
+    (when sides
+      (cfwm--push-undo controller)
+      (childframe-wm-resize-to controller id sides (cons tx ty)))))
 
-(defun cfwm-surface--schedule-snap (&rest _)
+(defun cfwm-surface--snap-tiled ()
+  "Reconcile a tiled or tree pane whose frame geometry changed externally.
+If the user resized a pane through the window system's native border handle,
+move the matching layout seam to match; otherwise snap the pane back to its
+layout cell."
+  (setq cfwm-surface--snap-timer nil)
+  (unless cfwm-drag--active
+    (dolist (frame (cfwm-surface--frames))
+      (let* ((controller (frame-parameter frame 'cfwm-controller))
+             (id (frame-parameter frame 'cfwm-window-id))
+             (window (and controller id (cfwm--window-record controller id)))
+             (layout (and controller (cfwm--controller-layout controller))))
+        (when (and window
+                   (frame-visible-p frame)
+                   (not (frame-parameter frame 'cfwm-syncing))
+                   (memq layout '(tile tree)))
+          (let ((cur (cfwm-surface--frame-rect frame))
+                (old (cfwm--window-rect window)))
+            (cond
+             ((not (equal cur old))
+              (cfwm-surface--native-resize controller id old cur)
+              (unless (equal (cfwm-surface--frame-rect frame)
+                             (cfwm--window-rect window))
+                (childframe-wm-retile controller)))
+             ((and (eq layout 'tile)
+                   (let ((shape (cfwm--controller-tile-weights controller)))
+                     (not (equal (plist-get shape :area)
+                                 (cfwm--tile-area controller)))))
+              (childframe-wm-retile controller)))))))))
+
+(defun cfwm-surface--aux-frame-p (frame)
+  "Return non-nil when FRAME is an internal helper frame (input/preview/mat)."
+  (and (framep frame)
+       (memq (frame-parameter frame 'cfwm-role) '(input preview mat))))
+
+(defun cfwm-surface--schedule-snap (&optional frame &rest _)
   "Arrange one retile after the current geometry gesture settles."
-  (unless (timerp cfwm-surface--snap-timer)
+  (unless (or (cfwm-surface--aux-frame-p frame)
+              (timerp cfwm-surface--snap-timer))
     (setq cfwm-surface--snap-timer
           (run-with-idle-timer 0.08 nil #'cfwm-surface--snap-tiled))))
 
@@ -531,33 +617,35 @@ pointer, then settles back once, instead of fighting every motion event."
   "Size of each controller's parent frame at the last retile.
 The size hook fires for every window, ours included, so retiling on each of
 those would answer our own `set-frame-size' with another retile and make a drag
-look like it keeps snapping back.") 
+look like it keeps snapping back.")
 
-(defun cfwm-surface--retile-controllers (&rest _)
+(defun cfwm-surface--retile-controllers (&optional frame &rest _)
   "Re-run the layout of a controller whose parent frame changed size.
 A controller whose parent frame is gone is skipped: the hook can run while a
 frame is being torn down."
-  (dolist (controller (delete-dups (mapcar (lambda (frame)
-                                             (frame-parameter frame 'cfwm-controller))
-                                           (cfwm-surface--frames))))
-    (let ((parent (and controller (cfwm--controller-parent controller))))
-      (when (and controller
-                 (cfwm--live-frame-p parent)
-                 (hash-table-p (cfwm--controller-windows controller)))
-        (let ((size (cons (frame-pixel-width parent)
-                          (frame-pixel-height parent))))
-          (unless (equal size (gethash controller cfwm-surface--parent-sizes))
-            (puthash controller size cfwm-surface--parent-sizes)
-            (childframe-wm-retile controller)))))))
+  (unless (and (framep frame) (frame-parent frame))
+    (dolist (controller (delete-dups (mapcar (lambda (f)
+                                               (frame-parameter f 'cfwm-controller))
+                                             (cfwm-surface--frames))))
+      (let ((parent (and controller (cfwm--controller-parent controller))))
+        (when (and controller
+                   (cfwm--live-frame-p parent)
+                   (hash-table-p (cfwm--controller-windows controller)))
+          (let ((size (cons (frame-pixel-width parent)
+                            (frame-pixel-height parent))))
+            (unless (equal size (gethash controller cfwm-surface--parent-sizes))
+              (puthash controller size cfwm-surface--parent-sizes)
+              (childframe-wm-retile controller))))))))
 
 (add-hook 'window-size-change-functions #'cfwm-surface--retile-controllers)
 
-(defun cfwm-surface--after-size-change (&rest _)
+(defun cfwm-surface--after-size-change (&optional frame &rest _)
   "Repaint every title row once the new width has settled.
 The hook runs before the window tree takes the new size, so reading the width
 here would centre the row for the old one; the idle timer reads the settled
 width instead."
-  (unless (timerp cfwm-surface--title-timer)
+  (unless (or (cfwm-surface--aux-frame-p frame)
+              (timerp cfwm-surface--title-timer))
     (setq cfwm-surface--title-timer
           (run-with-idle-timer 0.05 nil #'cfwm-surface--refresh-titles))))
 
@@ -581,25 +669,27 @@ width instead."
         (frame-pixel-width frame)
         (frame-pixel-height frame)))
 
-(defun cfwm-surface--sync-geometry (&rest _)
+(defun cfwm-surface--sync-geometry (&optional frame &rest _)
   "Write a frame the user moved or resized back into its record.
 Dragging the title bar and the resize border changes the frame directly, so the
 model has to read it back or the next geometry command would use a stale rect."
-  (dolist (frame (cfwm-surface--frames))
-    (let ((controller (frame-parameter frame 'cfwm-controller))
-          (id (frame-parameter frame 'cfwm-window-id)))
-      (when (and controller id
-                 (frame-visible-p frame)
-                 ;; The layout owns the geometry while tiling: a drag must not
-                 ;; rewrite the record, or the next retile would start from the
-                 ;; dragged rectangle.
-                 (eq (cfwm--controller-layout controller) 'floating)
-                 (not (frame-parameter frame 'cfwm-syncing)))
-        (let* ((window (cfwm--window-record controller id))
-               (rect (cfwm-surface--frame-rect frame)))
-          (when (and window
-                     (not (equal rect (cfwm--window-rect window))))
-            (setf (cfwm--window-rect window) rect)))))))
+  (unless (cfwm-surface--aux-frame-p frame)
+    (dolist (pane-frame (cfwm-surface--frames))
+      (let ((controller (frame-parameter pane-frame 'cfwm-controller))
+            (id (frame-parameter pane-frame 'cfwm-window-id)))
+        (when (and controller id
+                   (frame-visible-p pane-frame)
+                   ;; The layout owns the geometry while tiling: a drag must not
+                   ;; rewrite the record, or the next retile would start from the
+                   ;; dragged rectangle.
+                   (eq (cfwm--controller-layout controller) 'floating)
+                   (not (frame-parameter pane-frame 'cfwm-syncing)))
+          (let* ((window (cfwm--window-record controller id))
+                 (rect (cfwm-surface--frame-rect pane-frame)))
+            (when (and window
+                       (not (equal rect (cfwm--window-rect window))))
+              (setf (cfwm--window-saved window) nil
+                    (cfwm--window-rect window) rect))))))))
 
 (add-hook 'move-frame-functions #'cfwm-surface--sync-geometry)
 (add-hook 'window-size-change-functions #'cfwm-surface--sync-geometry)
@@ -637,95 +727,175 @@ would be rebuilt on every focus event, which reads as a flicker."
 A dead frame is gone from `frame-list', so the controller has to be remembered
 when its first window opens to notice later that one of its frames vanished.")
 
+(defun cfwm-surface--pane-keys-active-p ()
+  "Return non-nil when remapped pane commands should answer on this frame.
+Inside a GUI session, only a child-frame pane answers pane remaps, so a buffer
+shared with the parent frame keeps its ordinary Emacs window commands there.
+Under a `null' presenter there are no child frames, so the buffer's minor mode
+answers directly."
+  (or (and (frame-parameter (selected-frame) 'cfwm-window-id) t)
+      (and (bound-and-true-p cfwm-surface--controller)
+           (cfwm--controller-p cfwm-surface--controller)
+           (not (eq (cfwm--controller-presenter cfwm-surface--controller) 'frames)))))
+
+(defun cfwm-surface--pane-key-filter (cmd)
+  "Return CMD only when the selected frame should answer pane commands."
+  (when (cfwm-surface--pane-keys-active-p) cmd))
+
+(defun cfwm-surface--popup-key-filter (cmd)
+  "Return CMD only when the focused pane is a transient `display-buffer' popup."
+  (let* ((frame (selected-frame))
+         (ctrl (or (frame-parameter frame 'cfwm-controller)
+                   (and (bound-and-true-p cfwm-surface--controller)
+                        (cfwm--controller-p cfwm-surface--controller)
+                        (not (eq (cfwm--controller-presenter cfwm-surface--controller) 'frames))
+                        cfwm-surface--controller)))
+         (id (or (frame-parameter frame 'cfwm-window-id)
+                 (and ctrl (bound-and-true-p cfwm-surface--pane-id))))
+         (win (and ctrl id (cfwm--window-record ctrl id))))
+    (when (and win (cfwm--window-popup win))
+      cmd)))
+
+(defun cfwm-surface--remap-item (cmd)
+  "Return a frame-aware menu-item binding for remapped pane command CMD."
+  `(menu-item "" ,cmd :filter cfwm-surface--pane-key-filter))
+
+(defun cfwm-surface--tab-previous-cmd ()
+  "Move to the previous tab of the focused pane."
+  (interactive)
+  (childframe-wm-tab-next-focused -1))
+
 (defvar cfwm-surface--pane-map
   (let ((map (make-sparse-keymap)))
-    ;; remap, not rebind: the keys keep their own prefix maps, and a command a
-    ;; pane cannot honour is answered by the layout instead.  Rebinding
-    ;; "C-x 2" in a minor mode map would make a C-x prefix holding only "2",
-    ;; and C-x C-f would stop working inside a pane.
-    (define-key map [remap split-window-below] #'childframe-wm-split-below)
-    (define-key map [remap split-window-right] #'childframe-wm-split-right)
-    (define-key map [remap delete-window] #'childframe-wm-close-focused)
-    (define-key map [remap delete-other-windows] #'childframe-wm-toggle-maximize-focused)
-    (define-key map [remap other-window] #'childframe-wm-cycle)
-    (define-key map [remap other-frame] #'childframe-wm-home)
-    (define-key map [remap windmove-left] #'childframe-wm-focus-left)
-    (define-key map [remap windmove-right] #'childframe-wm-focus-right)
-    (define-key map [remap windmove-up] #'childframe-wm-focus-up)
-    (define-key map [remap windmove-down] #'childframe-wm-focus-down)
+    ;; remap, not rebind: the keys keep their own prefix maps, and each entry is
+    ;; filtered by the selected frame so a buffer also shown in the main frame
+    ;; never hijacks main-frame window commands.
+    (define-key map [remap split-window-below]
+                (cfwm-surface--remap-item #'childframe-wm-split-below))
+    (define-key map [remap split-window-right]
+                (cfwm-surface--remap-item #'childframe-wm-split-right))
+    (define-key map [remap delete-window]
+                (cfwm-surface--remap-item #'childframe-wm-close-focused))
+    (define-key map [remap delete-other-windows]
+                (cfwm-surface--remap-item #'childframe-wm-toggle-maximize-focused))
+    (define-key map [remap other-window]
+                (cfwm-surface--remap-item #'childframe-wm-cycle))
+    (define-key map [remap other-frame]
+                (cfwm-surface--remap-item #'childframe-wm-home))
+    (define-key map [remap windmove-left]
+                (cfwm-surface--remap-item #'childframe-wm-focus-left))
+    (define-key map [remap windmove-right]
+                (cfwm-surface--remap-item #'childframe-wm-focus-right))
+    (define-key map [remap windmove-up]
+                (cfwm-surface--remap-item #'childframe-wm-focus-up))
+    (define-key map [remap windmove-down]
+                (cfwm-surface--remap-item #'childframe-wm-focus-down))
     ;; the tab commands a user already knows answer with the pane's own strip.
-    ;; The names are the ones `C-x t' binds: `tab-new', not `tab-bar-new-tab'
-    (define-key map [remap tab-new] #'childframe-wm-tab-new)
-    (define-key map [remap tab-close] #'childframe-wm-tab-close-focused)
-    (define-key map [remap tab-next] #'childframe-wm-tab-next-focused)
+    (define-key map [remap tab-new]
+                (cfwm-surface--remap-item #'childframe-wm-tab-new))
+    (define-key map [remap tab-close]
+                (cfwm-surface--remap-item #'childframe-wm-tab-close-focused))
+    (define-key map [remap tab-next]
+                (cfwm-surface--remap-item #'childframe-wm-tab-next-focused))
     (define-key map [remap tab-previous]
-                (lambda () (interactive) (childframe-wm-tab-next-focused -1)))
-    (define-key map [remap tab-bar-new-tab] #'childframe-wm-tab-new)
-    (define-key map [remap tab-bar-close-tab] #'childframe-wm-tab-close-focused)
-    ;; `C-x t 1' is `tab-close-other', singular, and that is the command a pane
-    ;; has to answer
+                (cfwm-surface--remap-item #'cfwm-surface--tab-previous-cmd))
+    (define-key map [remap tab-bar-new-tab]
+                (cfwm-surface--remap-item #'childframe-wm-tab-new))
+    (define-key map [remap tab-bar-close-tab]
+                (cfwm-surface--remap-item #'childframe-wm-tab-close-focused))
     (define-key map [remap tab-close-other]
-                #'childframe-wm-tab-close-others-focused)
+                (cfwm-surface--remap-item #'childframe-wm-tab-close-others-focused))
     (define-key map [remap tab-close-others]
-                #'childframe-wm-tab-close-others-focused)
+                (cfwm-surface--remap-item #'childframe-wm-tab-close-others-focused))
     (define-key map [remap tab-bar-close-other-tabs]
-                #'childframe-wm-tab-close-others-focused)
+                (cfwm-surface--remap-item #'childframe-wm-tab-close-others-focused))
+    (define-key map [remap quit-window]
+                `(menu-item "" ,#'childframe-wm-quit-popup-window
+                            :filter cfwm-surface--popup-key-filter))
+    ;; Chrome and border mouse bindings only — the buffer body receives 100%
+    ;; native Emacs mouse events without interception.
+    (define-key map [tab-line down-mouse-1] #'cfwm-drag--press)
+    (define-key map [tab-line down-mouse-2] #'cfwm-drag--press)
+    (define-key map [tab-line mouse-1] #'cfwm-drag--tab-line-up)
+    (define-key map [tab-line mouse-2] #'cfwm-drag--mouse-2-up)
+    (define-key map [left-fringe down-mouse-1] #'cfwm-drag--press)
+    (define-key map [right-fringe down-mouse-1] #'cfwm-drag--press)
+    (define-key map [left-margin down-mouse-1] #'cfwm-drag--press)
+    (define-key map [right-margin down-mouse-1] #'cfwm-drag--press)
+    (define-key map [left-edge down-mouse-1] #'cfwm-drag--press)
+    (define-key map [right-edge down-mouse-1] #'cfwm-drag--press)
+    (define-key map [top-edge down-mouse-1] #'cfwm-drag--press)
+    (define-key map [bottom-edge down-mouse-1] #'cfwm-drag--press)
+    (define-key map [top-left-corner down-mouse-1] #'cfwm-drag--press)
+    (define-key map [top-right-corner down-mouse-1] #'cfwm-drag--press)
+    (define-key map [bottom-left-corner down-mouse-1] #'cfwm-drag--press)
+    (define-key map [bottom-right-corner down-mouse-1] #'cfwm-drag--press)
     map)
   "Key map that answers window commands with pane commands inside a pane.")
 
 (define-minor-mode cfwm-surface--pane-mode
   "Answer Emacs's window commands with the layout's own operations.
-Every pane is a frame holding one window, so a window split inside it would put
-the title row in both halves and let the split change the pane's own size.  The
-commands keep their keys and change their meaning."
+Every pane is a frame holding one window, so a window split inside it would let
+the split change the pane's own size.  The commands keep their keys and change
+their meaning; scrolling runs natively with zero hooks."
   :lighter nil
   :keymap cfwm-surface--pane-map
-  ;; a user binding that reaches `split-window' directly would put two windows
-  ;; in one pane, and the row would be drawn once per window; the guard runs
-  ;; after every command in a pane buffer and costs one `window-list'
   (if cfwm-surface--pane-mode
-      (progn
-        (add-hook 'window-scroll-functions #'cfwm-surface--pin-title nil t)
-        (add-hook 'post-command-hook #'cfwm-surface--retire-if-stale nil t)
-        (add-hook 'post-command-hook #'cfwm-surface--keep-single-window nil t))
-    (remove-hook 'post-command-hook #'cfwm-surface--retire-if-stale t)
-    (remove-hook 'post-command-hook #'cfwm-surface--keep-single-window t)))
+      (add-hook 'post-command-hook #'cfwm-surface--retire-if-stale nil t)
+    (remove-hook 'post-command-hook #'cfwm-surface--retire-if-stale t)))
 
 (defun cfwm-surface--retire-if-stale ()
-  "Turn a pane off when the record that described it is gone.
+  "Turn a pane off when the record that described its frame is gone.
 A reload builds a fresh controller while the frames of the old one are still on
 the screen; such a buffer would keep answering pane keys that can no longer be
-carried out.  The pane's frame goes with it, because nothing else can close it.
-This runs from the pane buffer's own `post-command-hook', so it costs one hash
-lookup per command in a pane."
-  (when (boundp 'cfwm-surface--controller)
-    (let ((controller cfwm-surface--controller)
-          (id cfwm-surface--pane-id))
-      (when (and controller id
-                 (not (cfwm--window-record controller id)))
-        (let ((frame (selected-frame)))
-          (cfwm-surface--pane-mode -1)
-          (setq cfwm-surface--controller nil
-                cfwm-surface--pane-id nil)
-          (when (and (cfwm--live-frame-p frame) (frame-parent frame))
-            (ignore-errors (delete-frame frame t))))))))
+carried out.  Checks the selected frame's own record rather than buffer-local
+state alone so closing one pane showing a shared buffer can never delete a
+surviving pane that shows the same buffer."
+  (let* ((frame (selected-frame))
+         (frame-ctrl (and (cfwm--live-frame-p frame)
+                          (frame-parameter frame 'cfwm-controller)))
+         (frame-id (and (cfwm--live-frame-p frame)
+                        (frame-parameter frame 'cfwm-window-id))))
+    (cond
+     ((and frame-ctrl frame-id)
+      (if (cfwm--window-record frame-ctrl frame-id)
+          ;; Live pane frame: repair stale buffer-local pointers if another
+          ;; pane sharing this buffer was just closed.
+          (unless (and (eq cfwm-surface--controller frame-ctrl)
+                       (eq cfwm-surface--pane-id frame-id))
+            (setq cfwm-surface--controller frame-ctrl
+                  cfwm-surface--pane-id frame-id))
+        ;; Genuine orphan child frame from a previous reload: remove it.
+        (cfwm-surface--release-buffer (current-buffer))
+        (when (frame-parent frame)
+          (cfwm-surface--delete-frame-overlay frame)
+          (ignore-errors (delete-frame frame t)))))
+     ((and (boundp 'cfwm-surface--controller)
+           cfwm-surface--controller
+           cfwm-surface--pane-id
+           (not (cfwm--window-record cfwm-surface--controller
+                                     cfwm-surface--pane-id)))
+      ;; Non-pane frame (parent or batch): only retire/rebind buffer state.
+      (cfwm-surface--release-buffer (current-buffer))))))
+
+(defvar cfwm-surface--merging nil
+  "Non-nil while `cfwm-surface--keep-single-window' is merging a split pane.")
 
 (defun cfwm-surface--keep-single-window ()
   "Merge any extra window in a pane back into its only window.
 A command that reaches `split-window' without going through the remapped one,
-including one the user bound themselves, would leave a window tree the layout
-cannot see and a title row per window.  It stops at the first pane that is
-whole, so the common case costs one `window-list' per frame."
-  (catch 'done
-    (dolist (frame (cfwm-surface--frames))
-      (when (and (cfwm--live-frame-p frame) (cdr (window-list frame)))
-        ;; the frame's root window is a window tree, not a live one, so the
-        ;; merge has to start from the selected window of that frame
-        (with-selected-frame frame
-          (let ((win (frame-selected-window frame)))
-            (when (window-live-p win)
-              (ignore-errors (delete-other-windows win)))))
-        (throw 'done nil)))))
+including one the user bound themselves or a popup display buffer, would leave a
+window tree the layout cannot see and a title row per window."
+  (unless cfwm-surface--merging
+    (let ((cfwm-surface--merging t))
+      (dolist (frame (cfwm-surface--frames))
+        (when (and (cfwm--live-frame-p frame) (cdr (window-list frame)))
+          ;; the frame's root window is a window tree, not a live one, so the
+          ;; merge has to start from the selected window of that frame
+          (with-selected-frame frame
+            (let ((win (frame-selected-window frame)))
+              (when (window-live-p win)
+                (ignore-errors (delete-other-windows win))))))))))
 
 (defun cfwm-surface--remember (controller)
   "Remember CONTROLLER as one this presenter draws."
@@ -770,6 +940,7 @@ record its controller no longer has."
 (defun cfwm-surface--sweep ()
   "Delete the orphan frames `cfwm-surface--orphan-frames' finds."
   (dolist (frame (cfwm-surface--orphan-frames))
+    (cfwm-surface--delete-frame-overlay frame)
     (ignore-errors (delete-frame frame t))))
 
 (defun cfwm-surface--prune ()
@@ -789,44 +960,53 @@ taskbar."
           (childframe-wm-close controller (cfwm--window-id window)))))))
 
 (defun cfwm-surface--sync-rows ()
-  "Repaint every pane whose row does not name the buffer it now shows.
-The command loop is the one place that runs after every change, whatever caused
-it: a `C-x b' inside a pane, a program calling `switch-to-buffer', a tab switch.
-Repainting only on the events that are known to change a buffer left panes whose
-row named the previous buffer until something else forced a redraw."
+  "Repaint panes whose buffer changed, renamed, toggled modified, or lost mode.
+Covers `C-x b', `switch-to-buffer', tab switches, `rename-buffer',
+`save-buffer', `revert-buffer', and major mode resets."
   (dolist (frame (cfwm-surface--frames))
-    (let* ((root (and (cfwm--live-frame-p frame) (frame-root-window frame)))
+    (let* ((root (cfwm--live-window frame))
            (buffer (and (window-live-p root) (window-buffer root))))
       (when (and buffer (frame-parameter frame 'cfwm-window-id)
-                 (not (eq buffer (frame-parameter frame 'cfwm-pane-buffer))))
+                 (or (not (eq buffer (frame-parameter frame 'cfwm-pane-buffer)))
+                     (not (equal (buffer-name buffer)
+                                 (frame-parameter frame 'cfwm-pane-buffer-name)))
+                     (not (eq (and (buffer-file-name buffer)
+                                   (buffer-modified-p buffer))
+                              (frame-parameter frame 'cfwm-pane-modified)))
+                     (not (buffer-local-value 'cfwm-surface--pane-mode buffer))))
         (cfwm-surface--title-bar frame)))))
 
 (defun cfwm-surface--selection-changed ()
-  "Repaint the title rows when the selected frame changed, and raise it.
+  "Keep controller focus order, title rows and the dock in sync with selection.
 Moving between frames of one application does not always reach
 `after-focus-change-function', so the command loop is the reliable place to
-notice that the keyboard moved.  This runs after every command, so it does
-nothing at all until the selected frame is actually a different one."
-  (cfwm-surface--sweep)
+notice that the keyboard moved."
   (cfwm-surface--sync-rows)
-  (let ((selected (selected-frame)))
-    (unless (eq selected cfwm-surface--painted-selection)
+  (let ((selected (selected-frame))
+        (previous cfwm-surface--painted-selection))
+    (unless (eq selected previous)
+      (cfwm-surface--sweep)
       (setq cfwm-surface--painted-selection selected)
       (if (null (cfwm-surface--frames))
           (cfwm-surface--stop-tracking)
-        ;; Raising the frame that just became selected is what the window
-        ;; system does by itself, and doing it here fed a loop: raising one
-        ;; child frame changes the selection, which runs this hook again.  Only
-        ;; the row of the pane that took the keyboard is repainted.
+        ;; dim the previously selected pane's grip
+        (when (and (cfwm--live-frame-p previous)
+                   (frame-parameter previous 'cfwm-window-id))
+          (cfwm-surface--title-bar previous))
         (when (frame-parameter selected 'cfwm-window-id)
-          ;; a pane whose record is gone, after a reload or a failed presenter
-          ;; call, has nothing left to draw and nothing that can close it, so it
-          ;; is closed here rather than left covering the frame it sits on
-          (if (cfwm--window-record (frame-parameter selected 'cfwm-controller)
-                                   (frame-parameter selected 'cfwm-window-id))
-              (cfwm-surface--title-bar selected)
-            (ignore-errors (delete-frame selected t))
-            (setq cfwm-surface--painted-selection nil)))))))
+          (let ((controller (frame-parameter selected 'cfwm-controller))
+                (id (frame-parameter selected 'cfwm-window-id)))
+            ;; a pane whose record is gone, after a reload or a failed presenter
+            ;; call, has nothing left to draw and nothing that can close it, so
+            ;; it is closed here rather than left covering the frame it sits on
+            (if (and controller id (cfwm--window-record controller id))
+                (progn
+                  (cfwm--sync-selected-pane controller id)
+                  (cfwm-surface--title-bar selected))
+              (cfwm-surface--delete-frame-overlay selected)
+              (ignore-errors (delete-frame selected t))
+              (setq cfwm-surface--painted-selection nil))))
+        (cfwm--refresh-dock)))))
 
 (defun cfwm-surface--buffer-changed (&optional frame-or-window)
   "Repaint the pane whose buffer changed, so its row follows the new buffer.
@@ -848,6 +1028,7 @@ dock all move together."
 (defun cfwm-surface--start-tracking ()
   "Watch the selected frame while any window is open."
   (add-hook 'post-command-hook #'cfwm-surface--selection-changed)
+  (add-hook 'window-configuration-change-hook #'cfwm-surface--keep-single-window)
   ;; a pane that is pointed at another buffer needs its row, its keys and its
   ;; edge handles there, and the window tells us the moment it happens
   (add-hook 'window-buffer-change-functions #'cfwm-surface--buffer-changed)
@@ -859,10 +1040,17 @@ dock all move together."
 (defun cfwm-surface--stop-tracking ()
   "Stop watching the selected frame."
   (remove-hook 'post-command-hook #'cfwm-surface--selection-changed)
+  (remove-hook 'window-configuration-change-hook #'cfwm-surface--keep-single-window)
   (remove-hook 'window-buffer-change-functions #'cfwm-surface--buffer-changed)
-  (remove-hook 'enable-theme-functions #'cfwm-surface--theme-changed)
-  (remove-hook 'disable-theme-functions #'cfwm-surface--theme-changed)
-  (setq cfwm-surface--painted-selection nil))
+  ;; Keep theme hooks live while the dock is enabled so theme changes still
+  ;; restyle the dock and invalidate cached palettes.
+  (unless (and (fboundp 'childframe-wm-dock-enabled-p)
+               (childframe-wm-dock-enabled-p))
+    (remove-hook 'enable-theme-functions #'cfwm-surface--theme-changed)
+    (remove-hook 'disable-theme-functions #'cfwm-surface--theme-changed))
+  (clrhash cfwm-surface--palettes)
+  (setq cfwm-surface--painted-selection nil)
+  (cfwm-input--cleanup))
 
 (defun cfwm-surface--stop-tracking-if-idle ()
   "Stop tracking when the last window is going away."
@@ -877,49 +1065,65 @@ touching the rest of the row."
   :group 'childframe-wm)
 
 (defvar cfwm-surface--palettes (make-hash-table :test #'eq)
-  "Palette of each live pane, so the title row and the dock read the same one.
-The palette is derived from the frame's theme, and a theme change has to repaint
-every surface that used it, not only the body.")
+  "Palette of each live frame, so the title row and the dock read the same one.
+The palette is derived from the top-level frame's theme, and a theme change has
+to repaint every surface that used it, not only the body.")
 
 (defun cfwm-surface--palette (&optional frame)
   "Return the palette that paints FRAME, keeping it until the theme changes.
 A title row is rebuilt on every refresh, and deriving the palette each time
 would recompute every colour for a value that only changes with the theme."
-  (let ((frame (or frame (selected-frame))))
-    (or (gethash frame cfwm-surface--palettes)
-        (puthash frame (childframe-wm-palette frame) cfwm-surface--palettes))))
+  (let ((source (or frame (selected-frame))))
+    (while (and (framep source) (cfwm--live-frame-p source) (frame-parent source))
+      (setq source (frame-parent source)))
+    (or (gethash source cfwm-surface--palettes)
+        (puthash source (childframe-wm-palette source) cfwm-surface--palettes))))
 
 (defun cfwm-surface--restyle (frame)
-  "Paint FRAME as a card in its own theme.
-Every colour comes from one palette, so the body, the outline, the title strip
-and the tabs stay in the same relationship in a light theme and in a dark one."
-  (with-selected-frame frame
-    (let* ((palette (puthash frame (childframe-wm-palette frame)
-                            cfwm-surface--palettes))
-           (surface (plist-get palette :surface))
-           (bar (plist-get palette :bar))
-           (line (plist-get palette :line))
-           (ink (plist-get palette :ink)))
-      (set-face-background 'default surface frame)
-      (set-face-foreground 'default ink frame)
-      (set-face-background 'internal-border line frame)
-      (set-face-background 'child-frame-border line frame)
-      (set-face-background 'header-line bar frame)
-      (set-face-foreground 'header-line ink frame)
-      (set-face-attribute 'cfwm-title-punch frame
-                          :foreground (plist-get palette :ink-muted)
-                          :background bar
-                          :inherit nil)
-      (set-face-background 'fringe surface frame)
-      (set-face-background 'vertical-border bar frame)
-      (let ((root (frame-root-window frame)))
-        (set-window-margins root 1 1)
-        (set-window-fringes root 0 0)))))
-
-(defun cfwm-surface--luminance (colour)
-  "Return COLOUR's perceptual luminance in 0..1."
-  (let ((rgb (color-name-to-rgb colour)))
-    (+ (* 0.2126 (nth 0 rgb)) (* 0.7152 (nth 1 rgb)) (* 0.0722 (nth 2 rgb)))))
+  "Paint FRAME as a card in its parent frame's theme.
+Every colour comes from one palette derived from the parent frame, and the
+`tab-line' face is pinned to the parent's default font family and height so the
+title strip stays uniform regardless of headings, `text-scale-mode' or theme."
+  (let* ((frame-resize-pixelwise t)
+         (parent (or (frame-parent frame) frame))
+         (palette (cfwm-surface--palette frame))
+         (surface (plist-get palette :surface))
+         (bar (plist-get palette :bar))
+         (line (plist-get palette :line))
+         (ink (plist-get palette :ink))
+         (family (face-attribute 'default :family parent t))
+         (height (face-attribute 'default :height parent t)))
+    (set-face-background 'default surface frame)
+    (set-face-foreground 'default ink frame)
+    (set-face-background 'internal-border line frame)
+    (set-face-background 'child-frame-border line frame)
+    (set-face-background 'header-line bar frame)
+    (set-face-foreground 'header-line ink frame)
+    (set-face-attribute 'tab-line frame
+                        :inherit nil
+                        :family (if (stringp family) family 'unspecified)
+                        :height (if (integerp height) height 'unspecified)
+                        :weight 'normal
+                        :slant 'normal
+                        :background bar
+                        :foreground ink
+                        :box nil
+                        :underline nil
+                        :overline nil)
+    (set-face-attribute 'cfwm-title-punch frame
+                        :inherit 'tab-line
+                        :foreground (plist-get palette :ink-muted)
+                        :background bar)
+    (set-face-attribute 'fringe frame
+                        :background surface
+                        :foreground (plist-get palette :ink-muted))
+    (set-face-background 'vertical-border bar frame)
+    (let ((root (cfwm--live-window frame))
+          (pad (max 0 childframe-wm-pane-padding)))
+      (when (window-live-p root)
+        (set-window-parameter root 'mode-line-format 'none)
+        (unless (equal (window-fringes root) (list pad pad nil nil))
+          (set-window-fringes root pad pad nil))))))
 
 (provide 'childframe-wm-surface)
 ;;; childframe-wm-surface.el ends here

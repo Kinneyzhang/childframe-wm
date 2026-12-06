@@ -25,13 +25,25 @@ the same command can still be handed to it, and it signals instead of answering.
 Every frame a command did not create itself goes through here."
   (and (framep frame) (ignore-errors (frame-live-p frame)) t))
 
+(defun cfwm--live-window (frame)
+  "Return a live leaf window of FRAME, or nil when FRAME is not live.
+If FRAME temporarily holds an internal split tree, its root window is an
+internal combination window rather than a live window; fall back to the
+selected window so callers never signal `window-live-p'."
+  (when (cfwm--live-frame-p frame)
+    (let ((root (frame-root-window frame)))
+      (if (window-live-p root)
+          root
+        (let ((sel (frame-selected-window frame)))
+          (and (window-live-p sel) sel))))))
+
 (cl-defstruct (cfwm--tab (:constructor cfwm--tab-create))
   "One tab inside a pane: a buffer and where the reading was left."
-  id title buffer point mark)
+  id title buffer point mark window-start)
 
 (cl-defstruct (cfwm--window (:constructor cfwm--window-create))
   id title host keys close dismiss dedicated workspace intent rect saved state frame timer fit order
-  tabs active-tab)
+  tabs active-tab popup)
 
 (cl-defun cfwm--make-window (id spaces active order &key title buffer intent close dismiss dedicated workspace (keys t) fit)
   "Validate the arguments for window ID and return its record.
@@ -82,25 +94,37 @@ in a hidden buffer this record creates."
   "Return the tab WINDOW is showing."
   (cfwm--window-tab window))
 
+(defun cfwm--window-buffer (window)
+  "Return the buffer WINDOW is currently showing."
+  (let ((tab (cfwm--window-active window)))
+    (or (and tab (cfwm--tab-buffer tab))
+        (plist-get (cfwm--window-host window) :buffer))))
+
+(defun cfwm--fresh-tab-id (window)
+  "Return a tab id not currently used by any tab of WINDOW."
+  (let ((tabs (cfwm--window-tabs window))
+        (n 1)
+        (id 't1))
+    (while (cl-find id tabs :key #'cfwm--tab-id)
+      (setq n (1+ n)
+            id (intern (format "t%d" n))))
+    id))
+
 (defun cfwm--tab-add (window buffer &optional title)
   "Add a tab showing BUFFER to WINDOW and make it the active one.
 Returns the new tab.  The id counts from the tabs already there, so a pane that
 loses a tab and gains one does not reuse an id that a pending event still
 names."
   (let* ((tabs (cfwm--window-tabs window))
-         (n 1)
-         (id (intern (format "t%d" n))))
-    (while (cl-find id tabs :key #'cfwm--tab-id)
-      (setq n (1+ n)
-            id (intern (format "t%d" n))))
-    (let ((tab (cfwm--tab-create
-                :id id
-                :title (or (and title (format "%s" title)) (buffer-name buffer))
-                :buffer buffer)))
-      (setf (cfwm--window-tabs window) (append tabs (list tab))
-            (cfwm--window-active-tab window) id
-            (cfwm--window-title window) (cfwm--tab-title tab))
-      tab)))
+         (id (cfwm--fresh-tab-id window))
+         (tab (cfwm--tab-create
+               :id id
+               :title (or (and title (format "%s" title)) (buffer-name buffer))
+               :buffer buffer)))
+    (setf (cfwm--window-tabs window) (append tabs (list tab))
+          (cfwm--window-active-tab window) id
+          (cfwm--window-title window) (cfwm--tab-title tab))
+    tab))
 
 (defun cfwm--tab-select (window id)
   "Make tab ID the one WINDOW shows.  Returns the tab, or nil."
@@ -156,9 +180,7 @@ minimized and sits in that workspace."
         :fit (cfwm--window-fit window)
         ;; what the pane shows now, which is the active tab's buffer rather
         ;; than the one it was opened with
-        :buffer (let ((tab (cfwm--window-active window)))
-                  (or (and tab (cfwm--tab-buffer tab))
-                      (plist-get (cfwm--window-host window) :buffer)))
+        :buffer (cfwm--window-buffer window)
         :active-tab (cfwm--window-active-tab window)
         :tabs (mapcar (lambda (tab)
                         (list :id (cfwm--tab-id tab)

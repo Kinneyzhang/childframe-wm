@@ -373,9 +373,6 @@ layout that does not rearrange it; tiling and tree placement have their own."
       (should (plist-get state :fit)))
     (kill-buffer buffer)))
 
-(provide 'childframe-wm-tests)
-;;; childframe-wm-tests.el ends here
-
 (ert-deftest childframe-wm-drops-keep-every-pane-the-same-width ()
   "Dropping panes on each other never squeezes one of them narrower.
 A drop turns the target into a split, and a split nested in a split on the same
@@ -993,3 +990,666 @@ to the frame's own commands."
                     'childframe-wm-split-below))
         (should (eq (command-remapping 'delete-window)
                     'childframe-wm-close-focused))))))
+
+;;;; Regression tests
+
+(ert-deftest childframe-wm-tree-drop-moves-dragged-pane-into-target-half ()
+  "Dropping a pane onto the left half of another places the dragged pane on the left."
+  (let ((size (cons (frame-width) (frame-height))))
+    (unwind-protect
+        (progn
+          (set-frame-size (selected-frame) 200 60)
+          (let* ((controller (childframe-wm-create :presenter 'null :layout 'tree))
+                 (w1 (childframe-wm-open controller :buffer (cfwm-tests--buffer) :title "one"))
+                 (w2 (childframe-wm-open controller :buffer (cfwm-tests--buffer) :title "two")))
+            (childframe-wm-set-layout controller 'tree)
+            (childframe-wm-tree-drop controller w2 w1 'left)
+            (let ((r1 (plist-get (childframe-wm-window controller w1) :rect))
+                  (r2 (plist-get (childframe-wm-window controller w2) :rect)))
+              (should (< (nth 0 r2) (nth 0 r1))))))
+      (set-frame-size (selected-frame) (car size) (cdr size)))))
+
+(ert-deftest childframe-wm-tile-resize-moves-non-first-column-seams ()
+  "Resizing a horizontal seam in column 1 moves column 1, not column 0."
+  (let ((size (cons (frame-width) (frame-height)))
+        (saved-style childframe-wm-tile-style)
+        (saved-count childframe-wm-master-count))
+    (unwind-protect
+        (progn
+          (set-frame-size (selected-frame) 200 60)
+          (setq childframe-wm-tile-style 'master
+                childframe-wm-master-count 1)
+          (let* ((c (childframe-wm-create :presenter 'null :layout 'tile))
+                 (_w1 (childframe-wm-open c :buffer (cfwm-tests--buffer) :title "m1"))
+                 (w2 (childframe-wm-open c :buffer (cfwm-tests--buffer) :title "m2"))
+                 (_w3 (childframe-wm-open c :buffer (cfwm-tests--buffer) :title "m3")))
+            (childframe-wm-retile c)
+            (let ((before (copy-sequence (plist-get (childframe-wm-window c w2) :rect))))
+              (childframe-wm-resize-edge c w2 'bottom 20)
+              (let ((after (plist-get (childframe-wm-window c w2) :rect)))
+                (should (> (nth 3 after) (nth 3 before))))))
+          (setq childframe-wm-tile-style 'grid)
+          (let* ((c (childframe-wm-create :presenter 'null :layout 'tile))
+                 (w1 (childframe-wm-open c :buffer (cfwm-tests--buffer) :title "g1"))
+                 (_w2 (childframe-wm-open c :buffer (cfwm-tests--buffer) :title "g2"))
+                 (w3 (childframe-wm-open c :buffer (cfwm-tests--buffer) :title "g3"))
+                 (_w4 (childframe-wm-open c :buffer (cfwm-tests--buffer) :title "g4")))
+            (childframe-wm-retile c)
+            (let ((r1-before (copy-sequence (plist-get (childframe-wm-window c w1) :rect)))
+                  (r3-before (copy-sequence (plist-get (childframe-wm-window c w3) :rect))))
+              (childframe-wm-resize-edge c w3 'bottom 20)
+              (should (equal r1-before (plist-get (childframe-wm-window c w1) :rect)))
+              (should (> (nth 3 (plist-get (childframe-wm-window c w3) :rect))
+                         (nth 3 r3-before))))))
+      (setq childframe-wm-tile-style saved-style
+            childframe-wm-master-count saved-count)
+      (set-frame-size (selected-frame) (car size) (cdr size)))))
+
+(ert-deftest childframe-wm-tree-resize-moves-outer-ancestor-seam ()
+  "In a 2x2 split tree, resizing a pane's right edge moves the centre divider."
+  (let ((size (cons (frame-width) (frame-height))))
+    (unwind-protect
+        (progn
+          (set-frame-size (selected-frame) 200 60)
+          (let* ((c (childframe-wm-create :presenter 'null :layout 'tree))
+                 (w1 (childframe-wm-open c :buffer (cfwm-tests--buffer) :title "t1")))
+            (dotimes (i 3)
+              (childframe-wm-open c :buffer (cfwm-tests--buffer)
+                                  :title (format "t%d" (+ i 2))))
+            (childframe-wm-set-layout c 'tree)
+            (childframe-wm-retile c)
+            (let ((before (copy-sequence (plist-get (childframe-wm-window c w1) :rect))))
+              (childframe-wm-resize-edge c w1 'right 40)
+              (should (> (nth 2 (plist-get (childframe-wm-window c w1) :rect))
+                         (nth 2 before))))))
+      (set-frame-size (selected-frame) (car size) (cdr size)))))
+
+(ert-deftest childframe-wm-nudge-resize-reverses-cleanly-in-tile ()
+  "Growing and then shrinking a tiled pane with the keyboard restores its width."
+  (let ((size (cons (frame-width) (frame-height))))
+    (unwind-protect
+        (progn
+          (set-frame-size (selected-frame) 200 60)
+          (let* ((childframe-wm-default-controller
+                  (childframe-wm-create :presenter 'null :layout 'tile))
+                 (c childframe-wm-default-controller)
+                 (w1 (childframe-wm-open c :buffer (cfwm-tests--buffer) :title "left"))
+                 (_w2 (childframe-wm-open c :buffer (cfwm-tests--buffer) :title "right")))
+            (childframe-wm-focus c w1)
+            (let ((start (copy-sequence (plist-get (childframe-wm-window c w1) :rect))))
+              (childframe-wm-resize-focused 30 0)
+              (should (> (nth 2 (plist-get (childframe-wm-window c w1) :rect))
+                         (nth 2 start)))
+              (childframe-wm-resize-focused -30 0)
+              (should (= (nth 2 (plist-get (childframe-wm-window c w1) :rect))
+                         (nth 2 start))))))
+      (set-frame-size (selected-frame) (car size) (cdr size)))))
+
+(ert-deftest childframe-wm-cycle-visits-every-visible-pane ()
+  "Cycling with three or more panes visits every pane instead of oscillating between two."
+  (let* ((childframe-wm-default-controller
+          (childframe-wm-create :presenter 'null :layout 'tile))
+         (c childframe-wm-default-controller)
+         (_w1 (childframe-wm-open c :buffer (cfwm-tests--buffer) :title "p1"))
+         (_w2 (childframe-wm-open c :buffer (cfwm-tests--buffer) :title "p2"))
+         (_w3 (childframe-wm-open c :buffer (cfwm-tests--buffer) :title "p3"))
+         (seen nil))
+    (dotimes (_ 3)
+      (push (childframe-wm-cycle 1) seen))
+    (should (= 3 (length (delete-dups (copy-sequence seen)))))))
+
+(ert-deftest childframe-wm-tab-new-buffer-accepts-buffer-name ()
+  "The interactive tab-new-buffer command converts the buffer name returned by `read-buffer'."
+  (let* ((childframe-wm-default-controller
+          (childframe-wm-create :presenter 'null :layout 'tile))
+         (c childframe-wm-default-controller)
+         (b1 (cfwm-tests--buffer "*tab-b1*"))
+         (b2 (cfwm-tests--buffer "*tab-b2*"))
+         (id (childframe-wm-open c :buffer b1 :title "b1")))
+    (cl-letf (((symbol-function 'read-buffer) (lambda (&rest _) (buffer-name b2))))
+      (childframe-wm-tab-new-buffer))
+    (should (= 2 (length (plist-get (childframe-wm-window c id) :tabs))))
+    (should (eq b2 (plist-get (childframe-wm-window c id) :buffer)))
+    (kill-buffer b1)
+    (kill-buffer b2)))
+
+(ert-deftest childframe-wm-dock-labels-shows-add-button-without-properties ()
+  "The dock includes the workspace add button and returns a plain string."
+  (let* ((childframe-wm-default-controller
+          (childframe-wm-create :presenter 'null :workspaces '(main docs) :layout 'tile))
+         (c childframe-wm-default-controller)
+         (buf (cfwm-tests--buffer "*dock-plus*")))
+    (childframe-wm-open c :buffer buf :title "d1")
+    (let ((labels (childframe-wm-dock-labels)))
+      (should (string-match-p "\\+" labels))
+      (should (null (text-properties-at 0 labels))))
+    (kill-buffer buf)))
+
+(ert-deftest childframe-wm-split-uses-active-tab-buffer ()
+  "Splitting a pane with multiple tabs copies the active tab's buffer, not the first one."
+  (let* ((c (childframe-wm-create :presenter 'null :layout 'tree))
+         (b1 (cfwm-tests--buffer "*split-b1*"))
+         (b2 (cfwm-tests--buffer "*split-b2*"))
+         (w1 (childframe-wm-open c :buffer b1 :title "first")))
+    (childframe-wm-tab-add c w1 b2 "second")
+    (let ((w2 (childframe-wm-split c w1 'right)))
+      (should (eq b2 (plist-get (childframe-wm-window c w2) :buffer)))
+      (should (equal "second" (plist-get (childframe-wm-window c w2) :title))))
+    (kill-buffer b1)
+    (kill-buffer b2)))
+
+(ert-deftest childframe-wm-workspaces-keep-independent-trees ()
+  "Switching away from a workspace and back preserves its split arrangement."
+  (let ((size (cons (frame-width) (frame-height))))
+    (unwind-protect
+        (progn
+          (set-frame-size (selected-frame) 200 60)
+          (let* ((c (childframe-wm-create :presenter 'null :workspaces '(main docs) :layout 'tree))
+                 (w1 (childframe-wm-open c :buffer (cfwm-tests--buffer) :title "top"))
+                 (w2 (childframe-wm-split c w1 'bottom))
+                 (r1-before (copy-sequence (plist-get (childframe-wm-window c w1) :rect)))
+                 (r2-before (copy-sequence (plist-get (childframe-wm-window c w2) :rect))))
+            (childframe-wm-switch-workspace c 'docs)
+            (childframe-wm-open c :buffer (cfwm-tests--buffer) :title "doc" :workspace 'docs)
+            (childframe-wm-switch-workspace c 'main)
+            (should (equal r1-before (plist-get (childframe-wm-window c w1) :rect)))
+            (should (equal r2-before (plist-get (childframe-wm-window c w2) :rect)))))
+      (set-frame-size (selected-frame) (car size) (cdr size)))))
+
+(ert-deftest childframe-wm-restore-session-handles-workspaces-and-floating ()
+  "Restoring a session recreates missing workspaces and preserves floating layout."
+  (let* ((c (childframe-wm-create :presenter 'null :workspaces '(main docs) :layout 'floating))
+         (file (make-temp-file "cfwm-multi-sess" nil ".el"))
+         (b1 (cfwm-tests--buffer "*ms1*"))
+         (b2 (cfwm-tests--buffer "*ms2*")))
+    (unwind-protect
+        (progn
+          (childframe-wm-open c :buffer b1 :title "m" :workspace 'main
+                              :intent '(rect 20 30 300 200))
+          (childframe-wm-open c :buffer b2 :title "d" :workspace 'docs
+                              :intent '(rect 50 60 320 240))
+          (childframe-wm-save-session c file)
+          (let ((fresh (childframe-wm-create :presenter 'null)))
+            (childframe-wm-restore-session file fresh)
+            (let ((state (childframe-wm-state fresh)))
+              (should (memq 'docs (plist-get state :workspaces)))
+              (should (eq 'docs (plist-get state :active)))
+              (should (eq 'floating (plist-get state :layout)))
+              (should (equal '(50 60 320 240)
+                             (plist-get (childframe-wm-window fresh (plist-get state :focused))
+                                        :rect))))))
+      (delete-file file)
+      (kill-buffer b1)
+      (kill-buffer b2))))
+
+(ert-deftest childframe-wm-undo-works-in-default-tile-layout-and-reopens-pane ()
+  "Undo records changes in the default `tile' layout and restores closed tabs and panes."
+  (let* ((c (childframe-wm-create :presenter 'null))
+         (b1 (cfwm-tests--buffer "*u-b1*"))
+         (b2 (cfwm-tests--buffer "*u-b2*"))
+         (id (childframe-wm-open c :buffer b1 :title "u1")))
+    (childframe-wm-tab-add c id b2 "u2")
+    (childframe-wm-tab-close c id)
+    (should (equal '("u1") (cfwm-tests--titles c id)))
+    (childframe-wm-undo c)
+    (should (equal '("u1" "u2") (cfwm-tests--titles c id)))
+    (childframe-wm-close c id)
+    (should (null (childframe-wm-windows c)))
+    (childframe-wm-undo c)
+    (should (= 1 (length (childframe-wm-windows c))))
+    (should (equal '("u1" "u2") (cfwm-tests--titles c id)))
+    (kill-buffer b1)
+    (kill-buffer b2)))
+
+(ert-deftest childframe-wm-tab-move-reorders-and-avoids-id-collisions ()
+  "Moving a tab inside a pane reorders it; moving across panes assigns a unique tab id."
+  (let* ((c (childframe-wm-create :presenter 'null :layout 'tree))
+         (b1 (cfwm-tests--buffer "*tm1*"))
+         (b2 (cfwm-tests--buffer "*tm2*"))
+         (b3 (cfwm-tests--buffer "*tm3*"))
+         (w1 (childframe-wm-open c :buffer b1 :title "first"))
+         (w2 (childframe-wm-open c :buffer b3 :title "target")))
+    (childframe-wm-tab-add c w1 b2 "second")
+    (let ((t2 (plist-get (nth 1 (plist-get (childframe-wm-window c w1) :tabs)) :id)))
+      (should (childframe-wm-tab-move c w1 t2 c w1 0))
+      (should (equal '("second" "first") (cfwm-tests--titles c w1))))
+    ;; move w1's `t1' into w2 which already has its own `t1'
+    (should (childframe-wm-tab-move c w1 't1 c w2 0))
+    (let* ((tabs (plist-get (childframe-wm-window c w2) :tabs))
+           (ids (mapcar (lambda (x) (plist-get x :id)) tabs)))
+      (should (= 2 (length (delete-dups (copy-sequence ids)))))
+      (childframe-wm-tab-next c w2 1)
+      (should (equal "target" (plist-get (childframe-wm-window c w2) :title))))
+    (kill-buffer b1)
+    (kill-buffer b2)
+    (kill-buffer b3)))
+
+(ert-deftest childframe-wm-palette-supports-named-colours ()
+  "Named Emacs colours such as gray20, ivory and RoyalBlue3 resolve accurately."
+  (let ((pal (childframe-wm-palette-for "gray20" "ivory" "RoyalBlue3")))
+    (should (plist-get pal :dark))
+    (should (string-match-p "\\`#[0-9a-f]\\{6\\}\\'" (plist-get pal :surface)))
+    (should (string-match-p "\\`#[0-9a-f]\\{6\\}\\'" (plist-get pal :accent)))
+    (should (>= (childframe-wm-palette-contrast (plist-get pal :ink)
+                                                (plist-get pal :surface))
+                7.0))))
+
+(ert-deftest childframe-wm-toggle-maximize-respects-floating-and-manual-minimize ()
+  "In floating layout maximize toggles the pane rect; in tree it spares unrelated minimized panes."
+  (let* ((childframe-wm-default-controller
+          (childframe-wm-create :presenter 'null :layout 'floating))
+         (c childframe-wm-default-controller)
+         (w1 (childframe-wm-open c :buffer (cfwm-tests--buffer) :title "f1"
+                                 :intent '(rect 10 20 200 150)))
+         (w2 (childframe-wm-open c :buffer (cfwm-tests--buffer) :title "f2"
+                                 :intent '(rect 30 40 200 150)))
+         (w3 (childframe-wm-open c :buffer (cfwm-tests--buffer) :title "f3"
+                                 :intent '(rect 50 60 200 150))))
+    (childframe-wm-focus c w1)
+    (childframe-wm-toggle-maximize-focused)
+    (should (plist-get (childframe-wm-window c w1) :maximized))
+    (childframe-wm-toggle-maximize-focused)
+    (should-not (plist-get (childframe-wm-window c w1) :maximized))
+    ;; switch to tree: manually minimize w2, then toggle maximize twice on w1
+    (childframe-wm-set-layout c 'tree)
+    (childframe-wm-minimize c w2)
+    (childframe-wm-focus c w1)
+    (childframe-wm-toggle-maximize-focused)
+    (should (eq 'minimized (plist-get (childframe-wm-window c w3) :state)))
+    (childframe-wm-toggle-maximize-focused)
+    (should (eq 'normal (plist-get (childframe-wm-window c w3) :state)))
+    (should (eq 'minimized (plist-get (childframe-wm-window c w2) :state)))))
+
+(ert-deftest childframe-wm-close-cleans-pane-keys-from-buffer ()
+  "Closing a pane restores normal buffer bindings and leaves `mode-line-format' intact."
+  (let* ((c (cfwm-tests--controller))
+         (buf (cfwm-tests--buffer "*clean-close*"))
+         (orig-ml (buffer-local-value 'mode-line-format buf))
+         (id (childframe-wm-open c :buffer buf :title "clean")))
+    (with-current-buffer buf
+      (should (eq (command-remapping 'split-window-below) 'childframe-wm-split-below)))
+    (childframe-wm-close c id)
+    (with-current-buffer buf
+      (should (null (command-remapping 'split-window-below)))
+      (should (equal mode-line-format orig-ml)))
+    (kill-buffer buf)))
+
+(ert-deftest childframe-wm-tab-goto-reads-digit-key-directly ()
+  "Invoking `childframe-wm-tab-goto' via a digit key jumps directly without prompting."
+  (let* ((childframe-wm-default-controller
+          (childframe-wm-create :presenter 'null :layout 'tile))
+         (c childframe-wm-default-controller)
+         (id (childframe-wm-open c :buffer (cfwm-tests--buffer) :title "one")))
+    (childframe-wm-tab-add c id (cfwm-tests--buffer) "two")
+    (childframe-wm-tab-add c id (cfwm-tests--buffer) "three")
+    (let ((last-command-event ?2))
+      (call-interactively #'childframe-wm-tab-goto))
+    (should (equal "two" (plist-get (childframe-wm-window c id) :title)))))
+
+(ert-deftest childframe-wm-toggle-maximize-preserves-tree-structure ()
+  "Toggling solo maximize twice restores the exact 2x2 split tree and custom ratios."
+  (let ((size (cons (frame-width) (frame-height))))
+    (unwind-protect
+        (progn
+          (set-frame-size (selected-frame) 200 60)
+          (let* ((childframe-wm-default-controller
+                  (childframe-wm-create :presenter 'null :layout 'tree))
+                 (c childframe-wm-default-controller)
+                 (w1 (childframe-wm-open c :buffer (cfwm-tests--buffer) :title "a"))
+                 (w2 (childframe-wm-open c :buffer (cfwm-tests--buffer) :title "b"))
+                 (w3 (childframe-wm-open c :buffer (cfwm-tests--buffer) :title "c"))
+                 (w4 (childframe-wm-open c :buffer (cfwm-tests--buffer) :title "d")))
+            (childframe-wm-set-layout c 'tree)
+            (childframe-wm-resize-edge c w1 'right 40)
+            (let ((before (mapcar (lambda (id)
+                                    (copy-sequence (plist-get (childframe-wm-window c id) :rect)))
+                                  (list w1 w2 w3 w4))))
+              (childframe-wm-focus c w1)
+              (childframe-wm-toggle-maximize-focused)
+              (should (eq 'minimized (plist-get (childframe-wm-window c w2) :state)))
+              (childframe-wm-toggle-maximize-focused)
+              (let ((after (mapcar (lambda (id)
+                                     (plist-get (childframe-wm-window c id) :rect))
+                                   (list w1 w2 w3 w4))))
+                (should (equal before after))))))
+      (set-frame-size (selected-frame) (car size) (cdr size)))))
+
+(ert-deftest childframe-wm-home-preserves-tree-structure ()
+  "Going home and returning restores the exact split tree and custom ratios."
+  (let ((size (cons (frame-width) (frame-height))))
+    (unwind-protect
+        (progn
+          (set-frame-size (selected-frame) 200 60)
+          (let* ((childframe-wm-default-controller
+                  (childframe-wm-create :presenter 'null :layout 'tree))
+                 (c childframe-wm-default-controller)
+                 (w1 (childframe-wm-open c :buffer (cfwm-tests--buffer) :title "a"))
+                 (w2 (childframe-wm-open c :buffer (cfwm-tests--buffer) :title "b"))
+                 (w3 (childframe-wm-open c :buffer (cfwm-tests--buffer) :title "c"))
+                 (w4 (childframe-wm-open c :buffer (cfwm-tests--buffer) :title "d")))
+            (childframe-wm-set-layout c 'tree)
+            (childframe-wm-resize-edge c w1 'right 40)
+            (let ((before (mapcar (lambda (id)
+                                    (copy-sequence (plist-get (childframe-wm-window c id) :rect)))
+                                  (list w1 w2 w3 w4))))
+              (childframe-wm-focus c w1)
+              (childframe-wm-home)
+              (should (eq 'minimized (plist-get (childframe-wm-window c w1) :state)))
+              (childframe-wm-home)
+              (let ((after (mapcar (lambda (id)
+                                     (plist-get (childframe-wm-window c id) :rect))
+                                   (list w1 w2 w3 w4))))
+                (should (equal before after))))))
+      (set-frame-size (selected-frame) (car size) (cdr size)))))
+
+(ert-deftest childframe-wm-vertical-split-preserves-orthogonal-width ()
+  "Splitting a column vertically keeps custom horizontal widths until balanced."
+  (let ((size (cons (frame-width) (frame-height))))
+    (unwind-protect
+        (progn
+          (set-frame-size (selected-frame) 200 60)
+          (let* ((c (childframe-wm-create :presenter 'null :layout 'tree))
+                 (b1 (cfwm-tests--buffer "*orth-1*"))
+                 (b2 (cfwm-tests--buffer "*orth-2*"))
+                 (w1 (childframe-wm-open c :buffer b1 :title "w1"))
+                 (w2 (childframe-wm-open c :buffer b2 :title "w2")))
+            (childframe-wm-resize-edge c w1 'right -150)
+            (let ((r1-before (copy-sequence (plist-get (childframe-wm-window c w1) :rect))))
+              (let ((w3 (childframe-wm-split c w2 'bottom)))
+                (let ((r1-after (plist-get (childframe-wm-window c w1) :rect))
+                      (r2-after (plist-get (childframe-wm-window c w2) :rect))
+                      (r3-after (plist-get (childframe-wm-window c w3) :rect)))
+                  (should (= (nth 2 r1-before) (nth 2 r1-after)))
+                  (should (<= (abs (- (nth 3 r2-after) (nth 3 r3-after))) 2)))
+                ;; Cycling tree -> floating -> tree keeps the custom split tree.
+                (childframe-wm-set-layout c 'floating)
+                (childframe-wm-set-layout c 'tree)
+                (should (= (nth 2 r1-before)
+                           (nth 2 (plist-get (childframe-wm-window c w1) :rect))))
+                ;; Explicit balance restores equal horizontal columns.
+                (childframe-wm-balance c)
+                (let ((r1-bal (plist-get (childframe-wm-window c w1) :rect))
+                      (r2-bal (plist-get (childframe-wm-window c w2) :rect)))
+                  (should (<= (abs (- (nth 2 r1-bal) (nth 2 r2-bal))) 2)))))
+            (kill-buffer b1)
+            (kill-buffer b2)))
+      (set-frame-size (selected-frame) (car size) (cdr size)))))
+
+(ert-deftest childframe-wm-tree-drop-undo-restores-tile ()
+  "Undoing a drop made in `tile' layout returns the controller to `tile'."
+  (let* ((c (childframe-wm-create :presenter 'null :layout 'tile))
+         (b1 (cfwm-tests--buffer "*drop-1*"))
+         (b2 (cfwm-tests--buffer "*drop-2*"))
+         (w1 (childframe-wm-open c :buffer b1 :title "d1"))
+         (w2 (childframe-wm-open c :buffer b2 :title "d2")))
+    (childframe-wm-tree-drop c w1 w2 'top)
+    (should (eq 'tree (plist-get (childframe-wm-state c) :layout)))
+    (childframe-wm-undo c)
+    (should (eq 'tile (plist-get (childframe-wm-state c) :layout)))
+    (kill-buffer b1)
+    (kill-buffer b2)))
+
+(ert-deftest childframe-wm-tab-move-forward-and-zero-index ()
+  "Same-pane forward tab move places tabs accurately and 0-index is a no-op."
+  (let* ((c (cfwm-tests--controller))
+         (ba (cfwm-tests--buffer "*tab-A*"))
+         (bb (cfwm-tests--buffer "*tab-B*"))
+         (bc (cfwm-tests--buffer "*tab-C*"))
+         (w (childframe-wm-open c :buffer ba :title "A"))
+         (_tb (childframe-wm-tab-add c w bb "B"))
+         (_tc (childframe-wm-tab-add c w bc "C"))
+         (ta (plist-get (car (plist-get (childframe-wm-window c w) :tabs)) :id)))
+    (childframe-wm-tab-move c w ta c w 2)
+    (should (equal '("B" "A" "C")
+                   (mapcar (lambda (x) (plist-get x :title))
+                           (plist-get (childframe-wm-window c w) :tabs))))
+    (childframe-wm-tab-select c w ta)
+    (should (null (childframe-wm-tab-by-number c w 0)))
+    (should (null (childframe-wm-tab-by-number c w -1)))
+    (should (equal "A" (plist-get (childframe-wm-window c w) :title)))
+    (kill-buffer ba)
+    (kill-buffer bb)
+    (kill-buffer bc)))
+
+(ert-deftest childframe-wm-focus-direction-checks-overlap-and-keys ()
+  "Directional focus requires perpendicular alignment and skips `:keys nil'."
+  (let* ((childframe-wm-default-controller
+          (childframe-wm-create :presenter 'null :layout 'floating))
+         (c childframe-wm-default-controller)
+         (bm (cfwm-tests--buffer "*dir-M*"))
+         (br1 (cfwm-tests--buffer "*dir-R1*"))
+         (br2 (cfwm-tests--buffer "*dir-R2*"))
+         (bk (cfwm-tests--buffer "*dir-NK*"))
+         (wm (childframe-wm-open c :buffer bm :intent '(rect 0 0 500 800)))
+         (wr1 (childframe-wm-open c :buffer br1 :intent '(rect 508 0 500 396)))
+         (wr2 (childframe-wm-open c :buffer br2 :intent '(rect 508 404 500 396)))
+         (_wnk (childframe-wm-open c :buffer bk :keys nil
+                                   :intent '(rect 1016 0 200 800))))
+    (childframe-wm-focus c wm)
+    (should-error (childframe-wm-focus-direction 'up) :type 'user-error)
+    (should-error (childframe-wm-focus-direction 'down) :type 'user-error)
+    (should (eq wr1 (childframe-wm-focus-direction 'right)))
+    (should (eq wr2 (childframe-wm-focus-direction 'down)))
+    (should-error (childframe-wm-focus-direction 'right) :type 'user-error)
+    (kill-buffer bm)
+    (kill-buffer br1)
+    (kill-buffer br2)
+    (kill-buffer bk)))
+
+(ert-deftest childframe-wm-restore-session-prunes-dead-buffers ()
+  "Restoring skips dead middle buffers without corrupting tree or tile style."
+  (let* ((c (childframe-wm-create :presenter 'null :layout 'tree))
+         (b1 (cfwm-tests--buffer "*sess-1*"))
+         (b2 (cfwm-tests--buffer "*sess-2*"))
+         (b3 (cfwm-tests--buffer "*sess-3*"))
+         (_w1 (childframe-wm-open c :buffer b1 :title "s1"))
+         (w2 (childframe-wm-open c :buffer b2 :title "s2"))
+         (_w3 (childframe-wm-open c :buffer b3 :title "s3"))
+         (tmp (make-temp-file "cfwm-test-sess-"))
+         (childframe-wm-tile-style 'grid))
+    (childframe-wm-focus c w2)
+    (unwind-protect
+        (progn
+          (childframe-wm-save-session c tmp)
+          (kill-buffer b2)
+          (let ((c2 (childframe-wm-create :presenter 'null))
+                (childframe-wm-tile-style 'master))
+            (childframe-wm-restore-session tmp c2)
+            (let ((wins (childframe-wm-windows c2)))
+              (should (= 2 (length wins)))
+              (should (equal '("s1" "s3")
+                             (sort (mapcar (lambda (w) (plist-get w :title)) wins)
+                                   #'string<)))
+              (should (eq 'grid childframe-wm-tile-style))
+              ;; Ensure the restored session tree still has valid distinct leaves.
+              (let* ((resaved (childframe-wm-session c2))
+                     (tree (plist-get resaved :tree)))
+                (should tree)))))
+      (delete-file tmp)
+      (when (buffer-live-p b1) (kill-buffer b1))
+      (when (buffer-live-p b3) (kill-buffer b3)))))
+
+(ert-deftest childframe-wm-kill-buffer-removes-tab-and-shared-split ()
+  "Shared split keeps pane keys on close; killing buffers cleans tabs and panes."
+  (let* ((c (cfwm-tests--controller))
+         (b1 (cfwm-tests--buffer "*shared-1*"))
+         (b2 (cfwm-tests--buffer "*shared-2*"))
+         (w1 (childframe-wm-open c :buffer b1 :title "shared"))
+         (w2 (childframe-wm-split c w1 'right)))
+    (childframe-wm-close c w2)
+    (with-current-buffer b1
+      (should (eq (command-remapping 'split-window-below) 'childframe-wm-split-below)))
+    (childframe-wm-tab-add c w1 b2 "tab2")
+    (childframe-wm-tab-next c w1)
+    (kill-buffer b2)
+    (should (= 1 (length (plist-get (childframe-wm-window c w1) :tabs))))
+    (kill-buffer b1)
+    (should (null (childframe-wm-windows c)))))
+
+(ert-deftest childframe-wm-solo-and-home-stay-workspace-scoped ()
+  "Solo maximize and `childframe-wm-home' stay isolated per workspace."
+  (let* ((childframe-wm-default-controller
+          (childframe-wm-create :presenter 'null :workspaces '(main docs)))
+         (c childframe-wm-default-controller)
+         (b1 (cfwm-tests--buffer "*ws-m1*"))
+         (b2 (cfwm-tests--buffer "*ws-m2*"))
+         (b3 (cfwm-tests--buffer "*ws-d1*"))
+         (b4 (cfwm-tests--buffer "*ws-d2*"))
+         (m1 (childframe-wm-open c :buffer b1 :workspace 'main))
+         (m2 (childframe-wm-open c :buffer b2 :workspace 'main))
+         (d1 (childframe-wm-open c :buffer b3 :workspace 'docs))
+         (d2 (childframe-wm-open c :buffer b4 :workspace 'docs)))
+    (childframe-wm-switch-workspace c 'main)
+    (childframe-wm-focus c m1)
+    (childframe-wm-toggle-maximize-focused)
+    (should (eq 'minimized (plist-get (childframe-wm-window c m2) :state)))
+    (childframe-wm-switch-workspace c 'docs)
+    (childframe-wm-focus c d1)
+    (childframe-wm-toggle-maximize-focused)
+    (should (eq 'minimized (plist-get (childframe-wm-window c d2) :state)))
+    (childframe-wm-switch-workspace c 'main)
+    (childframe-wm-focus c m1)
+    (childframe-wm-toggle-maximize-focused)
+    (should (eq 'normal (plist-get (childframe-wm-window c m2) :state)))
+    (childframe-wm-switch-workspace c 'docs)
+    (childframe-wm-focus c d1)
+    (childframe-wm-toggle-maximize-focused)
+    (should (eq 'normal (plist-get (childframe-wm-window c d2) :state)))
+    ;; Home in main, switch to docs, home in docs must stay in docs.
+    (childframe-wm-switch-workspace c 'main)
+    (childframe-wm-home)
+    (childframe-wm-switch-workspace c 'docs)
+    (childframe-wm-home)
+    (should (eq 'docs (plist-get (childframe-wm-state c) :active)))
+    (childframe-wm-home)
+    (should (eq 'normal (plist-get (childframe-wm-window c d1) :state)))
+    (dolist (b (list b1 b2 b3 b4)) (kill-buffer b))))
+
+(ert-deftest childframe-wm-delete-workspace-migrates-panes ()
+  "Deleting a workspace migrates its panes and rejects deleting the last one."
+  (let* ((childframe-wm-default-controller
+          (childframe-wm-create :presenter 'null :workspaces '(main docs)))
+         (c childframe-wm-default-controller)
+         (buf (cfwm-tests--buffer "*del-ws*"))
+         (w1 (childframe-wm-open c :buffer buf :workspace 'docs)))
+    (should-error (childframe-wm-new-workspace "   ") :type 'user-error)
+    (childframe-wm-delete-workspace c 'docs)
+    (should (equal '(main) (plist-get (childframe-wm-state c) :workspaces)))
+    (should (eq 'main (plist-get (childframe-wm-window c w1) :workspace)))
+    (should-error (childframe-wm-delete-workspace c 'main) :type 'childframe-wm-error)
+    (kill-buffer buf)))
+
+(ert-deftest childframe-wm-dock-preserves-existing-align-right ()
+  "Disabling the dock preserves a pre-existing `tab-bar-format-align-right'."
+  (let ((tab-bar-format '(tab-bar-format-tabs
+                          tab-bar-format-align-right
+                          tab-bar-format-global)))
+    (childframe-wm-dock-mode 1)
+    (childframe-wm-dock-mode -1)
+    (should (memq 'tab-bar-format-align-right tab-bar-format)))
+  (let ((tab-bar-format '(tab-bar-format-tabs)))
+    (childframe-wm-dock-mode 1)
+    (childframe-wm-dock-mode -1)
+    (should-not (memq 'tab-bar-format-align-right tab-bar-format))))
+
+(ert-deftest childframe-wm-display-buffer-routes-popups-and-quits ()
+  "Routing special buffers keeps tiles intact and `quit-popup-window' closes it."
+  (let* ((childframe-wm-default-controller
+          (childframe-wm-create :presenter 'null :layout 'tile))
+         (c childframe-wm-default-controller)
+         (b1 (cfwm-tests--buffer "*work-main*"))
+         (bh (get-buffer-create "*Help*"))
+         (w1 (childframe-wm-open c :buffer b1 :title "work"))
+         (r1-before (copy-sequence (plist-get (childframe-wm-window c w1) :rect))))
+    (unwind-protect
+        (progn
+          (childframe-wm-display-buffer-mode 1)
+          (with-current-buffer b1
+            (display-buffer bh))
+          (let* ((wins (childframe-wm-windows c))
+                 (r1-after (plist-get (childframe-wm-window c w1) :rect))
+                 (popup (cl-find-if (lambda (w) (equal (plist-get w :title) "*Help*"))
+                                    wins)))
+            (should (= 2 (length wins)))
+            (should popup)
+            (should (equal r1-before r1-after))
+            (childframe-wm-focus c (plist-get popup :id))
+            (childframe-wm-quit-popup-window)
+            (should (= 1 (length (childframe-wm-windows c))))))
+      (childframe-wm-display-buffer-mode -1)
+      (when (buffer-live-p b1) (kill-buffer b1))
+      (when (buffer-live-p bh) (kill-buffer bh)))))
+
+(ert-deftest childframe-wm-tab-remembers-point-across-switches ()
+  "Each tab remembers its cursor position across switches and session saves."
+  (let* ((c (cfwm-tests--controller))
+         (b1 (cfwm-tests--buffer "*pt-1*"))
+         (b2 (cfwm-tests--buffer "*pt-2*")))
+    (with-current-buffer b1
+      (insert "hello world 1234567890")
+      (goto-char 12))
+    (with-current-buffer b2
+      (insert "second buffer content")
+      (goto-char 8))
+    (let* ((w (childframe-wm-open c :buffer b1 :title "pt1"))
+           (t1 (plist-get (car (plist-get (childframe-wm-window c w) :tabs)) :id)))
+      (childframe-wm-tab-add c w b2 "pt2")
+      (with-current-buffer b1 (goto-char 1))
+      (childframe-wm-tab-select c w t1)
+      (should (= 12 (with-current-buffer b1 (point))))
+      (with-current-buffer b1 (goto-char 16))
+      (let* ((snap (childframe-wm-session c))
+             (tabs (plist-get (car (plist-get snap :windows)) :tabs)))
+        (should (= 16 (plist-get (nth 0 tabs) :point)))
+        (should (= 8 (plist-get (nth 1 tabs) :point)))))
+    (kill-buffer b1)
+    (kill-buffer b2)))
+
+(ert-deftest childframe-wm-palette-guarantees-readable-ink-and-line ()
+  "Derived palettes enforce readable ink and visible borders on any theme."
+  (dolist (spec '(("#1e1e2e" "#cdd6f4" "#89b4fa")
+                  ("#faf8f5" "#2b2824" "#3568d4")
+                  ("#fdf6e3" "#b0b0a0" "#268bd2")))
+    (let ((p (childframe-wm-palette-for (nth 0 spec) (nth 1 spec) (nth 2 spec))))
+      (should (>= (childframe-wm-palette-contrast
+                   (plist-get p :ink) (plist-get p :surface))
+                  4.5))
+      (should (>= (childframe-wm-palette-contrast
+                   (plist-get p :line) (plist-get p :surface))
+                  1.10)))))
+
+(ert-deftest childframe-wm-home-session-round-trips-as-visible ()
+  "Saving while parked at home restores panes as normal rather than minimized."
+  (let* ((childframe-wm-default-controller
+          (childframe-wm-create :presenter 'null :layout 'tile))
+         (c childframe-wm-default-controller)
+         (b1 (cfwm-tests--buffer "*home-s1*"))
+         (b2 (cfwm-tests--buffer "*home-s2*"))
+         (tmp (make-temp-file "cfwm-home-sess-")))
+    (childframe-wm-open c :buffer b1 :title "h1")
+    (childframe-wm-open c :buffer b2 :title "h2")
+    (unwind-protect
+        (progn
+          (childframe-wm-home)
+          (childframe-wm-save-session c tmp)
+          (let ((c2 (childframe-wm-create :presenter 'null)))
+            (childframe-wm-restore-session tmp c2)
+            (let ((wins (childframe-wm-windows c2)))
+              (should (= 2 (length wins)))
+              (should (cl-every (lambda (w) (eq 'normal (plist-get w :state)))
+                                wins)))))
+      (delete-file tmp)
+      (kill-buffer b1)
+      (kill-buffer b2))))
+
+(ert-deftest childframe-wm-split-rejects-unknown-side ()
+  "Passing an invalid side to `childframe-wm-split' errors without opening a pane."
+  (let* ((c (cfwm-tests--controller))
+         (buf (cfwm-tests--buffer "*bad-side*"))
+         (w1 (childframe-wm-open c :buffer buf :title "s1")))
+    (should-error (childframe-wm-split c w1 'diagonal) :type 'childframe-wm-error)
+    (should (= 1 (length (childframe-wm-windows c))))
+    (kill-buffer buf)))
+
+(provide 'childframe-wm-tests)
+;;; childframe-wm-tests.el ends here

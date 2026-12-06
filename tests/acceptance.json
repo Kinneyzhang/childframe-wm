@@ -261,6 +261,166 @@
    "name": "childframe-wm-a-second-tab-answers-pane-keys",
    "file": "tests/childframe-wm-tests.el",
    "purpose": "A tab that becomes visible later answers the pane keys too."
+  },
+  {
+   "name": "childframe-wm-tree-drop-moves-dragged-pane-into-target-half",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Dropping a pane onto a side of another places the dragged pane in that half."
+  },
+  {
+   "name": "childframe-wm-tile-resize-moves-non-first-column-seams",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Dragging a horizontal seam in column 1 moves column 1 instead of column 0."
+  },
+  {
+   "name": "childframe-wm-tree-resize-moves-outer-ancestor-seam",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Resizing a pane edge in a nested tree moves the matching ancestor split."
+  },
+  {
+   "name": "childframe-wm-nudge-resize-reverses-cleanly-in-tile",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Opposing Shift-arrow resize steps move the tiled seam back and forth cleanly."
+  },
+  {
+   "name": "childframe-wm-cycle-visits-every-visible-pane",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Cycling visits every visible pane in the active workspace instead of bouncing between two."
+  },
+  {
+   "name": "childframe-wm-tab-new-buffer-accepts-buffer-name",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Interactive tab creation converts the buffer name read from the user into a buffer."
+  },
+  {
+   "name": "childframe-wm-dock-labels-shows-add-button-without-properties",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "The dock displays the new-workspace button and returns plain text without properties."
+  },
+  {
+   "name": "childframe-wm-split-uses-active-tab-buffer",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Splitting a multi-tab pane opens the active tab's buffer rather than the initial one."
+  },
+  {
+   "name": "childframe-wm-workspaces-keep-independent-trees",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Switching workspaces preserves each workspace's own split tree."
+  },
+  {
+   "name": "childframe-wm-restore-session-handles-workspaces-and-floating",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Restoring a session recreates saved workspaces, active workspace and floating geometry."
+  },
+  {
+   "name": "childframe-wm-undo-works-in-default-tile-layout-and-reopens-pane",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Undo records changes in the default tile layout and restores closed tabs and panes."
+  },
+  {
+   "name": "childframe-wm-tab-move-reorders-and-avoids-id-collisions",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Tab move supports same-pane reordering and avoids colliding tab ids across panes."
+  },
+  {
+   "name": "childframe-wm-palette-supports-named-colours",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Palette derivation handles named Emacs colours in both light and dark themes."
+  },
+  {
+   "name": "childframe-wm-toggle-maximize-respects-floating-and-manual-minimize",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Maximize toggles the floating rect directly and avoids restoring manually minimized panes."
+  },
+  {
+   "name": "childframe-wm-close-cleans-pane-keys-from-buffer",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Closing a pane tears down pane key remappings while leaving the buffer mode line intact."
+  },
+  {
+   "name": "childframe-wm-tab-goto-reads-digit-key-directly",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Digit keys jump straight to the numbered tab without prompting."
+  },
+  {
+   "name": "childframe-wm-toggle-maximize-preserves-tree-structure",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Toggling solo maximize twice restores the exact split tree and custom ratios."
+  },
+  {
+   "name": "childframe-wm-home-preserves-tree-structure",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Going home and returning restores the exact split tree and custom ratios."
+  },
+  {
+   "name": "childframe-wm-vertical-split-preserves-orthogonal-width",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Vertical splits preserve orthogonal column ratios, layout cycling keeps the tree, and balance resets proportions."
+  },
+  {
+   "name": "childframe-wm-tree-drop-undo-restores-tile",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Undoing a tree drop initiated from tile layout restores the tile layout."
+  },
+  {
+   "name": "childframe-wm-tab-move-forward-and-zero-index",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Forward tab reordering within a pane places the tab accurately and non-positive tab numbers are ignored."
+  },
+  {
+   "name": "childframe-wm-focus-direction-checks-overlap-and-keys",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Directional focus requires perpendicular alignment with candidates and skips non-keyboard panes."
+  },
+  {
+   "name": "childframe-wm-restore-session-prunes-dead-buffers",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Session restoration prunes dead middle panes cleanly without shifting tree indices or losing tile style."
+  },
+  {
+   "name": "childframe-wm-kill-buffer-removes-tab-and-shared-split",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Closing one shared split keeps pane keys on the survivor and killing buffers removes tabs or closes the pane."
+  },
+  {
+   "name": "childframe-wm-solo-and-home-stay-workspace-scoped",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Solo maximize and home toggling remain isolated per workspace."
+  },
+  {
+   "name": "childframe-wm-delete-workspace-migrates-panes",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Deleting a workspace migrates its panes to a surviving workspace, rejects removing the last one, and rejects empty names."
+  },
+  {
+   "name": "childframe-wm-dock-preserves-existing-align-right",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Toggling the dock preserves a user-configured tab-bar-format-align-right while removing one it added itself."
+  },
+  {
+   "name": "childframe-wm-display-buffer-routes-popups-and-quits",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Display-buffer mode routes transient buffers into floating popup panes without disturbing tiled layout and closes them on quit."
+  },
+  {
+   "name": "childframe-wm-tab-remembers-point-across-switches",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Each tab restores its cursor point across switches and saves its live point into sessions."
+  },
+  {
+   "name": "childframe-wm-palette-guarantees-readable-ink-and-line",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Derived palettes maintain readable foreground ink and visible separator borders across light, dark, and low-contrast themes."
+  },
+  {
+   "name": "childframe-wm-home-session-round-trips-as-visible",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Saving a session while parked at home restores panes visible rather than permanently minimized."
+  },
+  {
+   "name": "childframe-wm-split-rejects-unknown-side",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Splitting with an invalid side signals childframe-wm-error without creating an orphan pane."
   }
  ]
 }

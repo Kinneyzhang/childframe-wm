@@ -8,27 +8,25 @@ geometry; the frames are only how a controller draws itself.
 
 ```
   ┌──────────────────────────────────────────────┐
-  │ ●  ●  ●            notes.org                 │  ← title bar, dragged with the mouse
+  │  notes.org  todo.org                         │  ← native tab-line strip, click or drag
   ├──────────────────────────────────────────────┤
-  │ * [X]   the taskbar and its buttons          │
-  │   - [X] floating and tiled layouts           │
-  │   - [X] remember where windows were          │
+  │ * [X]   the taskbar (panes │ ⌂ ws + │ layout)│
+  │   - [X] floating, tree and tiled layouts     │
+  │   - [X] sessions, workspaces and undo        │
   └──────────────────────────────────────────────┘
 ```
 
 ## What it gives you
 
-- **Real buffers.** A window holds a buffer, not a rendered picture of one.
+- **Real buffers.** A window holds a buffer, not a rendered picture of one, with 10px fringe padding immune to `margin-mode`.
 - **Three layouts.** `floating` panes you place and drag, `tile` arrangements
   (`master`, `grid`, `columns`) that fill the frame by themselves, and `tree`
-  where a drop or a split decides the arrangement. The mode line names the
-  current one and a click cycles it; what a drag does follows the layout.
-- **A taskbar.** The way home, one button per workspace, and one per pane, at
-  the right end of the tab bar. A click brings a pane back, including a
-  minimized one.
-- **Tabs.** A pane's title row is a strip of tabs: add, switch, close, and drag
-  a tab into another pane or out into a pane of its own.
-- **Workspaces.** Panes belong to a workspace; switching hides the others.
+  where a drop or a split decides the arrangement. The mode line and far-right taskbar badge name the
+  current one (`平铺` / `分割` / `浮动`) and a click cycles it; what a drag does follows the layout.
+- **A taskbar.** At the right end of the tab bar, ordered `[active workspace panes] │ [⌂ workspaces +] │ [layout]`. Clicking a workspace switches to it and updates the panes on its left; clicking a pane focuses or restores it; middle-clicking closes it.
+- **Tabs.** A pane's title row is a strip of tabs: add, switch, close, modified `*` badges, independent cursor memory per tab, and drag a tab into another pane or out into a pane of its own.
+- **Workspaces.** Panes belong to a workspace; create, rename, delete, or move panes across workspaces; switching hides the others.
+- **Popup buffers.** Optional `childframe-wm-display-buffer-mode` routes `*Help*`, `*grep*`, `*compilation*`, and `*Completions*` opened from a pane into transient floating popups (or tabs/splits) without breaking your tiled layout; press `q` to dismiss.
 - **Sessions.** The default controller writes its panes, their tabs and the
   arrangement to disk when Emacs exits and reopens them later.
 - **No mode line in a pane.** The title row is the whole chrome; the parent
@@ -52,8 +50,9 @@ Everything else, including the controller and the layouts, runs in batch with th
 (add-to-list 'load-path "~/src/childframe-wm")
 (add-to-list 'load-path "~/src/childframe-wm/lisp")
 (require 'childframe-wm)
-(childframe-wm-mode 1)        ; the C-c w prefix
-(childframe-wm-dock-mode 1)   ; the taskbar in the tab bar
+(childframe-wm-mode 1)                ; the C-c w prefix
+(childframe-wm-dock-mode 1)           ; the taskbar in the tab bar
+(childframe-wm-display-buffer-mode 1) ; optional: route *Help*/*grep* popups into panes
 ```
 
 `childframe-wm-dock-mode` turns the tab bar on, because that row is the only
@@ -71,16 +70,18 @@ one that turned it on.
 | `C-c w m` / `r` | minimize it, or bring a minimized pane back |
 | `C-c w h` `j` `k` `l` | focus the pane in that direction |
 | `C-c w s` / `v` | split the focused pane below or right (`C-x 2` / `C-x 3`) |
-| `C-c w L` | cycle the layout: tree, tile, floating |
+| `C-c w L` / `y` / `=` | cycle layout (`tree`/`tile`/`floating`), pick tile style, or balance ratios |
 | `C-c w g` | set the gap between panes |
 | `C-c w u` | undo the last layout or tab change |
 | `C-c w o` | back to the parent frame (`C-x 5 o`) |
 | `C-c w T` / `]` / `[` | close, next or previous tab |
+| `C-c w w` / `S` / `R` / `D` / `V` | switch, create, rename, delete workspace, or move focused pane |
 | `C-c w <arrow>` | move the pane by 10 pixels; with Shift, resize it |
 
 The manual lists every command and every variable.
 
-Drag a window by its title bar. Drag its edge to resize it; the new geometry is
+Drag a window by its title bar. Drag its edge, fringe, or the visible gutter
+between two panes to resize it (`ESC`/`C-g` cancels); the new geometry is
 written back into the record, so the next command starts from where the window
 really is.
 
@@ -95,7 +96,7 @@ really is.
 ## Development
 
 ```sh
-make check     # structure, 25 ERT scenarios, public API signatures
+make check     # structure, 83 ERT scenarios, public API signatures
 make compile   # byte-compile with warnings as errors
 make test      # the ERT scenarios alone
 ```

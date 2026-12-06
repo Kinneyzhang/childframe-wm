@@ -44,18 +44,28 @@ the grid into a cage.")
 
 (defun cfwm-theme--rgb (colour)
   "Return COLOUR as a list of three floats, or nil when it is not a colour.
-Hex is parsed here rather than through `color-name-to-rgb': that function
+Hex is parsed directly rather than through `color-name-to-rgb': that function
 quantises to the colours the frame's display can show, so in batch or on a
-terminal every dark hex becomes black and every light one white.  A theme is
-data, and moving it through the display would lose the very values the palette
-is built from.  Emacs answers face attributes in 3, 6, 9 or 12 digits."
-  (when (and (stringp colour) (string-match "\\`#\\([0-9a-fA-F]+\\)\\'" colour))
-    (let* ((hex (match-string 1 colour))
-           (width (pcase (length hex) (3 1) (6 2) (9 3) (12 4) (_ 0))))
-      (when (> width 0)
-        (cl-loop for start from 0 below (length hex) by width
-                 collect (/ (string-to-number (substring hex start (+ start width)) 16)
-                            (float (1- (ash 1 (* 4 width))))))))))
+terminal every dark hex becomes black and every light one white.  Named Emacs
+colours such as \"gray20\" or \"ivory\" are looked up in `color-name-rgb-alist'
+first so they resolve identically in batch and on a graphical display, falling
+back to the display for platform-specific names."
+  (when (stringp colour)
+    (cond
+     ((string-match "\\`#\\([0-9a-fA-F]+\\)\\'" colour)
+      (let* ((hex (match-string 1 colour))
+             (width (pcase (length hex) (3 1) (6 2) (9 3) (12 4) (_ 0))))
+        (when (> width 0)
+          (cl-loop for start from 0 below (length hex) by width
+                   collect (/ (string-to-number (substring hex start (+ start width)) 16)
+                              (float (1- (ash 1 (* 4 width)))))))))
+     ((and (boundp 'color-name-rgb-alist)
+           (assoc-string colour color-name-rgb-alist t))
+      (let ((entry (assoc-string colour color-name-rgb-alist t)))
+        (mapcar (lambda (channel) (/ (float channel) 65535.0))
+                (cdr entry))))
+     ((display-graphic-p)
+      (ignore-errors (color-name-to-rgb colour))))))
 
 (defun cfwm-theme--hex (rgb)
   "Return RGB as a hex string."
@@ -161,21 +171,27 @@ one.  Both keep the same hue, so a pane keeps its identity across themes."
          (bar (cfwm-theme--lightness surface (if dark -0.03 -0.04)))
          ;; the outline sits on the far side of the strip from the body, so a
          ;; pane is separated from its own title row before it is separated
-         ;; from the desk
-         (line (cfwm-theme--lightness surface (if dark 0.06 -0.055)))
-         (ink (cfwm-theme--hex fg))
+         ;; from the desk; ensure it meets at least `cfwm-theme--contrast-line'
+         (line (let ((candidate (cfwm-theme--lightness surface (if dark 0.06 -0.055))))
+                 (if (>= (childframe-wm-palette-contrast candidate surface)
+                         cfwm-theme--contrast-line)
+                     candidate
+                   (cfwm-theme--readable candidate surface cfwm-theme--contrast-line))))
+         (ink (cfwm-theme--readable (cfwm-theme--hex fg) surface cfwm-theme--contrast-small))
          (ink-muted (cfwm-theme--readable
                      (cfwm-theme--hex (cfwm-theme--mix fg (cfwm-theme--rgb bar) 0.35))
                      bar cfwm-theme--contrast-small))
          (chips (cl-loop for hue in cfwm-theme--hues
                          collect (cfwm-theme--chip hue dark)))
-         (chosen (or (and accent
-                          (>= (childframe-wm-palette-contrast
-                               (cfwm-theme--readable accent surface
-                                                     cfwm-theme--contrast-small)
-                               surface)
-                              cfwm-theme--contrast-small)
-                          accent)
+         (accent-rgb (and accent (cfwm-theme--rgb accent)))
+         (accent-hex (and accent-rgb (cfwm-theme--hex accent-rgb)))
+         (chosen (or (and accent-hex
+                          (let ((readable (cfwm-theme--readable
+                                           accent-hex surface
+                                           cfwm-theme--contrast-small)))
+                            (when (>= (childframe-wm-palette-contrast readable surface)
+                                      cfwm-theme--contrast-small)
+                              readable)))
                      (nth 1 chips))))
     (list :dark dark
           :canvas canvas
@@ -188,19 +204,26 @@ one.  Both keep the same hue, so a pane keeps its identity across themes."
           :accent chosen)))
 
 (defun childframe-wm-palette (&optional frame)
-  "Return the palette for FRAME, derived from its own theme.
-Reading the frame's faces rather than the selected frame's is what keeps a pane
-on a second display, or one opened before a theme change, in its own palette."
-  (let* ((frame (or frame (selected-frame)))
-         (background (or (ignore-errors (face-attribute 'default :background frame))
-                         (frame-parameter frame 'background-color)
-                         "#ffffff"))
-         (foreground (or (ignore-errors (face-attribute 'default :foreground frame))
-                         (frame-parameter frame 'foreground-color)
-                         "#000000"))
-         (accent (ignore-errors (face-attribute 'link :foreground nil frame))))
-    (childframe-wm-palette-for background foreground
-                       (and (stringp accent) accent))))
+  "Return the palette for FRAME, derived from its top-level frame's theme.
+Reading the top-level frame's faces rather than a child frame's own restyled
+default face keeps repeated restyles from drifting a dark pane lighter and
+keeps a theme change from being masked by frame-local overrides."
+  (let ((source (or frame (selected-frame))))
+    (while (and (framep source) (frame-live-p source) (frame-parent source))
+      (setq source (frame-parent source)))
+    (let* ((bg-attr (ignore-errors (face-attribute 'default :background source)))
+           (bg-param (frame-parameter source 'background-color))
+           (background (or (and (stringp bg-attr) bg-attr)
+                           (and (stringp bg-param) bg-param)
+                           "#ffffff"))
+           (fg-attr (ignore-errors (face-attribute 'default :foreground source)))
+           (fg-param (frame-parameter source 'foreground-color))
+           (foreground (or (and (stringp fg-attr) fg-attr)
+                           (and (stringp fg-param) fg-param)
+                           "#000000"))
+           (accent (ignore-errors (face-attribute 'link :foreground source t))))
+      (childframe-wm-palette-for background foreground
+                                 (and (stringp accent) accent)))))
 
 (defun childframe-wm-palette-chip (palette index)
   "Return (COLOUR . INK) for chip INDEX of PALETTE.
@@ -213,8 +236,8 @@ out, while black on the same chip is crisp."
          (black (childframe-wm-palette-contrast "#000000" colour))
          (white (childframe-wm-palette-contrast "#ffffff" colour))
          (ink (if (>= black white)
-                  (cfwm-theme--readable "#000000" colour 7.0)
-                (cfwm-theme--readable "#ffffff" colour 7.0))))
+                  (cfwm-theme--readable "#000000" colour cfwm-theme--contrast-body)
+                (cfwm-theme--readable "#ffffff" colour cfwm-theme--contrast-body))))
     (cons colour ink)))
 
 (defun childframe-wm-palette-chip-index (name count)

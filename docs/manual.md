@@ -150,6 +150,8 @@ rebinding `C-x 2` in a minor mode map would leave a `C-x` prefix holding only
 | Key | Command | Does |
 | --- | --- | --- |
 | `C-c w L` | `childframe-wm-toggle-layout` | cycle `tree` → `tile` → `floating` |
+| `C-c w y` | `childframe-wm-set-tile-style` | pick `tile` style (`master` / `grid` / `columns`) and apply immediately |
+| `C-c w =` | `childframe-wm-balance` | rebalance `tree` ratios or reset `tile` seam weights |
 | `C-c w g` | `childframe-wm-set-tile-gap` | ask for a new gap in pixels and apply it at once |
 
 ### Tabs
@@ -171,6 +173,7 @@ tab-bar's own commands, and fighting those would teach the wrong key.
 | --- | --- | --- |
 | `C-c w S` | `childframe-wm-new-workspace` | add a workspace and switch to it |
 | `C-c w R` | `childframe-wm-rename-current-workspace` | rename the active one |
+| `C-c w D` | `childframe-wm-delete-current-workspace` | delete the active workspace and migrate its panes |
 | `C-c w V` | `childframe-wm-move-focused-to-workspace` | move the focused pane to another workspace |
 
 ### History
@@ -193,7 +196,11 @@ either cycles them.
 
 平铺 and 分割 are both tiling; they differ only in who shapes it.  Splitting with
 `C-x 2` or dropping a pane leaves you in 分割, because the shape is then yours;
-`C-c w L` returns to the program's own arrangement.
+splitting a column vertically rebalances only the vertical axis and keeps any
+custom column widths intact.  Cycling away from `tree` and back preserves your
+existing split tree; press `C-c w =` (`childframe-wm-balance`) whenever you want
+equal ratios again.  The display labels can be customized via
+`childframe-wm-layout-labels`.
 
 `childframe-wm-tile-style` decides how `tile` divides space.  It is a setting for
 the tiled layout, not a fourth layout:
@@ -227,17 +234,21 @@ no pane is reopened.
 
 ## 7. Tabs
 
-A pane's title row *is* the tab strip: a grip, then one chip per tab.
+A pane's title row *is* the tab strip (with no extra grip icon): one chip per tab aligned with the pane's inner padding.
 
-- the current tab is a bright chip; the others keep their colour but are dimmed
-  toward the strip
-- a click on a chip shows that tab
-- a middle click on a chip closes that tab
+- the current tab is a bright chip; the others keep a subtle hue while enforcing
+  WCAG AA (≥ 4.5:1) text contrast
+- modified file buffers carry a `*` badge; tooltips show the full file path and
+  modified/read-only state
+- each tab remembers its own `point` and `window-start` across switches
+- a click on a chip shows that tab; a middle click closes it; killing a buffer
+  automatically removes its dead tab (or closes the pane if it was the last tab)
+
 `C-x b` and `C-x C-f` *replace* what the current tab shows rather than adding a
 tab: pressing `C-x b` means "show another file in this cell", not "open another
 cell". The tab's name, its button in the dock and the title row all follow. A new
-tab appears in three cases only: `C-x t 2`, a file dragged in from the dock, and a
-tab dragged somewhere else.
+tab appears via `C-c w t` (pick a buffer), `C-x t 2` (duplicate the current tab),
+or dragging a tab from another pane.
 
 - a chip takes at most 20 columns and never more than a third of the row, so two
   long names cannot crowd out every other tab; the rest fold into `+N`
@@ -256,24 +267,19 @@ clicking a pane shows that pane's tabs.
 
 ## 8. Dragging
 
-The drag handle is the `≡` grip at the left of a pane's title row; a tab moves by
-gripping the tab itself. Both are the row you already see, so there is nothing
-hidden to discover.
+Drag a pane by its blank title-bar space (or by its chip when the pane has only one tab); in a multi-tab pane, drag a tab chip to reorder or move that tab.
 
-| Grab | Drop on | Result |
+Anywhere in a pane answers by position: a border or left/right fringe resizes, blank title bar or a solo chip drags the whole pane, a multi-tab chip switches to or drags that tab, and the body selects text as usual.  It works the same whatever the buffer holds, including a directory listing or a read-only buffer.
+
+| Grab | Drop on / Action | Result |
 | --- | --- | --- |
-| the grip `≡` (middle of the title row) | half of another pane | that pane splits; the arrangement re-tiles |
-Anywhere in a pane answers by position: a border resizes, the grip drags the
-whole pane, a chip switches to or drags that tab, the blank part of the row drags
-the pane too, and the body selects text as usual.  It works the same whatever the
-buffer holds, including a directory listing or a read-only buffer.
-
-| a pane's left or right border | drag | move that vertical boundary |
-| the pane's last line | drag | move that horizontal boundary |
-| one of the four corner cells | drag | move both boundaries at once |
-| the grip `≡` | empty space | nothing, the pane returns |
+| blank title bar / solo tab chip | half of another pane | that pane splits; the arrangement re-tiles (in `floating`, moves clamped inside the frame; `ESC`/`C-g` cancels) |
+| blank title bar / solo tab chip | empty space | nothing, the pane returns |
+| left/right border, fringe, or vertical gutter between panes | drag | move that vertical boundary (`ESC`/`C-g` cancels and reverts) |
+| top/bottom border, or horizontal gutter between panes | drag | move that horizontal boundary |
+| four corners or 4-way gutter intersection | drag | move both boundaries at once |
 | a tab | another pane's title row | the tab is inserted at that position, marked with `▏` |
-| a tab | a pane's content | a new pane opens holding that tab |
+| a tab | a pane's content (including its own body) | a new pane opens holding that tab (`floating` stays `floating`) |
 | a tab | empty space | a new pane opens holding that tab |
 
 While a pane is being dragged, a translucent frame covers the half it would take
@@ -300,9 +306,8 @@ its promise rather than turning into loose rectangles.
 
 | Layout | Drag the seam between panes | Drag the pane's own outer edge |
 | --- | --- | --- |
-| `tree` | moves that split's ratio; the two sides trade space and stay tiled | nothing: an outer edge belongs to the whole arrangement |
-| `tile:master` | only the seam between the master column and the stack moves, changing `childframe-wm-master-size` | nothing |
-| `tile:grid`, `tile:columns` | nothing: the style divides the area itself | nothing |
+| `tree` | moves that split's ratio (including outer ancestor splits); neighbours trade space and stay tiled | nothing: an outer edge belongs to the whole arrangement |
+| `tile` (`master`, `grid`, `columns`) | moves any interior horizontal or vertical seam; neighbours trade space, stored per controller | nothing |
 | `floating` | resizes this pane alone | the same |
 
 `C-c w S-<arrow>` is the keyboard equivalent. Measured in a real frame: in `tree`
@@ -323,54 +328,78 @@ including which one had the keyboard.
 (childframe-wm-switch-workspace controller 'docs)
 ```
 
-`C-c w S` adds one, `C-c w R` renames the current one, `C-c w V` moves the
-focused pane into another. Removing a workspace is not implemented; a workspace
-with no panes is simply empty and costs nothing.
+`C-c w S` adds one, `C-c w R` renames the current one, `C-c w D` deletes the
+current workspace (migrating its panes to a surviving workspace; the last
+workspace cannot be deleted), and `C-c w V` moves the focused pane into another.
+Each workspace keeps its own split tree, tile weights, and `C-x 1` solo state.
 
 ## 10. The taskbar
 
-`childframe-wm-dock-mode` puts the taskbar at the right end of the tab bar:
+`childframe-wm-dock-mode` puts the taskbar at the right end of the tab bar, ordered left to right as `[active workspace panes] │ [⌂ workspaces +] │ [layout]`:
 
 ```
-⌂ | ◆main(4) | docs(0) | + | • notes.org | • app.log | ◦ todo.md | • top +2
+● notes.org  • app.log  ◦ todo.md  • top +2  │  ⌂  ◆ main(4)  docs(0)  +  │  平铺
 ```
 
 | Part | Meaning | Click |
 | --- | --- | --- |
-| `⌂` | the way home | focuses the parent frame |
-| `◆main(4)` | workspace `main`, active, holding four panes | switches to it |
-| `docs(0)` | workspace `docs`, inactive, empty | switches to it |
-| `+` | add a workspace | asks for a name |
-| `• title` | a pane of the active workspace showing `title` | focuses it, restoring it if minimized |
+| `● / • title` | a pane of the active workspace (`●` focused) | focuses it, restoring it if minimized; middle-click closes |
 | `◦ title` | a minimized pane | restores and focuses it |
 | `+N` | further tabs of that pane | the pane button focuses the pane |
+| `⌂` | the way home | focuses the parent frame (again to return) |
+| `◆ main(4)` | workspace `main`, active, holding four panes | switches to it and updates the pane strip on its left |
+| `docs(0)` | workspace `docs`, inactive, empty | switches to it and updates the pane strip on its left |
+| `+` | add a workspace | creates and switches to a new workspace |
+| `平铺` / `分割` / `浮动` | active layout (compact 2-char badge) | cycles layout |
 
 A narrow frame drops things in a fixed order: pane buttons first, least recently
-focused first, then workspace buttons, with the active workspace last, and `⌂`
-always stays. When not even the active workspace fits, the `+` button goes too,
-because offering "add" while hiding "where am I" is a trap. Your own tabs are
-not in this budget and are never dropped.
+focused first, then workspace buttons, with the active workspace last, while `⌂`
+and the far-right layout badge always stay. When not even the active workspace
+fits, the `+` button goes too, because offering "add" while hiding "where am I"
+is a trap. Your own tabs are not in this budget and are never dropped.
 
 Measured on one frame narrowed from 1200 to 200 pixels: at 1200 everything was
 shown, at 420 the dock kept the newest pane only, at 330 only the workspaces, at
-260 only the active workspace, and at 200 just `⌂`.
+260 only the active workspace, and at 200 just `⌂` and the layout badge.
 
 ## 11. The prompt
 
-A pane hands its minibuffer to a shared overlay frame when it is created. The
-frame is centred, uses the palette's accent as its border, and shows the prompt
-and its candidates together.
+Panes keep the parent frame's own minibuffer for ordinary echo messages
+(`message`, ElDoc, `Wrote ...`), so idle prompts never linger behind panes.
+When an interactive prompt (`M-x`, `C-x b`, `swiper`, `completing-read`) opens
+from inside a pane, a centred overlay frame appears for the duration of the
+prompt and hides (`make-frame-invisible`) as soon as it finishes or is
+cancelled with `C-g`.
 
 ```elisp
+(setq childframe-wm-input-style 'popup)     ; `popup' (default) or `parent'
 (setq childframe-wm-input-width-share 0.5)  ; fraction of the parent's width
 (setq childframe-wm-input-min-width 400)    ; pixels
 (setq childframe-wm-input-max-width 900)    ; pixels
 (setq childframe-wm-input-lines 10)         ; candidate rows
 ```
 
-This handover happens once, at `make-frame` time: the `minibuffer` frame
-parameter cannot be changed afterwards, so an existing pane keeps the popup it
-was created with.
+Set `childframe-wm-input-style` to `parent` if you prefer using the parent
+frame's bottom minibuffer (or another package such as `vertico-posframe` or
+`ivy-posframe`).
+
+### Special `display-buffer` popups (`childframe-wm-display-buffer-mode`)
+
+When a command inside a pane opens `*Help*`, `*Completions*`, `*grep*`,
+`*compilation*`, or `*Warnings*`, Emacs's default `display-buffer` would either
+display it on the parent frame behind the tiled mat or split a single-window
+pane. Enable `childframe-wm-display-buffer-mode` to route matching buffers
+cleanly:
+
+```elisp
+(childframe-wm-display-buffer-mode 1)
+(setq childframe-wm-display-buffer-action 'floating) ; 'floating (default), 'tab, 'split or nil
+```
+
+In `'floating` mode, popups appear centred above the layout without disturbing
+tiled/tree panes and are omitted from saved sessions; press `q` (`quit-window`
+remapped to `childframe-wm-quit-popup-window`) to dismiss the popup and return
+to the previous pane.
 
 ## 12. Sessions
 
@@ -383,13 +412,16 @@ be reopened later:
 (childframe-wm-restore-session file other) ; a specific file and controller
 ```
 
-What a session holds: the workspaces, the active one, the layout, the split tree,
-and per pane its tabs, the active tab, the workspace and the rectangle. Restoring
-closes the panes that are open first, because a session is the arrangement the
-user left rather than a second copy of it.
+What a session holds: the workspaces, the active one, the layout, the tile style,
+the focused pane, per-workspace split trees and tile weights, and per pane its
+tabs (including saved `point` and `window-start`), the active tab, the workspace
+and the rectangle. Restoring closes the panes that are open first, because a
+session is the arrangement the user left rather than a second copy of it. Panes
+parked via `C-c w o` (`childframe-wm-home`) are saved as visible so restoring
+never leaves them permanently minimized.
 
-A tab whose buffer came from a file comes back from that file. A buffer without a
-file comes back only if it is still alive in the session.
+A tab whose buffer came from an existing file comes back from that file; missing
+files or dead non-file buffers are skipped cleanly and pruned from the tree.
 
 The saved form is `:version 2`. Version 1 files carry no tree and no tabs, so a
 layout restored from one is a statement of sizes only.
@@ -398,15 +430,20 @@ layout restored from one is a statement of sizes only.
 
 | Variable | Default | Effect |
 | --- | --- | --- |
+| `childframe-wm-default-layout` | `tile` | default layout for new controllers: `tile`, `tree`, or `floating` |
+| `childframe-wm-layout-labels` | `((tree . "分割") (tile . "平铺") (floating . "浮动"))` | display labels shown in the taskbar and mode line |
+| `childframe-wm-display-buffer-action` | `floating` | how `childframe-wm-display-buffer-mode` opens special buffers: `floating`, `tab`, `split`, or `nil` |
+| `childframe-wm-display-buffer-regexp` | regexp matching `*Help*`, `*grep*`, etc. | buffer names handled by `childframe-wm-display-buffer-mode` |
 | `childframe-wm-tile-gap` | 8 | visible pixels between two panes and at the frame edge |
+| `childframe-wm-pane-padding` | 10 | inner left and right fringe padding in pixels (independent of `window-margins`) |
 | `childframe-wm-tile-style` | `master` | `master`, `grid` or `columns` for the `tile` layout |
 | `childframe-wm-master-count` | 1 | panes in the master column |
 | `childframe-wm-master-size` | 0.6 | width share of the master column |
 | `childframe-wm-nudge-step` | 10 | pixels per arrow-key nudge |
 | `childframe-wm-status-line` | `t` | echo the focused pane's mode line after a focus change |
-| `childframe-wm-title-style` | `auto` | `ns` (round controls, centred title), `w32` (caption buttons), nil for no title row |
-| `childframe-wm-dot-scale` | 0.62 | diameter of a round title control, as a fraction of the line height |
+| `childframe-wm-title-style` | `auto` | `auto`, `ns`, `w32`, or `nil` for no title row |
 | `childframe-wm-session-file` | `~/.emacs.d/childframe-wm-session.el` | where the default controller is saved |
+| `childframe-wm-input-style` | `popup` | prompt presentation from panes: `popup` (centred overlay) or `parent` |
 | `childframe-wm-input-width-share` | 0.5 | prompt frame width as a fraction of the parent |
 | `childframe-wm-input-min-width` | 400 | smallest prompt width in pixels |
 | `childframe-wm-input-max-width` | 900 | largest prompt width in pixels |
@@ -415,8 +452,8 @@ layout restored from one is a statement of sizes only.
 | `childframe-wm-command-map` | `C-c w` | the prefix map, if you want another key |
 | `childframe-wm-mode-map` | — | the global map `childframe-wm-mode` installs |
 
-`childframe-wm-title-style` and `childframe-wm-dot-scale` affect the floating
-title bar; a pane's own row is always a tab strip.
+`childframe-wm-title-style` affects whether the pane tab strip is drawn; when
+enabled, a pane's top row is always its native `tab-line` strip.
 
 To put the prefix somewhere else:
 
@@ -441,10 +478,12 @@ own theme, so a light theme and a dark theme both get surfaces that read.
 | `:chips` | the tab colours, one hue per tab, tuned per palette |
 | `:accent` | the focus colour, the theme's link colour when it reads |
 
-Two ratios are kept by construction and checked by a test: body text on a pane is
-at least 7:1, and every label on a chip and the outline are at least 4.5:1 in both
-palettes. A chip's label is plain black or white, whichever reads better on that
-chip, so a pastel chip never carries grey text.
+Contrast invariants are enforced by construction and checked by tests: body text
+(`:ink`) on a pane (`:surface`) reaches at least WCAG AA (4.5:1), the outline
+(`:line`) stays visually distinct (≥ 1.10:1) from `:surface`, and every tab chip
+(active, unfocused-soft, and idle) enforces ≥ 4.5:1 text contrast in both dark
+and light palettes. Active chips pick pure black or white ink, whichever reads
+better, so a pastel chip never carries low-contrast grey text.
 
 ```elisp
 (let ((palette (childframe-wm-palette)))
@@ -494,7 +533,7 @@ touches a frame, which is how the test suite runs:
 | --- | --- |
 | no graphical display, `frames` presenter | `childframe-wm-error "this display cannot show child frames"`; use `null` in batch |
 | a command splits a pane's own frame | the pane is merged back to one window after that command |
-| a pane's title row | drawn as buffer text, because on macOS a press on a header line never reaches Elisp |
+| a pane's title row | drawn in the window's native `tab-line` chrome with font height pinned to the parent frame's default font, zero scroll overhead and zero buffer mutation |
 | `C-x 1` | hides the other panes of the workspace; it does not close them |
 | closing the last tab | closes the pane |
 | restoring a session | replaces the panes that are open, it does not add to them |
@@ -508,9 +547,9 @@ touches a frame, which is how the test suite runs:
 | --- | --- | --- |
 | `Wrong type argument: cfwm--window, nil` | a command was given a pane id from another controller | pass the controller and the id together |
 | a pane shows the previous theme's colours | the theme was changed without the hooks running | `(puthash ... )` is not needed: enabling or disabling a theme repaints; otherwise reopen the pane |
-| two title rows in one pane | something bypassed the merge guard | it runs on `post-command-hook` in every pane buffer; check that `cfwm-surface--pane-mode` is on |
+| two title rows in one pane | something bypassed the merge guard | it runs on `window-configuration-change-hook`; check that `cfwm-surface--pane-mode` is on |
 | `Wrong type argument: cfwm--window, nil` after a reload | the old panes' frames outlived the records a new controller made | fixed: a title row for a frame with no record draws nothing, and such a pane retires itself and its frame on its next command |
-| the prompt appears in the parent frame | the pane predates the popup, or the popup frame was deleted | reopen the pane; the handover happens at frame creation |
+| the prompt appears in the parent frame | `childframe-wm-input-style` is set to `parent`, or an external package like `vertico-posframe` is active | set `childframe-wm-input-style` to `'popup` (takes effect immediately without reopening panes) |
 | seams show text from behind | the mat frame was deleted (a reload resets it) | any retile recreates it; `C-c w g` forces one |
 | `C-c w g` refuses a value | gap must be a whole number of pixels | pass an integer |
 

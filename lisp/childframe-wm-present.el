@@ -18,6 +18,7 @@
 (declare-function childframe-wm-surface-open "childframe-wm-surface" (window controller))
 (declare-function childframe-wm-surface-hide "childframe-wm-surface" (frame))
 (declare-function childframe-wm-surface-show "childframe-wm-surface" (frame))
+(declare-function childframe-wm-surface-raise "childframe-wm-surface" (frame))
 (declare-function childframe-wm-surface-move "childframe-wm-surface" (frame rect))
 (declare-function childframe-wm-surface-resize "childframe-wm-surface" (frame rect))
 (declare-function childframe-wm-surface-close "childframe-wm-surface" (frame))
