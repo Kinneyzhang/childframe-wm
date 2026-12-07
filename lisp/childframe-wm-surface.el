@@ -778,6 +778,15 @@
                              (cfwm-surface--title-bar f)))
                    frame))))
 
+(defun cfwm-surface--strip-child-tab-bars ()
+  "Keep `tab-bar-lines' at 0 on every `childframe-wm' child frame."
+  (dolist (frame (frame-list))
+    (when (and (cfwm--live-frame-p frame)
+               (frame-parent frame)
+               (frame-parameter frame 'cfwm-role)
+               (not (eql (frame-parameter frame 'tab-bar-lines) 0)))
+      (set-frame-parameter frame 'tab-bar-lines 0))))
+
 (defun cfwm-surface--start-tracking ()
   "Install runtime hooks while one or more child-frame panes are open."
   (add-hook 'post-command-hook #'cfwm-surface--selection-changed)
@@ -786,6 +795,7 @@
   (add-hook 'move-frame-functions #'cfwm-surface--on-move-frame)
   (add-hook 'window-size-change-functions #'cfwm-surface--on-size-change)
   (add-hook 'delete-frame-functions #'cfwm-surface--prune)
+  (add-hook 'tab-bar-mode-hook #'cfwm-surface--strip-child-tab-bars)
   (add-function :after after-focus-change-function #'cfwm-surface--on-focus-change)
   (add-hook 'enable-theme-functions #'cfwm-surface--theme-changed)
   (add-hook 'disable-theme-functions #'cfwm-surface--theme-changed))
@@ -798,6 +808,7 @@
   (remove-hook 'move-frame-functions #'cfwm-surface--on-move-frame)
   (remove-hook 'window-size-change-functions #'cfwm-surface--on-size-change)
   (remove-hook 'delete-frame-functions #'cfwm-surface--prune)
+  (remove-hook 'tab-bar-mode-hook #'cfwm-surface--strip-child-tab-bars)
   (remove-function after-focus-change-function #'cfwm-surface--on-focus-change)
   (unless (and (fboundp 'childframe-wm-dock-enabled-p)
                (childframe-wm-dock-enabled-p))

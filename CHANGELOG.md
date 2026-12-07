@@ -9,11 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **Customizable home button label**: Added `childframe-wm-home-label`
-  (default `"Home"`) alongside `childframe-wm-layout-labels` so users can
-  localize top-bar controls or replace them with icons.
+- **Customizable top-bar labels & integration style**: Added
+  `childframe-wm-home-label` (default `"Home"`) alongside
+  `childframe-wm-layout-labels`, and `childframe-wm-dock-style` (`auto`,
+  `standalone`, `coexist`) so users can force right-aligned coexistence
+  independent of load order while `auto` automatically preserves custom
+  `tab-bar-format` widgets (such as `tab-bar-format-global`) and evaluates all
+  saved user items whenever yielding to multiple native tabs.
 
 ### Changed
+
+- **Three-tier taskbar pane hierarchy**: Removed the `− ` prefix on minimized
+  panes in favor of a clean typographic hierarchy: elevated card + accent
+  underline for focused panes, crisp upright text + subtle muted underline for
+  open panes, and dimmed italic text without underline for minimized panes
+  (plain-text popup menus label them `<title> (minimized)`).
 
 - **Standard English UI by default**: Standardized all top-bar labels
   (`Tiled`, `Floating`, `Home`), context menus, tooltips, minibuffer prompts,
@@ -31,6 +41,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Prevent `tab-bar-mode` leaking onto child frames**: Added a
+  `tab-bar-mode-hook` guard and stripped `tab-bar-lines` on all
+  `childframe-wm` child frames (`pane`, `mat`, `input`, `preview`) so enabling
+  `tab-bar-mode` or switching `childframe-wm-dock-style` while panes are open
+  never renders duplicate tab bars on child frames.
 - **Minibuffer re-entry & timer error leak**: Guarded all dock and overflow
   prompt launchers against re-entering an already-active minibuffer (fixing
   `Error running timer ... Command attempted to use minibuffer while in

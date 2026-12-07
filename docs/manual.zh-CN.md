@@ -374,21 +374,21 @@ minor mode 的键图，会让 `C-x` 前缀里只剩一个 `2`。
 
 `childframe-wm-dock-mode` 提供产品化的顶部任务栏：
 
-- **独立三段式顶栏（默认）**：当你原本未开启原生 `tab-bar-mode` 时，自动接管整条顶栏并隐藏冗余的左侧单标签，自然分布为左（工作区）、中（居中窗格列表）、右（布局与主窗控制）：
+- **独立三段式顶栏（`auto` 默认，且未启用原生 `tab-bar-mode` 也无自定义 `tab-bar-format` 组件时）**：自动接管整条顶栏并隐藏冗余的左侧单标签，自然分布为左（工作区）、中（居中窗格列表）、右（布局与主窗控制）：
 
 ```text
-  main   docs   +          README.md  − notes.org  [ *scratch* ]  ◇ *Help*          Tiled ▾   Home
+  main   docs   +          README.md  notes.org  [ *scratch* ]  ◇ *Help*          Tiled ▾   Home
 ```
 
-- **原生标签共存模式**：当你原本已启用 `tab-bar-mode` 或打开了多个原生 Emacs 标签页时，自动保留左侧原生标签，将上述同一套扁平胶囊整齐收于右侧。
+- **原生标签共存模式**：当你已启用 `tab-bar-mode`、`tab-bar-format` 含自定义组件（如 `tab-bar-format-global` 时钟）、打开了多个原生标签页，或将 `childframe-wm-dock-style` 设为 `'coexist` 时，完整保留你原有的原生 `tab-bar` 组件，将扁平任务栏整齐收于右侧。
 
-所有左键操作统一在 `mouse-1` 松手触发（防子 frame 焦点回抢，轻微手抖触发 `drag-mouse-1` 仍稳定生效），右键全面接管弹出中文上下文菜单：
+所有左键操作统一在 `mouse-1` 松手触发（防子 frame 焦点回抢，轻微手抖触发 `drag-mouse-1` 仍稳定生效），右键全面接管弹出上下文菜单：
 
 | 区域 | 显示样式 | 左键 | 中键 | 右键菜单 |
 | --- | --- | --- | --- | --- |
 | **工作区** | 活跃区柔和强调底，其余平底柔字 | 切换工作区（若已在当前区且在主窗态则恢复窗格） | 删除工作区（窗格自动迁移） | 重命名、新建、删除、直达该区下任意窗格 |
 | **新建 `+`** | 平底 `+` | 提示输入名称新建（回车用默认名） | — | 同左键 |
-| **窗格胶囊** | 聚焦态抬起底色+底线；最小化斜体带 `− `；浮起带 `◇ `；多标签带 `·N` | 未聚焦/最小化 → 聚焦恢复（同步退出独显/主窗态）；已聚焦 → 最小化收起 | 关闭窗格 | 聚焦/最小化、单独浮起/沉回、独显/恢复（浮动窗格为最大化/还原）、设为主窗格、移到其他工作区、关闭 |
+| **窗格胶囊** | 聚焦态抬起卡片+高亮底线；打开未聚焦为清晰正体+浅色细底线；最小化为无底线暗色斜体；浮起带 `◇ `；多标签带 `·N` | 未聚焦/最小化 → 聚焦恢复（同步退出独显/主窗态）；已聚焦 → 最小化收起 | 关闭窗格 | 聚焦/最小化、单独浮起/沉回、独显/恢复（浮动窗格为最大化/还原）、设为主窗格、移到其他工作区、关闭 |
 | **溢出 `+N ▾`** | 窗口变窄时折叠多余窗格 | 弹出被折叠窗格菜单一键恢复/聚焦 | — | 同左键 |
 | **布局按钮** | `Tiled ▾`（`floating` 为柔和提示底） | 点文字切换平铺/浮动；点 `▾` 弹布局与重排菜单 | 一键均衡比例 | 切换平铺/浮动、排成主副/网格/多列、均衡比例、当前窗格浮起/沉回、撤销布局 |
 | **主窗 `Home`** | 仅在挂起窗格回到主窗口时高亮 | 收起当前区全部窗格回到主 Emacs，再点完整恢复 | — | 收放窗格、在新窗格打开 buffer/文件 |
@@ -463,6 +463,7 @@ minor mode 的键图，会让 `C-x` 前缀里只剩一个 `2`。
 | `childframe-wm-default-layout` | `tiled` | 新建控制器的默认布局：`tiled` 或 `floating` |
 | `childframe-wm-layout-labels` | `((tiled . "Tiled") (floating . "Floating"))` | 任务栏和 mode line 显示的布局名称 |
 | `childframe-wm-home-label` | `"Home"` | 任务栏右端回主窗口按钮的显示文本 |
+| `childframe-wm-dock-style` | `auto` | 顶栏集成模式：`auto`（自动判断）、`standalone`（三段式）、`coexist`（始终右侧共存） |
 | `childframe-wm-display-buffer-action` | `floating` | `childframe-wm-display-buffer-mode` 打开特殊缓冲区的方式：`floating`、`tab`、`split` 或 `nil` |
 | `childframe-wm-display-buffer-regexp` | `*Help*` / `*grep*` 等正则 | 由 `childframe-wm-display-buffer-mode` 接管的缓冲区名正则 |
 | `childframe-wm-tile-gap` | 8 | 两个窗格之间、窗格到 frame 边缘的可见像素 |

@@ -471,6 +471,11 @@
    "name": "childframe-wm-mode-line-defers-to-dock-and-pane-menu-matches-float",
    "file": "tests/childframe-wm-tests.el",
    "purpose": "Mode-line hides duplicate layout text while dock is enabled and floated pane context menus offer maximize instead of solo."
+  },
+  {
+   "name": "childframe-wm-dock-style-and-custom-tab-bar-preservation",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Dock style (auto, coexist, standalone) preserves custom tab-bar-format widgets and renders minimized panes without minus prefixes."
   }
  ]
 }

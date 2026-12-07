@@ -354,9 +354,14 @@ layout that does not rearrange it; tiling and tree placement have their own."
         (should (string-match-p "dock-main" dock))
         (should-not (string-match-p "work-one" dock))
         (childframe-wm-minimize childframe-wm-default-controller main-id)
-        (let ((minimized-dock (childframe-wm-dock-labels)))
+        (let* ((minimized-dock (childframe-wm-dock-labels))
+               (entry (cl-find (intern (format "cfwm-dock-%s" main-id))
+                               (childframe-wm-dock-tabs) :key #'car))
+               (face (and entry (get-text-property 0 'face (nth 2 entry)))))
           (should (string-match-p "dock-main" minimized-dock))
-          (should (string-match-p "− " minimized-dock))))
+          (should-not (string-match-p "−" minimized-dock))
+          (should (eq 'italic (face-attribute face :slant nil t)))
+          (should-not (face-attribute face :underline nil t))))
       (childframe-wm-close childframe-wm-default-controller work-id))
     (kill-buffer main-buffer)
     (kill-buffer work-buffer)))
@@ -2031,6 +2036,76 @@ to the frame's own commands."
       (cfwm-layout-indicator-off)
       (kill-buffer b1)
       (kill-buffer b2))))
+
+(ert-deftest childframe-wm-dock-style-and-custom-tab-bar-preservation ()
+  "Dock style (`auto'/`coexist'/`standalone') preserves custom `tab-bar-format' items and minimized menu labels."
+  (let ((saved-mode (bound-and-true-p tab-bar-mode))
+        (saved-fmt (copy-sequence tab-bar-format))
+        (saved-style childframe-wm-dock-style)
+        (childframe-wm-default-controller
+         (childframe-wm-create :presenter 'null :workspaces '(main) :layout 'tiled)))
+    (let* ((c childframe-wm-default-controller)
+           (b1 (cfwm-tests--buffer "*ds-1*"))
+           (b2 (cfwm-tests--buffer "*ds-2*"))
+           (w1 (childframe-wm-open c :buffer b1 :title "Alpha"))
+           (w2 (childframe-wm-open c :buffer b2 :title "Beta")))
+      (unwind-protect
+          (progn
+            ;; Auto with custom `tab-bar-format-global' automatically chooses coexist
+            (when (bound-and-true-p tab-bar-mode) (tab-bar-mode -1))
+            (setq childframe-wm-dock-style 'auto
+                  tab-bar-format '(tab-bar-format-tabs tab-bar-format-global))
+            (childframe-wm-dock-mode 1)
+            (should (memq 'tab-bar-format-global tab-bar-format))
+            (should (memq 'childframe-wm-dock-tabs tab-bar-format))
+            (childframe-wm-dock-mode -1)
+            (should (equal '(tab-bar-format-tabs tab-bar-format-global) tab-bar-format))
+            ;; Explicit `coexist' always preserves stock tab-bar even when tab-bar-mode was off
+            (setq childframe-wm-dock-style 'coexist
+                  tab-bar-format '(tab-bar-format-tabs tab-bar-format-add-tab))
+            (childframe-wm-dock-mode 1)
+            (should (memq 'tab-bar-format-tabs tab-bar-format))
+            (should (memq 'childframe-wm-dock-tabs tab-bar-format))
+            (childframe-wm-dock-mode -1)
+            ;; Explicit `standalone' uses 3-zone bar even when tab-bar-mode was already on
+            (tab-bar-mode 1)
+            (setq childframe-wm-dock-style 'standalone
+                  tab-bar-format '(tab-bar-format-tabs tab-bar-format-add-tab))
+            (childframe-wm-dock-mode 1)
+            (should-not (memq 'tab-bar-format-tabs tab-bar-format))
+            ;; Minimized pane has no minus prefix, italic/no-underline face, and `(minimized)' in workspace menu
+            (childframe-wm-minimize c w1)
+            (let* ((entries (childframe-wm-dock-tabs))
+                   (e-min (cl-find (intern (format "cfwm-dock-%s" w1)) entries :key #'car))
+                   (e-open (cl-find (intern (format "cfwm-dock-%s" w2)) entries :key #'car))
+                   (ws-main (cl-find 'cfwm-dock-ws-main entries :key #'car))
+                   (map (cdr (assq 'childframe-wm-dock-mode minor-mode-map-alist)))
+                   (on-rclick (lookup-key map [tab-bar down-mouse-3]))
+                   (menu-labels nil))
+              (should-not (string-match-p "−" (nth 2 e-min)))
+              (should (eq 'italic (face-attribute (get-text-property 0 'face (nth 2 e-min)) :slant nil t)))
+              (should-not (face-attribute (get-text-property 0 'face (nth 2 e-min)) :underline nil t))
+              (should (face-attribute (get-text-property 0 'face (nth 2 e-open)) :underline nil t))
+              (cl-letf (((symbol-function 'x-popup-menu)
+                         (lambda (_ev menu)
+                           (map-keymap (lambda (_k v)
+                                         (when (and (consp v) (eq (car v) 'menu-item))
+                                           (push (nth 1 v) menu-labels)))
+                                       menu)
+                           nil)))
+                (funcall on-rclick
+                         (list 'down-mouse-3
+                               (list (selected-frame) 'tab-bar '(0 . 0) 0
+                                     (cons (nth 2 ws-main) 1) 0 '(0 . 0) nil '(0 . 0) '(0 . 0)))))
+              (should (member "Alpha (minimized)" menu-labels)))
+            (childframe-wm-dock-mode -1)
+            (should (equal '(tab-bar-format-tabs tab-bar-format-add-tab) tab-bar-format)))
+        (childframe-wm-dock-mode -1)
+        (setq childframe-wm-dock-style saved-style
+              tab-bar-format saved-fmt)
+        (tab-bar-mode (if saved-mode 1 -1))
+        (kill-buffer b1)
+        (kill-buffer b2)))))
 
 (provide 'childframe-wm-tests)
 ;;; childframe-wm-tests.el ends here

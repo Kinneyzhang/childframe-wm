@@ -521,6 +521,11 @@
 ;; Variable: childframe-wm-home-label
 ;; Display label shown on the taskbar's home toggle button (default `Home').
 ;;
+;; Variable: childframe-wm-dock-style
+;; How `childframe-wm-dock-mode' integrates with `tab-bar': `auto' (default),
+;; `standalone' (3-zone bar), or `coexist' (always right-aligned beside user
+;; `tab-bar-format' items).
+;;
 ;; Variable: childframe-wm-display-buffer-action
 ;; How `childframe-wm-display-buffer-mode' shows special buffers opened from a
 ;; pane: `floating', `split', `tab', or nil.

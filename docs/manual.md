@@ -365,13 +365,13 @@ and `C-x 1` solo state.
 
 `childframe-wm-dock-mode` renders a clean, flat top-bar taskbar:
 
-- **Standalone 3-zone bar (default)**: when `tab-bar-mode` was not already active, hides the redundant single native tab and spans three balanced zones:
+- **Standalone 3-zone bar (`auto` default when `tab-bar-mode` was off and no custom `tab-bar-format` widgets are present)**: hides the redundant single native tab and spans three balanced zones:
 
 ```text
-  main   docs   +          README.md  − notes.org  [ *scratch* ]  ◇ *Help*          Tiled ▾   Home
+  main   docs   +          README.md  notes.org  [ *scratch* ]  ◇ *Help*          Tiled ▾   Home
 ```
 
-- **Coexist mode**: when native `tab-bar-mode` is already active (or multiple native Emacs tabs are open), keeps native tabs on the left and renders the compact flat controls on the right.
+- **Coexist mode**: automatically used when native `tab-bar-mode` is already active, when `tab-bar-format` holds custom widgets (such as `tab-bar-format-global`), when multiple native Emacs tabs are open, or whenever `childframe-wm-dock-style` is set to `'coexist`. Preserves all user `tab-bar-format` items and renders the compact flat controls on the right.
 
 All left clicks trigger cleanly on `mouse-1` release (eliminating child-frame focus bounce and tolerating slight `drag-mouse-1` pointer jitter), and right clicks open tailored native menus instead of Emacs's tab-bar menu:
 
@@ -379,7 +379,7 @@ All left clicks trigger cleanly on `mouse-1` release (eliminating child-frame fo
 | --- | --- | --- | --- | --- |
 | **Workspaces** | soft accent pill for active, muted text for inactive | switch (or exit home on active) | delete (migrates panes) | rename, new, delete, jump to any pane in workspace |
 | **`+`** | muted `+` | prompt for name and create | — | same as left |
-| **Panes** | elevated card + underline for focused; italic `− ` for minimized; `◇ ` for floated; `·N` for multi-tab | focus/restore (exits solo/home cleanly); minimize if already focused | close pane | focus/minimize, float/tile, solo (or maximize for floated panes), swap master, move workspace, close |
+| **Panes** | elevated card + accent underline for focused; crisp upright + subtle underline for open; dimmed italic (no underline) for minimized; `◇ ` for floated; `·N` for multi-tab | focus/restore (exits solo/home cleanly); minimize if already focused | close pane | focus/minimize, float/tile, solo (or maximize for floated panes), swap master, move workspace, close |
 | **Overflow `+N ▾`** | shown when panes overflow | dropdown menu of all folded panes | — | same as left |
 | **Layout** | `Tiled ▾` (tinted when global `floating`) | label toggles `tiled ⇄ floating`; `▾` opens layout & arrange menu | balance ratios | toggle layout, arrange (`master`/`grid`/`columns`), balance, float/tile focused, undo |
 | **`Home`** | highlighted strictly while parked at home | park/restore active workspace panes | — | toggle home, open buffer/file in new pane |
@@ -468,6 +468,7 @@ layout restored from one is a statement of sizes only.
 | `childframe-wm-default-layout` | `tiled` | default layout for new controllers: `tiled` or `floating` |
 | `childframe-wm-layout-labels` | `((tiled . "Tiled") (floating . "Floating"))` | display labels shown in the taskbar and mode line |
 | `childframe-wm-home-label` | `"Home"` | display label shown on the taskbar's home toggle button |
+| `childframe-wm-dock-style` | `auto` | taskbar integration mode: `auto`, `standalone`, or `coexist` |
 | `childframe-wm-display-buffer-action` | `floating` | how `childframe-wm-display-buffer-mode` opens special buffers: `floating`, `tab`, `split`, or `nil` |
 | `childframe-wm-display-buffer-regexp` | regexp matching `*Help*`, `*grep*`, etc. | buffer names handled by `childframe-wm-display-buffer-mode` |
 | `childframe-wm-tile-gap` | 8 | visible pixels between two panes and at the frame edge |

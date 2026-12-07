@@ -79,10 +79,44 @@
 
 ;;;; Metrics and state
 
+(defvar cfwm-dock--owns-tab-bar)
+
+(defcustom childframe-wm-dock-style 'auto
+  "How `childframe-wm-dock-mode' integrates with Emacs's `tab-bar'.
+`auto' (default) uses the three-zone standalone bar when the dock itself
+enabled `tab-bar-mode', only one native tab exists, and `tab-bar-format'
+contains no extra custom items; otherwise it coexists on the right.
+`standalone' uses the three-zone bar whenever at most one native tab exists
+(yielding automatically when multiple native tabs are open).
+`coexist' always preserves the user's `tab-bar-format' and aligns the dock
+on the right."
+  :type '(choice (const :tag "Automatic" auto)
+                 (const :tag "Standalone 3-zone bar" standalone)
+                 (const :tag "Always coexist on right" coexist))
+  :set (lambda (sym val)
+         (set-default sym val)
+         (when (and (fboundp 'childframe-wm-dock-enabled-p)
+                    (childframe-wm-dock-enabled-p))
+           (let ((owned cfwm-dock--owns-tab-bar))
+             (setq cfwm-dock--owns-tab-bar nil)
+             (childframe-wm-dock-disable)
+             (setq cfwm-dock--owns-tab-bar owned)
+             (childframe-wm-dock-enable))))
+  :group 'childframe-wm)
+
 (defcustom childframe-wm-home-label "Home"
   "Display label shown on the taskbar's home toggle button."
   :type 'string
   :group 'childframe-wm)
+
+(defconst cfwm-dock--stock-tab-bar-items
+  '(tab-bar-format-history
+    tab-bar-format-tabs
+    tab-bar-format-tabs-groups
+    tab-bar-separator
+    tab-bar-format-add-tab
+    tab-bar-format-align-right)
+  "Built-in `tab-bar-format' items that do not add extra user widgets.")
 
 (defconst childframe-wm-dock--title-width 16
   "Characters of a pane title kept before truncation.")
@@ -152,16 +186,21 @@
          (ws-bg (cfwm-theme--mix-hex accent bar-bg (if dark 0.28 0.20) pill-bg))
          (ov-bg (cfwm-theme--mix-hex pill-bg bar-bg 0.55 bar-bg))
          (entry-fg (cfwm-theme--readable
-                    (cfwm-theme--mix-hex ink muted 0.45 muted) bar-bg 4.5))
+                    (cfwm-theme--mix-hex ink muted 0.78 ink) bar-bg 4.5))
          (muted-fg (cfwm-theme--readable muted bar-bg 4.5))
+         (min-fg (cfwm-theme--readable
+                  (cfwm-theme--mix-hex muted bar-bg (if dark 0.72 0.78) muted)
+                  bar-bg 3.0))
+         (open-line (cfwm-theme--mix-hex muted bar-bg (if dark 0.48 0.42) line))
          (pill-fg (cfwm-theme--readable ink pill-bg 4.5))
          (ws-fg (cfwm-theme--readable ink ws-bg 4.5))
          (ov-fg (cfwm-theme--readable muted ov-bg 4.5)))
     (dolist (spec
-             `((cfwm-dock-entry           ,bar-bg ,entry-fg)
+             `((cfwm-dock-entry           ,bar-bg ,entry-fg normal normal
+                                          (:color ,open-line :position t))
                (cfwm-dock-entry-focused   ,pill-bg ,pill-fg bold normal
                                           (:color ,accent :position t))
-               (cfwm-dock-entry-minimized ,bar-bg ,muted-fg normal italic)
+               (cfwm-dock-entry-minimized ,bar-bg ,min-fg normal italic)
                (cfwm-dock-entry-overflow  ,ov-bg ,ov-fg)
                (cfwm-dock-ws-active       ,ws-bg ,ws-fg bold)
                (cfwm-dock-ws-inactive     ,bar-bg ,muted-fg)
@@ -193,11 +232,47 @@
                (or (null owner) (not (cfwm--live-frame-p owner)) (eq owner frame)))
              childframe-wm-default-controller))))
 
+(defun cfwm-dock--has-custom-tab-bar-p (items)
+  "Return non-nil when `tab-bar-format' ITEMS contains custom user widgets."
+  (cl-some (lambda (item)
+             (not (memq item cfwm-dock--stock-tab-bar-items)))
+           items))
+
+(defun cfwm-dock--yield-to-native-p (frame)
+  "Return non-nil when standalone 3-zone mode should yield to native tab bar."
+  (or (eq childframe-wm-dock-style 'coexist)
+      (> (length (ignore-errors (tab-bar-tabs frame))) 1)))
+
 (defun cfwm-dock--standalone-p (&optional frame)
   "Return non-nil when the dock owns the full top bar on FRAME."
   (let ((frame (or frame (cfwm-dock--frame))))
     (and cfwm-dock--standalone-active
-         (<= (length (ignore-errors (tab-bar-tabs frame))) 1))))
+         (not (cfwm-dock--yield-to-native-p frame)))))
+
+(defun cfwm-dock--split-saved-format ()
+  "Split `cfwm-dock--saved-tab-bar-format' around `tab-bar-format-align-right'."
+  (let* ((saved (or cfwm-dock--saved-tab-bar-format
+                    '(tab-bar-format-tabs tab-bar-format-add-tab)))
+         (pos (cl-position 'tab-bar-format-align-right saved)))
+    (if pos
+        (cons (cl-subseq saved 0 pos) (cl-subseq saved (1+ pos)))
+      (cons saved nil))))
+
+(defun cfwm-dock--eval-format-items (items)
+  "Evaluate saved `tab-bar-format' ITEMS into a flat list of menu-item entries."
+  (cl-loop for item in items
+           append
+           (cond
+            ((eq item 'tab-bar-format-align-right) nil)
+            ((functionp item)
+             (let ((res (ignore-errors (funcall item))))
+               (cond ((and (consp res) (eq (nth 1 res) 'menu-item)) (list res))
+                     ((listp res) res)
+                     (t nil))))
+            ((and (consp item) (eq (nth 1 item) 'menu-item)) (list item))
+            ((and (symbolp item) (boundp item) (stringp (symbol-value item)))
+             (list (list item 'menu-item (symbol-value item) #'ignore)))
+            (t nil))))
 
 (defun cfwm-dock--width (entries)
   "Return the pixel width of tab-bar ENTRIES."
@@ -228,12 +303,11 @@
   (seq-filter (lambda (w) (eq (cfwm--window-workspace w) workspace))
               (cfwm--stable-windows controller)))
 
-(defun cfwm-dock--pane-prefix (window)
-  "Return the compact status prefix (`− ', `◇ ', or empty) for WINDOW."
-  (cond
-   ((eq (cfwm--window-state window) 'minimized) "− ")
-   ((cfwm--window-float-flag-p window) "◇ ")
-   (t "")))
+(defun cfwm-dock--menu-pane-label (window)
+  "Return a plain-text menu label describing WINDOW's title and state."
+  (concat (when (cfwm--window-float-flag-p window) "◇ ")
+          (cfwm--window-title window)
+          (when (eq (cfwm--window-state window) 'minimized) " (minimized)")))
 
 (defun cfwm-dock--spacer (&optional key width)
   "Return a seamless blank spacer entry of WIDTH spaces (default 1)."
@@ -308,7 +382,7 @@
                         (cfwm--window-float-flag-p window)))
          (tabs-n (length (cfwm--window-tabs window)))
          (name (truncate-string-to-width title childframe-wm-dock--title-width nil nil "…"))
-         (prefix (cond (minimized "− ") (floating "◇ ") (t "")))
+         (prefix (if (and (not minimized) floating) "◇ " ""))
          (suffix (if (> tabs-n 1) (format "·%d" tabs-n) ""))
          (face (cond (minimized 'cfwm-dock-entry-minimized)
                      (focused 'cfwm-dock-entry-focused)
@@ -452,8 +526,8 @@
   (let* ((frame (cfwm-dock--frame))
          (controller (cfwm-dock--controller frame)))
     (cond
-     ((> (length (ignore-errors (tab-bar-tabs frame))) 1)
-      (append (tab-bar-format-tabs) (tab-bar-format-add-tab)))
+     ((cfwm-dock--yield-to-native-p frame)
+      (cfwm-dock--eval-format-items (car (cfwm-dock--split-saved-format))))
      ((null controller) nil)
      (t
       (let* ((frame-px (frame-pixel-width frame))
@@ -478,10 +552,10 @@
   "Standalone `tab-bar-format' entry for the right control zone."
   (let* ((frame (cfwm-dock--frame))
          (controller (cfwm-dock--controller frame)))
-    (when controller
-      (if (> (length (ignore-errors (tab-bar-tabs frame))) 1)
-          (cfwm-dock--coexist-entries controller frame)
-        (cfwm-dock--control-items controller)))))
+    (if (cfwm-dock--yield-to-native-p frame)
+        (append (cfwm-dock--eval-format-items (cdr (cfwm-dock--split-saved-format)))
+                (when controller (cfwm-dock--coexist-entries controller frame)))
+      (when controller (cfwm-dock--control-items controller)))))
 
 (defun cfwm-dock--coexist-entries (controller frame)
   "Return right-aligned compact dock entries for coexist mode on FRAME."
@@ -765,9 +839,7 @@
              (cons :sep
                    (mapcar (lambda (w)
                              (let ((wid (cfwm--window-id w)))
-                               (cons (format "%s%s"
-                                             (cfwm-dock--pane-prefix w)
-                                             (cfwm--window-title w))
+                               (cons (cfwm-dock--menu-pane-label w)
                                      (lambda ()
                                        (if (and (eq workspace (cfwm--controller-active controller))
                                                 (cfwm--solo-active-p controller)
@@ -783,9 +855,7 @@
                (delq nil
                      (mapcar (lambda (wid)
                                (when-let* ((w (cfwm--window-record controller wid)))
-                                 (cons (format "%s%s"
-                                               (cfwm-dock--pane-prefix w)
-                                               (cfwm--window-title w))
+                                 (cons (cfwm-dock--menu-pane-label w)
                                        (lambda () (cfwm-dock--activate-pane controller wid)))))
                              hidden-ids))))
     (cfwm-dock--run-menu event "Hidden Panes" items)))
@@ -931,11 +1001,21 @@
 
 ;;;; Enable / disable lifecycle
 
+(defun cfwm-dock--strip-child-tab-bars ()
+  "Keep `tab-bar-lines' at 0 on every `childframe-wm' child frame."
+  (dolist (frame (frame-list))
+    (when (and (cfwm--live-frame-p frame)
+               (frame-parent frame)
+               (frame-parameter frame 'cfwm-role)
+               (not (eql (frame-parameter frame 'tab-bar-lines) 0)))
+      (set-frame-parameter frame 'tab-bar-lines 0))))
+
 (defun childframe-wm-dock-enable ()
   "Install the adaptive dock in `tab-bar-format' and redraw."
   (unless (bound-and-true-p tab-bar-mode)
     (setq cfwm-dock--owns-tab-bar t)
     (tab-bar-mode 1))
+  (cfwm-dock--strip-child-tab-bars)
   (cfwm-dock--restyle)
   (when (fboundp 'cfwm-surface--theme-changed)
     (add-hook 'enable-theme-functions #'cfwm-surface--theme-changed)
@@ -946,8 +1026,12 @@
                                  cfwm-dock-format-left
                                  cfwm-dock-format-right)))
                   tab-bar-format)))
-    (if (and cfwm-dock--owns-tab-bar
-             (<= (length (ignore-errors (tab-bar-tabs))) 1))
+    (if (pcase childframe-wm-dock-style
+          ('coexist nil)
+          ('standalone t)
+          (_ (and cfwm-dock--owns-tab-bar
+                  (<= (length (ignore-errors (tab-bar-tabs))) 1)
+                  (not (cfwm-dock--has-custom-tab-bar-p cleaned)))))
         (progn
           (unless cfwm-dock--standalone-active
             (setq cfwm-dock--saved-tab-bar-format (copy-sequence cleaned)))
