@@ -110,8 +110,8 @@ nil (or `tty') hides the title bar."
                                      (max 1 (- limit (string-width badge)))))
          (block (cfwm-title--block (cfwm--tab-title tab) frame))
          (detail (concat (or file (cfwm--tab-title tab))
-                         (when modified " [已修改]")
-                         (when read-only " [只读]"))))
+                         (when modified " [modified]")
+                         (when read-only " [read-only]"))))
     (propertize (format " %s%s " name badge)
                 'face (list :inherit 'tab-line
                             :background (car block)
@@ -121,7 +121,7 @@ nil (or `tty') hides the title bar."
                 'cfwm-hit 'tab
                 'cfwm-tab-id (cfwm--tab-id tab)
                 'cfwm-tab-index index
-                'help-echo (format "%s — 单击切换，拖动重排，中键关闭" detail))))
+                'help-echo (format "%s — Click: switch, drag: reorder/split, middle-click: close" detail))))
 
 (defun cfwm-title--restyle-chip (label bg fg)
   "Return a non-bold copy of chip LABEL painted with BG and FG."
@@ -256,8 +256,8 @@ nil (or `tty') hides the title bar."
                                                      (plist-get palette :ink-muted)))
                            'cfwm-hit 'bar
                            'help-echo (if float-badge
-                                          "浮动窗格 — 拖动标题栏移动位置"
-                                        "拖动标题栏空白区重排或移动窗格")))
+                                          "Floating pane — drag title bar to move"
+                                        "Drag title bar to move or split pane")))
          (tail (when-let* ((tail-str (plist-get layout :tail)))
                  (propertize tail-str
                              'face (list :inherit 'tab-line
@@ -265,7 +265,7 @@ nil (or `tty') hides the title bar."
                                          :foreground (plist-get palette :ink-muted))
                              'pointer 'hand
                              'cfwm-hit 'overflow
-                             'help-echo "点击选择被折叠的标签")))
+                             'help-echo "Click to pick from hidden tabs")))
          (marker (and (consp cfwm-title--pending)
                       (eq (car cfwm-title--pending) frame)
                       (cdr cfwm-title--pending)))
@@ -286,7 +286,7 @@ nil (or `tty') hides the title bar."
                                                       (plist-get palette :ink)
                                                     (plist-get palette :ink-muted)))
                           'cfwm-hit 'bar
-                          'help-echo "拖动标题栏空白区重排或移动窗格")))
+                          'help-echo "Drag title bar to move or split pane")))
     (concat lead body (or tail-marker "") (or tail "") pad)))
 
 (provide 'childframe-wm-title)

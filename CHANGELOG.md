@@ -7,16 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Customizable home button label**: Added `childframe-wm-home-label`
+  (default `"Home"`) alongside `childframe-wm-layout-labels` so users can
+  localize top-bar controls or replace them with icons.
+
 ### Changed
 
+- **Standard English UI by default**: Standardized all top-bar labels
+  (`Tiled`, `Floating`, `Home`), context menus, tooltips, minibuffer prompts,
+  and status/error messages to concise English following Emacs package
+  conventions, eliminating mixed-language prompts while keeping top-bar labels
+  customizable.
 - **Centred dock & overflow prompts**: Prompts opened from the top bar (`+`,
   workspace rename/delete, open buffer/file) and pane tab `+N` overflow now
   also open in the centred popup frame when `childframe-wm-input-style` is
   `popup`, keeping prompts directly in the user's line of sight.
 - **No duplicate mode-line indicator**: Automatically hides the redundant
   mode-line layout label while `childframe-wm-dock-mode` already displays the
-  `平铺 ▾` / `浮动 ▾` split button in the top bar; reappears automatically when
-  the dock is turned off.
+  `Tiled ▾` / `Floating ▾` split button in the top bar; reappears automatically
+  when the dock is turned off.
 
 ### Fixed
 
@@ -38,7 +49,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   title/buffer adoption pass when the sole buffer of a visible pane is killed
   so its tab never stays pointing at a dead buffer.
 - **Context menu & zero-pane polish**: Floated pane right-click menus now offer
-  `最大化窗格` / `取消最大化` instead of `独显此窗格`; right-click restore
+  `Maximize Pane` / `Unmaximize Pane` instead of `Solo Pane`; right-click restore
   exits solo/home cleanly; workspace-menu cross-workspace restore switches
   workspaces before showing frames; layout-menu undo reports empty-stack
   messages; zero-pane `childframe-wm-nudge`, `childframe-wm-tab-new-buffer`,

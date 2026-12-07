@@ -17,7 +17,7 @@ controller tracks window records, stacking order, focus history, workspaces, and
 geometry; child frames are purely its presentation layer.
 
 ```text
-  main   docs   +          Makefile   *scratch*   ◇ CHANGELOG.md          平铺 ▾   主窗
+  main   docs   +          Makefile   *scratch*   ◇ CHANGELOG.md          Tiled ▾   Home
   ┌───────────────────────────────┐  ┌───────────────────────────────────────────────────┐
   │  Makefile                     │  │  README.md   *scratch*                            │
   ├───────────────────────────────┤  ├───────────────────────────────────────────────────┤
@@ -34,7 +34,7 @@ geometry; child frames are purely its presentation layer.
 - **Two simple layouts, full power**: `tiled` (default — one unified binary split tree that starts cleanly from `master`/`grid`/`columns` presets and seamlessly honors manual splits, drops, and seam drags, with one-shot `childframe-wm-arrange` presets) and `floating` (free placement). Any individual pane can also float above the tiled grid (`childframe-wm-toggle-float`) and dock back on demand.
 - **Native per-pane tabs**: Rendered in `tab-line` with zero scroll overhead, modified `*` badges, floating `◇` badges, full-path tooltips, independent per-tab `point`/`window-start` memory, `+N` overflow picker, drag-to-reorder, and drag-out to split.
 - **Direct mouse manipulation**: Drag title bars to split/dock tiled panes or slide floating panes; drag borders, fringes, corners, or the 8 px gutter (including 4-way intersections) to resize; press `ESC` or `C-g` to cancel.
-- **Productized 3-zone top bar & workspaces**: Clean flat top bar (`[workspaces +]` left, optically centred `[active panes +N ▾]` middle, `[平铺 ▾  主窗]` right when standalone; automatically coexists on the right when native Emacs `tab-bar-mode` is active). All clicks fire reliably on `mouse-1` release, focused panes toggle-minimize on click, the bottom mode-line layout label automatically yields while the top bar is on, and every control provides a native right-click menu.
+- **Productized 3-zone top bar & workspaces**: Clean flat top bar (`[workspaces +]` left, optically centred `[active panes +N ▾]` middle, `[Tiled ▾  Home]` right when standalone; automatically coexists on the right when native Emacs `tab-bar-mode` is active). All clicks fire reliably on `mouse-1` release, focused panes toggle-minimize on click, the bottom mode-line layout label automatically yields while the top bar is on, and every control provides a native right-click menu. Top-bar labels (`childframe-wm-layout-labels`, `childframe-wm-home-label`) are customizable for any locale or icon set.
 - **Transient popups & centred prompt**: Centred minibuffer overlay (`childframe-wm-input-style`) for prompts opened from both panes and taskbar/overflow controls (with built-in minibuffer re-entry protection), plus optional `childframe-wm-display-buffer-mode` to show `*Help*`, `*grep*`, `*compilation*`, and `*Completions*` without breaking tiled layouts.
 - **Emacs-friendly key design**: No global keyboard prefix is bound by default; every action is an interactive command for you to bind as you prefer. Inside a pane, standard Emacs window/tab commands (`split-window-below`, `other-window`, `delete-window`, etc.) are automatically remapped via `[remap ...]`.
 - **Sessions & undo**: Up to 20 undo steps across layouts/tabs, plus automatic session save/restore on exit.
@@ -107,8 +107,8 @@ Adding only the repository root to `load-path` is sufficient (the entry file aut
 | **`+` button** (top-left) | Create workspace via centred prompt | — | Same as left click |
 | **Pane pill** (top-centre) | Focus/restore (toggle-minimize if already focused) | Close pane | Focus/minimize, float/dock, solo or maximize, swap master, move workspace, close |
 | **Overflow `+N ▾`** (top-centre) | Open dropdown of folded panes | — | Same as left click |
-| **Layout `平铺 ▾`** (top-right) | Label toggles `tiled ⇄ floating`; `▾` opens layout & preset menu | Balance split ratios | Toggle layout, arrange (`master`/`grid`/`columns`), balance, float/dock focused, undo |
-| **`主窗` (Home)** (top-right) | Park/restore active workspace panes | — | Toggle home, open buffer/file in new pane |
+| **Layout `Tiled ▾`** (top-right) | Label toggles `tiled ⇄ floating`; `▾` opens layout & preset menu | Balance split ratios | Toggle layout, arrange (`master`/`grid`/`columns`), balance, float/dock focused, undo |
+| **`Home`** (top-right) | Park/restore active workspace panes | — | Toggle home, open buffer/file in new pane |
 | **Pane title bar / tab chip** | Drag blank bar or solo chip to split/move; drag multi-tab chip to reorder/merge/split | Close tab | — |
 | **Pane border / fringe / 8 px gutter** | Drag edge, corner, or 4-way seam to resize (`ESC`/`C-g` cancels) | — | — |
 

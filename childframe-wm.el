@@ -313,7 +313,7 @@
 ;; `cfwm-layout-cycle' gives, and return it.
 ;;
 ;; Function: cfwm-layout-label (layout)
-;; Return the name the user sees for LAYOUT: 平铺 or 浮动.
+;; Return the name the user sees for LAYOUT (`Tiled' or `Floating' by default).
 ;;
 ;; Function: childframe-wm-toggle-layout ()
 ;;;###autoload (autoload 'childframe-wm-toggle-layout "childframe-wm" t)
@@ -515,7 +515,11 @@
 ;; Minimum candidate rows shown in the centred input popup.
 ;;
 ;; Variable: childframe-wm-layout-labels
-;; Alist mapping layout symbols (`tiled', `floating') to display strings.
+;; Alist mapping layout symbols (`tiled', `floating') to display strings
+;; (default `Tiled' and `Floating').
+;;
+;; Variable: childframe-wm-home-label
+;; Display label shown on the taskbar's home toggle button (default `Home').
 ;;
 ;; Variable: childframe-wm-display-buffer-action
 ;; How `childframe-wm-display-buffer-mode' shows special buffers opened from a
@@ -624,8 +628,8 @@ already shows the layout split button."
          'face 'mode-line-emphasis
          'mouse-face 'mode-line-highlight
          'help-echo (if-let* ((keys (where-is-internal #'childframe-wm-toggle-layout nil t)))
-                        (format "当前布局，点一下切换（%s）" (key-description keys))
-                      "当前布局，点一下切换（M-x childframe-wm-toggle-layout）")
+                        (format "Current layout; click to toggle (%s)" (key-description keys))
+                      "Current layout; click to toggle (M-x childframe-wm-toggle-layout)")
          'local-map cfwm-layout-mode-line-map)
       "")))
 

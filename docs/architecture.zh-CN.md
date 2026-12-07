@@ -108,13 +108,13 @@ Layer 0  Pure Data, Geometry & Colour (仅依赖 cl-lib / color)
 
 - [childframe-wm-minibuffer.el](../lisp/childframe-wm-minibuffer.el) 复用单个 `minibuffer-only` child frame，并提供统一的防重入调度原语 `cfwm-input-run-prompt` / `cfwm-input-schedule-prompt`。普通 echo 消息留在父 frame 底部；在窗格中触发交互提示，或通过顶部任务栏（`+`、重命名/删除工作区、打开文件/缓冲区）与标签溢出 `+N` 触发提示且 `childframe-wm-input-style` 为 `popup` 时，自动在屏幕中上部弹出浮层，结束或 `C-g` 后立即隐藏并归还焦点。若已有 minibuffer 处于活动态，重复点击会聚焦现有提示而绝不触发定时器重入报错。
 - `childframe-wm-display-buffer-mode` 将在窗格中触发的 `*Help*`、`*grep*`、`*compilation*`、`*Completions*` 等特殊缓冲区默认路由为居中临时浮窗（`:popup t`），按 `q`（重映射 `quit-window`）关闭并恢复原焦点。
-- 开启 `childframe-wm-dock-mode` 时，底部 mode line 的布局指示自动隐藏，避免与顶栏右端的 `平铺 ▾` 按钮重复显示；关闭任务栏后自动恢复。
+- 开启 `childframe-wm-dock-mode` 时，底部 mode line 的布局指示自动隐藏，避免与顶栏右端的 `Tiled ▾` 按钮重复显示；关闭任务栏后自动恢复。
 
 ## 5. 自适应三段式顶部任务栏
 
 [childframe-wm-dock.el](../lisp/childframe-wm-dock.el) 复用 Emacs `tab-bar` 并根据用户环境自动适配：
 
-1. **独立三段式模式**（由 `childframe-wm-dock-mode` 自行启用 `tab-bar-mode` 且不存在多原生 tab）：左侧为工作区胶囊与 `+`，中间为视觉居中的当前工作区窗格胶囊与可点击 `+N ▾` 溢出菜单，右侧为布局 Split Button（`平铺 ▾` / `浮动 ▾`）与 `主窗` 切换按钮。
+1. **独立三段式模式**（由 `childframe-wm-dock-mode` 自行启用 `tab-bar-mode` 且不存在多原生 tab）：左侧为工作区胶囊与 `+`，中间为视觉居中的当前工作区窗格胶囊与可点击 `+N ▾` 溢出菜单，右侧为布局 Split Button（默认 `Tiled ▾` / `Floating ▾`，由 `childframe-wm-layout-labels` 控制）与 `Home` 切换按钮（由 `childframe-wm-home-label` 控制）。
 2. **原生共存模式**（用户已启用 `tab-bar-mode` 或打开多个原生 tab）：保持左侧原生 tab 不变，把同款扁平胶囊收纳在 `tab-bar-format-align-right` 右侧。
 
 交互约定：
@@ -127,4 +127,4 @@ Layer 0  Pure Data, Geometry & Colour (仅依赖 cl-lib / color)
 
 - **撤销**：[childframe-wm-undo.el](../lisp/childframe-wm-undo.el) 在每次布局、窗格、标签或工作区结构变更前记录全量轻量快照（默认保留 20 步），撤销时原子恢复树、工作区、浮起标志、标签与焦点，并重开仍存活 buffer 对应的已关闭窗格。
 - **会话**：[childframe-wm-session.el](../lisp/childframe-wm-session.el) 将窗口按创建顺序编号，把各工作区分割树的叶子 id 映射为 0-based 索引写入 `:version 2` 文件；恢复时重建工作区、按索引还原树（丢失文件的节点自动剪枝），并将旧版 `tile`/`tree` 布局无损升级为 `tiled`。
-- **公共接口与门禁**：`childframe-wm-mode-map` 默认不绑定任何全局键盘前缀，所有命令通过 `childframe-wm-*` 公开，并提供可选的 `childframe-wm-command-map`。根入口 [childframe-wm.el](../childframe-wm.el) 的 `Commentary` 是唯一公共 API 清单，由 `make check`（结构检查 policy 12、零告警字节编译、93 项 ERT 公开接口验收测试、121 项 API 签名核验）与 `elpa-readiness` 门禁持续守卫。
+- **公共接口与门禁**：`childframe-wm-mode-map` 默认不绑定任何全局键盘前缀，所有命令通过 `childframe-wm-*` 公开，并提供可选的 `childframe-wm-command-map`。根入口 [childframe-wm.el](../childframe-wm.el) 的 `Commentary` 是唯一公共 API 清单，由 `make check`（结构检查 policy 12、零告警字节编译、93 项 ERT 公开接口验收测试、122 项 API 签名核验）与 `elpa-readiness` 门禁持续守卫。

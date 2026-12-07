@@ -106,7 +106,7 @@
                          (and w (eq (cfwm--window-state w) 'minimized))))
                      (cfwm--controller-stack controller))))
     (unless minimized
-      (user-error "没有最小化的浮窗"))
+      (user-error "No minimized panes"))
     (let ((id (if (cdr minimized)
                   (let* ((choices
                           (mapcar (lambda (wid)
@@ -266,12 +266,12 @@
                          (lambda (w) (eq (cfwm--window-workspace w) ws))
                          (cfwm--controller-window-list controller)))))
     (unless (cdr spaces)
-      (user-error "只有一个工作区，无法删除"))
+      (user-error "Cannot delete the last workspace"))
     (when (or (= count 0)
-              (y-or-n-p (format "删除工作区 %s（其中 %d 个窗格将移至相邻工作区）? "
-                                ws count)))
+              (y-or-n-p (format "Delete workspace %s (%d pane%s will move to another workspace)? "
+                                ws count (if (= count 1) "" "s"))))
       (let ((dest (childframe-wm-delete-workspace controller ws)))
-        (message "已删除工作区 %s，当前工作区：%s" ws dest)
+        (message "Deleted workspace %s; active workspace: %s" ws dest)
         dest))))
 
 (defun childframe-wm-move-focused-to-workspace (workspace)
@@ -440,7 +440,7 @@ Returns `(overlap . SCORE)', `(cone . SCORE)', or nil when not in DIRECTION."
           (cfwm--present-mat controller)
           (cfwm-present-refresh-dock))
       (when interactive-p
-        (message "当前工作区没有打开的窗格")))
+        (message "No open panes in the active workspace")))
     (when (cfwm--live-frame-p main)
       (select-frame-set-input-focus main))
     ids))
@@ -472,7 +472,7 @@ Returns `(overlap . SCORE)', `(cone . SCORE)', or nil when not in DIRECTION."
              (solos (cfwm--controller-workspace-solo controller)))
         (cond
          ((and (= 1 (length visible)) (cfwm--exit-solo controller id))
-          (message "窗格已恢复"))
+          (message "Restored all panes"))
          ((cdr visible)
           (cfwm--push-undo controller)
           (let ((cfwm--suppress-undo t)
@@ -490,7 +490,7 @@ Returns `(overlap . SCORE)', `(cone . SCORE)', or nil when not in DIRECTION."
             (childframe-wm-retile controller)
             (childframe-wm-focus controller id)
             (cfwm-present-refresh-dock))
-          (message "只显示当前窗格"))
+          (message "Soloing focused pane"))
          (t (childframe-wm-focus controller id)))))))
 
 (defun childframe-wm-toggle-float (&optional controller id)
@@ -499,11 +499,11 @@ Returns `(overlap . SCORE)', `(cone . SCORE)', or nil when not in DIRECTION."
   (let* ((controller (or controller (cfwm--active-controller)))
          (id (or id (cfwm--current-pane controller)))
          (window (and id (cfwm--window-record controller id))))
-    (unless window (user-error "没有可切换浮动的窗格"))
+    (unless window (user-error "No pane to toggle floating"))
     (let ((result (childframe-wm-set-floating
                    controller id (not (cfwm--window-float-flag-p window)))))
       (when (called-interactively-p 'any)
-        (message (if result "窗格已浮起" "窗格已沉回平铺")))
+        (message (if result "Pane floated" "Pane docked into tiling")))
       result)))
 
 (defun childframe-wm-layout-cycle ()
@@ -514,7 +514,7 @@ Returns `(overlap . SCORE)', `(cone . SCORE)', or nil when not in DIRECTION."
          (index (or (cl-position current cfwm-layout-cycle) 0))
          (next (nth (mod (1+ index) (length cfwm-layout-cycle)) cfwm-layout-cycle)))
     (childframe-wm-set-layout controller next)
-    (message "布局：%s" (cfwm-layout-label next))
+    (message "Layout: %s" (cfwm-layout-label next))
     next))
 
 (defun childframe-wm-toggle-layout ()
@@ -532,7 +532,7 @@ Returns `(overlap . SCORE)', `(cone . SCORE)', or nil when not in DIRECTION."
 (defun childframe-wm-set-tile-style (style)
   "Rearrange the active controller into preset STYLE (`master'/`grid'/`columns')."
   (interactive
-   (list (intern (completing-read "重排预设: " '("master" "grid" "columns") nil t))))
+   (list (intern (completing-read "Arrange preset: " '("master" "grid" "columns") nil t))))
   (childframe-wm-arrange style))
 
 ;;;; Focused move, resize, nudge and popup quit

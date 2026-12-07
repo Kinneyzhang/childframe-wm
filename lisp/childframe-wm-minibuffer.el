@@ -341,8 +341,8 @@
         (select-frame-set-input-focus frame))
       (select-window mbw))))
   (if (window-live-p (active-minibuffer-window))
-      (minibuffer-message " [请先完成当前输入，或按 C-g 取消]")
-    (message "请先完成当前输入，或按 C-g 取消")))
+      (minibuffer-message " [Finish active prompt or press C-g first]")
+    (message "Finish active prompt or press C-g first")))
 
 (defun cfwm-input--any-pane-frame-p ()
   "Return non-nil when any live child-frame pane currently exists."
@@ -371,7 +371,7 @@ disabled, catches `quit' and `user-error' so timer callers never report
           (condition-case err
               (apply fn args)
             (quit
-             (message "已取消")
+             (message "Cancelled")
              nil)
             (user-error
              (message "%s" (error-message-string err))

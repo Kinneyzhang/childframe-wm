@@ -215,8 +215,8 @@ Only two workspace layouts exist, paired with per-pane floating:
 
 | Shown | Name | How panes are placed | Dragging a title bar |
 | --- | --- | --- | --- |
-| 平铺 | `tiled` (default) | one unified binary split tree starting from `childframe-wm-tile-style` and seamlessly preserving manual splits, drops, and seam drags | drops onto a half of another pane to split/rearrange (floated panes slide freely) |
-| 浮动 | `floating` | every pane keeps its own position and size and may overlap | slides the dragged pane without splitting |
+| `Tiled` | `tiled` (default) | one unified binary split tree starting from `childframe-wm-tile-style` and seamlessly preserving manual splits, drops, and seam drags | drops onto a half of another pane to split/rearrange (floated panes slide freely) |
+| `Floating` | `floating` | every pane keeps its own position and size and may overlap | slides the dragged pane without splitting |
 
 ### One-shot arrange presets (`childframe-wm-arrange`)
 
@@ -368,7 +368,7 @@ and `C-x 1` solo state.
 - **Standalone 3-zone bar (default)**: when `tab-bar-mode` was not already active, hides the redundant single native tab and spans three balanced zones:
 
 ```text
-  main   docs   +          README.md  − notes.org  [ *scratch* ]  ◇ *Help*          平铺 ▾   主窗
+  main   docs   +          README.md  − notes.org  [ *scratch* ]  ◇ *Help*          Tiled ▾   Home
 ```
 
 - **Coexist mode**: when native `tab-bar-mode` is already active (or multiple native Emacs tabs are open), keeps native tabs on the left and renders the compact flat controls on the right.
@@ -381,10 +381,17 @@ All left clicks trigger cleanly on `mouse-1` release (eliminating child-frame fo
 | **`+`** | muted `+` | prompt for name and create | — | same as left |
 | **Panes** | elevated card + underline for focused; italic `− ` for minimized; `◇ ` for floated; `·N` for multi-tab | focus/restore (exits solo/home cleanly); minimize if already focused | close pane | focus/minimize, float/tile, solo (or maximize for floated panes), swap master, move workspace, close |
 | **Overflow `+N ▾`** | shown when panes overflow | dropdown menu of all folded panes | — | same as left |
-| **Layout** | `平铺 ▾` (tinted when global `floating`) | label toggles `tiled ⇄ floating`; `▾` opens layout & arrange menu | balance ratios | toggle layout, arrange (`master`/`grid`/`columns`), balance, float/tile focused, undo |
-| **`主窗` (Home)** | highlighted strictly while parked at home | park/restore active workspace panes | — | toggle home, open buffer/file in new pane |
+| **Layout** | `Tiled ▾` (tinted when global `floating`) | label toggles `tiled ⇄ floating`; `▾` opens layout & arrange menu | balance ratios | toggle layout, arrange (`master`/`grid`/`columns`), balance, float/tile focused, undo |
+| **`Home`** | highlighted strictly while parked at home | park/restore active workspace panes | — | toggle home, open buffer/file in new pane |
 
 While `childframe-wm-dock-mode` is active, the bottom mode-line layout indicator yields automatically so the layout label is never duplicated; disabling the dock restores the clickable mode-line indicator.
+
+To localize the top-bar labels (or replace them with icons):
+
+```elisp
+(setq childframe-wm-layout-labels '((tiled . "平铺") (floating . "浮动"))
+      childframe-wm-home-label "主窗")
+```
 
 ## 11. The prompt
 
@@ -459,7 +466,8 @@ layout restored from one is a statement of sizes only.
 | Variable | Default | Effect |
 | --- | --- | --- |
 | `childframe-wm-default-layout` | `tiled` | default layout for new controllers: `tiled` or `floating` |
-| `childframe-wm-layout-labels` | `((tiled . "平铺") (floating . "浮动"))` | display labels shown in the taskbar and mode line |
+| `childframe-wm-layout-labels` | `((tiled . "Tiled") (floating . "Floating"))` | display labels shown in the taskbar and mode line |
+| `childframe-wm-home-label` | `"Home"` | display label shown on the taskbar's home toggle button |
 | `childframe-wm-display-buffer-action` | `floating` | how `childframe-wm-display-buffer-mode` opens special buffers: `floating`, `tab`, `split`, or `nil` |
 | `childframe-wm-display-buffer-regexp` | regexp matching `*Help*`, `*grep*`, etc. | buffer names handled by `childframe-wm-display-buffer-mode` |
 | `childframe-wm-tile-gap` | 8 | visible pixels between two panes and at the frame edge |

@@ -206,7 +206,7 @@
          (controller (or controller (cfwm--active-controller)))
          (cfwm--suppress-undo t))
     (unless (file-readable-p file)
-      (user-error "没有保存的会话：%s" file))
+      (user-error "No saved session file: %s" file))
     (with-temp-buffer
       (insert-file-contents file)
       (goto-char (point-min))

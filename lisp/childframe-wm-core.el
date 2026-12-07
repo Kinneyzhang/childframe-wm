@@ -61,8 +61,8 @@
   :group 'childframe-wm)
 
 (defcustom childframe-wm-layout-labels
-  '((tiled . "平铺")
-    (floating . "浮动"))
+  '((tiled . "Tiled")
+    (floating . "Floating"))
   "Alist mapping layout symbols (`tiled', `floating') to display labels."
   :type '(alist :key-type symbol :value-type string)
   :group 'childframe-wm)
@@ -1284,7 +1284,7 @@ Returns the first restored pane id, or nil."
   (dolist (controller cfwm--controllers)
     (unless (eq (cfwm--controller-layout controller) 'floating)
       (childframe-wm-retile controller)))
-  (message "窗格间隙 %d px" gap)
+  (message "Pane gap set to %d px" gap)
   gap)
 
 (defun cfwm-layout-label (layout)
@@ -1350,7 +1350,7 @@ Returns the first restored pane id, or nil."
   "Rearrange CONTROLLER's tiled panes into preset STYLE.
 STYLE is `master', `grid' or `columns'."
   (interactive
-   (list (intern (completing-read "重排预设: " '("master" "grid" "columns") nil t))))
+   (list (intern (completing-read "Arrange preset: " '("master" "grid" "columns") nil t))))
   (unless (memq style '(master grid columns))
     (signal 'childframe-wm-error (list "unknown arrange preset" style)))
   (let ((controller (or controller (cfwm--active-controller))))
@@ -1365,8 +1365,7 @@ STYLE is `master', `grid' or `columns'."
     (childframe-wm-retile controller)
     (cfwm-present-refresh-dock)
     (when (called-interactively-p 'any)
-      (message "已按%s重排"
-               (pcase style ('master "主副栏") ('grid "网格") ('columns "多列"))))
+      (message "Arranged panes (%s)" style))
     style))
 
 (defun childframe-wm-balance (&optional controller)
@@ -1381,7 +1380,7 @@ STYLE is `master', `grid' or `columns'."
               (cfwm--controller-tree-locked controller) t)))
     (childframe-wm-retile controller)
     (when (called-interactively-p 'any)
-      (message "窗格比例已均衡"))
+      (message "Pane ratios balanced"))
     layout))
 
 (defun childframe-wm-swap-master (controller id)
