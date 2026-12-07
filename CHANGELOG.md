@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Distinct top-bar visual grammar & hierarchical coexist switcher**:
+  Separated the three top-bar roles with mutually exclusive backgrounds and
+  chrome: active workspaces render as solid high-contrast theme-accent badges
+  with 1-based numbering (`1:main`), focused panes are the sole neutral
+  elevated card with a bottom accent underline, and layout/home controls stay
+  transparent with a 1 px inner outline and geometric icon (`⊞ Tiled ▾` /
+  `◇ Floating ▾`). In coexist mode, workspaces collapse into a single clickable
+  dropdown switcher arranged in container-to-content order
+  (`1:main ▾ › panes │ ⊞ Tiled ▾ Home`), eliminating the duplicate `+` next to
+  Emacs's native tab bar and giving panes more breathing room.
 - **Unified live bottom mode line & clean echo area**: The parent frame's
   bottom mode line now directly proxies the focused pane's live
   `mode-line-format` (updating live as point, buffer state, or focus moves, and
@@ -17,6 +27,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   stays quiet without stacking a duplicate text status bar or writing to
   `*Messages*`; when explicitly opted in, it binds `message-log-max` to `nil`
   and omits redundant title prefixes.
+
+### Fixed
+
+- **Coexist re-entry preserving native tabs**: Re-enabling
+  `childframe-wm-dock-mode` while transitioning from standalone 3-zone mode to
+  coexist mode now restores the saved original `tab-bar-format` before
+  appending `childframe-wm-dock-tabs`, preventing native tabs on the left from
+  disappearing.
 
 ## [0.2.1] - 2026-12-07
 

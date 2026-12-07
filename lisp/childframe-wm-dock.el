@@ -8,11 +8,13 @@
 ;; Internal: adaptive top-bar taskbar rendered in Emacs's `tab-bar'.
 ;;
 ;; - Standalone 3-zone mode (when the dock enabled `tab-bar-mode' and no extra
-;;   native Emacs tabs exist): workspaces left, active panes optically centred
-;;   with `+N ▾' overflow menu, layout split button & home pill right.
-;; - Coexist mode (when native `tab-bar-mode' is already active or multiple
-;;   native tabs exist): preserves native tabs on the left and aligns the same
-;;   flat pills on the right.
+;;   native Emacs tabs exist): numbered accent workspaces left, active panes
+;;   optically centred with `+N ▾' overflow menu, outlined toolbar controls &
+;;   home toggle right.
+;; - Coexist mode (when native `tab-bar-mode' is already active, multiple native
+;;   tabs exist, or custom `tab-bar-format' widgets are present): preserves
+;;   native tabs on the left and aligns a compact hierarchy on the right:
+;;   `[1:main ▾] › panes │ controls'.
 ;;
 ;; All left clicks dispatch on `mouse-1' release (tolerating slight
 ;; `drag-mouse-1' jitter), middle clicks close/delete/balance, and right clicks
@@ -57,19 +59,19 @@
   "An inactive workspace pill."
   :group 'childframe-wm)
 
-(defface cfwm-dock-layout '((t :inherit tab-bar-tab :weight bold))
-  "The layout split-button pill in `tiled' mode."
+(defface cfwm-dock-layout '((t :inherit tab-bar))
+  "The layout split-button control in `tiled' mode."
   :group 'childframe-wm)
 
-(defface cfwm-dock-layout-floating '((t :inherit tab-bar-tab :weight bold))
-  "The layout split-button pill in global `floating' mode."
+(defface cfwm-dock-layout-floating '((t :inherit tab-bar :weight semibold))
+  "The layout split-button control in global `floating' mode."
   :group 'childframe-wm)
 
 (defface cfwm-dock-home '((t :inherit tab-bar))
   "The home toggle button while panes are visible."
   :group 'childframe-wm)
 
-(defface cfwm-dock-home-active '((t :inherit tab-bar-tab :weight bold))
+(defface cfwm-dock-home-active '((t :inherit tab-bar :weight bold))
   "The home toggle button while panes are parked at home."
   :group 'childframe-wm)
 
@@ -155,8 +157,8 @@ on the right."
   (let ((tb (and (cfwm--live-frame-p frame) (face-background 'tab-bar frame t))))
     (if (and (stringp tb) (cfwm-theme--rgb tb)) tb (plist-get palette :bar))))
 
-(defun cfwm-dock--set-face (face bg fg &optional weight slant underline)
-  "Apply flat pill styling attributes BG, FG, WEIGHT, SLANT, UNDERLINE to FACE."
+(defun cfwm-dock--set-face (face bg fg &optional weight slant underline box)
+  "Apply styling attributes BG, FG, WEIGHT, SLANT, UNDERLINE, BOX to FACE."
   (set-face-attribute face nil
                       :inherit 'tab-bar
                       :background bg
@@ -164,10 +166,21 @@ on the right."
                       :weight (or weight 'normal)
                       :slant (or slant 'normal)
                       :underline underline
-                      :box nil))
+                      :box box))
+
+(defun cfwm-dock--contrast-ink (background)
+  "Return high-contrast black or white ink readable on BACKGROUND."
+  (let* ((black (childframe-wm-palette-contrast "#000000" background))
+         (white (childframe-wm-palette-contrast "#ffffff" background))
+         (seed (if (>= black white) "#000000" "#ffffff")))
+    (cfwm-theme--readable seed background 5.5)))
 
 (defun cfwm-dock--restyle (&optional frame)
-  "Align all dock faces with FRAME's current theme palette."
+  "Align all dock faces with FRAME's current theme palette.
+Three semantic roles stay visually distinct in every theme:
+- Active workspace: solid vivid accent badge with inverted ink, no underline.
+- Focused pane: neutral elevated card with bold ink and bottom accent underline.
+- Layout & home controls: transparent bar background with hairline border."
   (let* ((top (cfwm--top-frame (or frame (selected-frame))))
          (palette (cfwm-theme-cached-palette (and (cfwm--live-frame-p top) top)))
          (dark (plist-get palette :dark))
@@ -177,38 +190,48 @@ on the right."
          (ink (plist-get palette :ink))
          (muted (plist-get palette :ink-muted))
          (accent (plist-get palette :accent))
+         ;; Role 1 (Workspace): vivid solid accent badge, unmistakable hue vs neutral card
+         (ws-bg (cfwm-theme--mix-hex accent bar-bg (if dark 0.86 0.92) accent))
+         (ws-fg (cfwm-dock--contrast-ink ws-bg))
+         ;; Role 2 (Pane): only neutral raised card + bottom underline in the bar
          (pill-bg (if (and (cfwm-theme--rgb surface) (cfwm-theme--rgb bar-bg))
                       (let ((lifted (cfwm-theme--lightness bar-bg (if dark 0.08 -0.07))))
                         (if (> (childframe-wm-palette-contrast surface bar-bg)
                                (childframe-wm-palette-contrast lifted bar-bg))
                             surface lifted))
                     surface))
-         (ws-bg (cfwm-theme--mix-hex accent bar-bg (if dark 0.28 0.20) pill-bg))
-         (ov-bg (cfwm-theme--mix-hex pill-bg bar-bg 0.55 bar-bg))
+         (pill-fg (cfwm-theme--readable ink pill-bg 4.5))
          (entry-fg (cfwm-theme--readable
-                    (cfwm-theme--mix-hex ink muted 0.78 ink) bar-bg 4.5))
-         (muted-fg (cfwm-theme--readable muted bar-bg 4.5))
+                    (cfwm-theme--mix-hex ink muted 0.80 ink) bar-bg 4.5))
+         (open-line (cfwm-theme--mix-hex muted bar-bg (if dark 0.48 0.42) line))
          (min-fg (cfwm-theme--readable
                   (cfwm-theme--mix-hex muted bar-bg (if dark 0.72 0.78) muted)
                   bar-bg 3.0))
-         (open-line (cfwm-theme--mix-hex muted bar-bg (if dark 0.48 0.42) line))
-         (pill-fg (cfwm-theme--readable ink pill-bg 4.5))
-         (ws-fg (cfwm-theme--readable ink ws-bg 4.5))
-         (ov-fg (cfwm-theme--readable muted ov-bg 4.5)))
+         ;; Role 3 (Controls & dividers): transparent bar-bg + legible hairline border
+         (muted-fg (cfwm-theme--readable muted bar-bg 4.5))
+         (accent-fg (cfwm-theme--readable accent bar-bg 4.5))
+         (ctrl-border (cfwm-theme--readable
+                       (cfwm-theme--mix-hex muted bar-bg (if dark 0.60 0.55) line)
+                       bar-bg 2.2))
+         (sep-fg (cfwm-theme--readable
+                  (cfwm-theme--mix-hex muted bar-bg (if dark 0.80 0.75) muted)
+                  bar-bg 3.2))
+         (ctrl-box `(:line-width (-1 . -1) :color ,ctrl-border))
+         (accent-box `(:line-width (-1 . -1) :color ,accent-fg)))
     (dolist (spec
              `((cfwm-dock-entry           ,bar-bg ,entry-fg normal normal
-                                          (:color ,open-line :position t))
+                                          (:color ,open-line :position t) nil)
                (cfwm-dock-entry-focused   ,pill-bg ,pill-fg bold normal
-                                          (:color ,accent :position t))
-               (cfwm-dock-entry-minimized ,bar-bg ,min-fg normal italic)
-               (cfwm-dock-entry-overflow  ,ov-bg ,ov-fg)
-               (cfwm-dock-ws-active       ,ws-bg ,ws-fg bold)
-               (cfwm-dock-ws-inactive     ,bar-bg ,muted-fg)
-               (cfwm-dock-layout          ,pill-bg ,pill-fg bold)
-               (cfwm-dock-layout-floating ,ws-bg ,ws-fg bold)
-               (cfwm-dock-home            ,bar-bg ,muted-fg)
-               (cfwm-dock-home-active     ,ws-bg ,ws-fg bold)
-               (cfwm-dock-separator       ,bar-bg ,line)))
+                                          (:color ,accent :position t) nil)
+               (cfwm-dock-entry-minimized ,bar-bg ,min-fg normal italic nil nil)
+               (cfwm-dock-entry-overflow  ,bar-bg ,muted-fg normal normal nil ,ctrl-box)
+               (cfwm-dock-ws-active       ,ws-bg ,ws-fg bold normal nil nil)
+               (cfwm-dock-ws-inactive     ,bar-bg ,muted-fg normal normal nil nil)
+               (cfwm-dock-layout          ,bar-bg ,entry-fg normal normal nil ,ctrl-box)
+               (cfwm-dock-layout-floating ,bar-bg ,accent-fg bold normal nil ,accent-box)
+               (cfwm-dock-home            ,bar-bg ,muted-fg normal normal nil nil)
+               (cfwm-dock-home-active     ,bar-bg ,accent-fg bold normal nil ,accent-box)
+               (cfwm-dock-separator       ,bar-bg ,sep-fg normal normal nil nil)))
       (apply #'cfwm-dock--set-face spec))))
 
 ;;;; Lookup and layout measurement
@@ -318,10 +341,10 @@ on the right."
                     'cfwm-dock-kind 'blank)
         #'ignore))
 
-(defun cfwm-dock--separator (&optional key)
-  "Return a subtle vertical divider entry named KEY."
+(defun cfwm-dock--separator (&optional key glyph)
+  "Return a visible divider entry named KEY displaying GLYPH (default `│')."
   (list (or key 'cfwm-dock-separator) 'menu-item
-        (propertize " │ "
+        (propertize (format " %s " (or glyph "│"))
                     'face 'cfwm-dock-separator
                     'cfwm-dock t
                     'cfwm-dock-kind 'blank)
@@ -339,15 +362,21 @@ on the right."
 
 ;;;; Building dock zones
 
+(defun cfwm-dock--workspace-index (controller workspace)
+  "Return the 1-based position of WORKSPACE in CONTROLLER."
+  (1+ (or (cl-position workspace (cfwm--controller-workspaces controller)) 0)))
+
 (defun cfwm-dock--workspace-items (controller)
-  "Return workspace pills for CONTROLLER plus the `+' creation button."
-  (let ((active (cfwm--controller-active controller)))
+  "Return numbered workspace badges for CONTROLLER plus the `+' creation button."
+  (let ((active (cfwm--controller-active controller))
+        (idx 0))
     (append
      (mapcar (lambda (workspace)
+               (setq idx (1+ idx))
                (let ((count (length (cfwm-dock--workspace-windows controller workspace))))
                  (list (intern (format "cfwm-dock-ws-%s" workspace))
                        'menu-item
-                       (propertize (format " %s " workspace)
+                       (propertize (format " %d:%s " idx workspace)
                                    'face (if (eq workspace active)
                                              'cfwm-dock-ws-active
                                            'cfwm-dock-ws-inactive)
@@ -357,8 +386,8 @@ on the right."
                                    'cfwm-controller controller
                                    'cfwm-workspace workspace)
                        #'ignore
-                       :help (format "Workspace %s (%d pane%s) — Left-click: switch, middle-click: delete, right-click: menu"
-                                     workspace count (if (= count 1) "" "s")))))
+                       :help (format "Workspace %d: %s (%d pane%s) — Left-click: switch, middle-click: delete, right-click: menu"
+                                     idx workspace count (if (= count 1) "" "s")))))
              (cfwm--controller-workspaces controller))
      (list (list 'cfwm-dock-ws-add 'menu-item
                  (propertize " + "
@@ -369,6 +398,25 @@ on the right."
                              'cfwm-controller controller)
                  #'ignore
                  :help "Create a new workspace")))))
+
+(defun cfwm-dock--workspace-switcher-entry (controller)
+  "Return the compact accent workspace selector `[N:name ▾]' for coexist mode."
+  (let* ((active (cfwm--controller-active controller))
+         (idx (cfwm-dock--workspace-index controller active))
+         (total (length (cfwm--controller-workspaces controller)))
+         (panes (length (cfwm-dock--workspace-windows controller active))))
+    (list 'cfwm-dock-ws-switcher 'menu-item
+          (propertize (format " %d:%s ▾ " idx active)
+                      'face 'cfwm-dock-ws-active
+                      'pointer 'hand
+                      'cfwm-dock t
+                      'cfwm-dock-kind 'ws-switcher
+                      'cfwm-controller controller
+                      'cfwm-workspace active)
+          #'ignore
+          :help (format "Workspace %d: %s (%d pane%s, %d workspace%s) — Click: switch or manage workspaces"
+                        idx active panes (if (= panes 1) "" "s")
+                        total (if (= total 1) "" "s")))))
 
 (defun cfwm-dock--pane-entry (controller window)
   "Return the flat pill entry for WINDOW of CONTROLLER."
@@ -453,20 +501,24 @@ on the right."
               with-gaps)))))))
 
 (defun cfwm-dock--control-items (controller)
-  "Return the right-zone controls: layout split button and home toggle."
+  "Return the right-zone controls: outlined layout split button and ghost home."
   (let* ((layout (cfwm--controller-layout controller))
          (name (cfwm-layout-label layout))
+         (glyph (if (eq layout 'floating) "◇ " "⊞ "))
+         (label (if (string-match-p "\\`[[:alnum:]]" name)
+                    (concat glyph name)
+                  name))
          (lface (if (eq layout 'floating) 'cfwm-dock-layout-floating 'cfwm-dock-layout))
          (home-active (cfwm--home-active-p controller)))
     (list
      (list 'cfwm-dock-layout 'menu-item
-           (propertize (format " %s " name) 'face lface 'pointer 'hand
+           (propertize (format " %s " label) 'face lface 'pointer 'hand
                        'cfwm-dock t 'cfwm-dock-kind 'layout-toggle
                        'cfwm-controller controller)
            #'ignore
            :help (format "Layout: %s — Left-click: toggle tiled/floating, middle-click: balance, right-click: menu" name))
      (list 'cfwm-dock-layout-menu 'menu-item
-           (propertize "▾ " 'face lface 'pointer 'hand
+           (propertize " ▾ " 'face lface 'pointer 'hand
                        'cfwm-dock t 'cfwm-dock-kind 'layout-menu
                        'cfwm-controller controller)
            #'ignore
@@ -558,24 +610,25 @@ on the right."
       (when controller (cfwm-dock--control-items controller)))))
 
 (defun cfwm-dock--coexist-entries (controller frame)
-  "Return right-aligned compact dock entries for coexist mode on FRAME."
+  "Return right-aligned hierarchical dock entries for coexist mode on FRAME.
+Layout order follows container-to-content hierarchy:
+  [N:workspace ▾]  ›  panes  │  [⊞ Layout | ▾]  Home"
   (let* ((budget (max 0 (- (frame-pixel-width frame)
                            (cfwm-dock--reserved-width frame))))
          (controls (cfwm-dock--control-items controller))
-         (sep-ctrl (cfwm-dock--separator 'cfwm-dock-sep-ctrl))
-         (sep-pane (cfwm-dock--separator 'cfwm-dock-sep-panes))
-         (used (+ (cfwm-dock--width controls) (cfwm-dock--width (list sep-ctrl))))
-         (workspaces (cfwm-dock--fit-workspaces controller (max 0 (- budget used))))
-         (pane-budget (max 0 (- budget used (cfwm-dock--width workspaces)
-                                (cfwm-dock--width (list sep-pane)))))
+         (switcher (cfwm-dock--workspace-switcher-entry controller))
+         (sep-ws (cfwm-dock--separator 'cfwm-dock-sep-panes "›"))
+         (sep-ctrl (cfwm-dock--separator 'cfwm-dock-sep-ctrl "│"))
+         (fixed (+ (cfwm-dock--width (list switcher sep-ctrl))
+                   (cfwm-dock--width controls)))
+         (pane-budget (max 0 (- budget fixed (cfwm-dock--width (list sep-ws)))))
          (panes (cfwm-dock--fit-panes
                  controller
                  (cfwm-dock--workspace-windows controller (cfwm--controller-active controller))
                  pane-budget)))
-    (append panes
-            (when (and panes workspaces) (list sep-pane))
-            workspaces
-            (when (or panes workspaces) (list sep-ctrl))
+    (append (list switcher)
+            (when panes (cons sep-ws panes))
+            (list sep-ctrl)
             controls)))
 
 (defun childframe-wm-dock-tabs ()
@@ -888,6 +941,58 @@ on the right."
 
 ;;;; Mouse dispatch
 
+(defun cfwm-dock--workspace-switcher-menu (event controller)
+  "Show the compact workspace switcher and management menu at EVENT."
+  (let* ((active (cfwm--controller-active controller))
+         (spaces (cfwm--controller-workspaces controller))
+         (panes (cfwm-dock--workspace-windows controller active))
+         (can-delete (cdr spaces))
+         (idx 0)
+         (space-items
+          (mapcar (lambda (ws)
+                    (setq idx (1+ idx))
+                    (let ((n (length (cfwm-dock--workspace-windows controller ws))))
+                      (cons (format "%s%d: %s (%d pane%s)"
+                                    (if (eq ws active) "✓ " "  ")
+                                    idx ws n (if (= n 1) "" "s"))
+                            (lambda () (cfwm-dock--switch-workspace controller ws)))))
+                  spaces))
+         (items
+          (append
+           space-items
+           (list :sep
+                 (cons "New Workspace..."
+                       (lambda () (cfwm-dock--schedule-prompt
+                                   controller #'cfwm-dock--prompt-new-workspace
+                                   controller)))
+                 (cons (format "Rename %s..." active)
+                       (lambda () (cfwm-dock--schedule-prompt
+                                   controller #'cfwm-dock--prompt-rename-workspace
+                                   controller active)))
+                 (if can-delete
+                     (cons (format "Delete %s" active)
+                           (lambda () (cfwm-dock--schedule-prompt
+                                       controller #'cfwm-dock--confirm-delete-workspace
+                                       controller active)))
+                   (cons "Delete Workspace (only one left)" nil)))
+           (when panes
+             (cons :sep
+                   (mapcar (lambda (w)
+                             (let ((wid (cfwm--window-id w)))
+                               (cons (cfwm-dock--menu-pane-label w)
+                                     (lambda () (cfwm-dock--activate-pane controller wid)))))
+                           panes))))))
+    (cfwm-dock--run-menu event "Workspaces" items)))
+
+(defun cfwm-dock--cycle-workspace (controller)
+  "Switch CONTROLLER to the next workspace in declaration order."
+  (when controller
+    (let* ((spaces (cfwm--controller-workspaces controller))
+           (pos (cl-position (cfwm--controller-active controller) spaces)))
+      (when (and pos (cdr spaces))
+        (childframe-wm-switch-workspace
+         controller (nth (mod (1+ pos) (length spaces)) spaces))))))
+
 (defun cfwm-dock--dispatch-click (info event)
   "Execute the primary left-click action for INFO at EVENT."
   (let ((kind (plist-get info :kind))
@@ -895,6 +1000,7 @@ on the right."
     (pcase kind
       ('pane (cfwm-dock--activate-pane controller (plist-get info :id)))
       ('workspace (cfwm-dock--switch-workspace controller (plist-get info :workspace)))
+      ('ws-switcher (when controller (cfwm-dock--workspace-switcher-menu event controller)))
       ('ws-add
        (cfwm-dock--schedule-prompt controller #'cfwm-dock--prompt-new-workspace controller))
       ('overflow (cfwm-dock--overflow-menu event controller (plist-get info :overflow-ids)))
@@ -949,6 +1055,8 @@ on the right."
     (cond
      ((and info (eq (plist-get info :kind) 'pane))
       (childframe-wm-close (plist-get info :controller) (plist-get info :id)))
+     ((and info (eq (plist-get info :kind) 'ws-switcher))
+      (cfwm-dock--cycle-workspace (plist-get info :controller)))
      ((and info (eq (plist-get info :kind) 'workspace))
       (let ((controller (plist-get info :controller)))
         (cfwm-dock--schedule-prompt
@@ -974,6 +1082,7 @@ on the right."
         (pcase (plist-get info :kind)
           ('pane (cfwm-dock--pane-menu event controller (plist-get info :id)))
           ('workspace (cfwm-dock--workspace-menu event controller (plist-get info :workspace)))
+          ('ws-switcher (cfwm-dock--workspace-switcher-menu event controller))
           ((or 'layout-toggle 'layout-menu) (cfwm-dock--layout-menu event controller))
           ('overflow (cfwm-dock--overflow-menu event controller (plist-get info :overflow-ids)))
           ('home (cfwm-dock--home-menu event controller))
@@ -1020,12 +1129,16 @@ on the right."
   (when (fboundp 'cfwm-surface--theme-changed)
     (add-hook 'enable-theme-functions #'cfwm-surface--theme-changed)
     (add-hook 'disable-theme-functions #'cfwm-surface--theme-changed))
-  (let ((cleaned (seq-remove
-                  (lambda (item)
-                    (memq item '(childframe-wm-dock-tabs
-                                 cfwm-dock-format-left
-                                 cfwm-dock-format-right)))
-                  tab-bar-format)))
+  (let* ((base (if cfwm-dock--standalone-active
+                   (or cfwm-dock--saved-tab-bar-format
+                       (default-value 'tab-bar-format))
+                 tab-bar-format))
+         (cleaned (seq-remove
+                   (lambda (item)
+                     (memq item '(childframe-wm-dock-tabs
+                                  cfwm-dock-format-left
+                                  cfwm-dock-format-right)))
+                   base)))
     (if (pcase childframe-wm-dock-style
           ('coexist nil)
           ('standalone t)

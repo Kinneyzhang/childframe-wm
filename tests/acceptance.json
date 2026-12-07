@@ -481,6 +481,11 @@
    "name": "childframe-wm-status-line-quiet-by-default-and-deduplicated",
    "file": "tests/childframe-wm-tests.el",
    "purpose": "Echo-area status line defaults to nil, never logs to *Messages*, and avoids duplicating the pane title when opt-in enabled."
+  },
+  {
+   "name": "childframe-wm-dock-visual-roles-and-coexist-switcher",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Workspaces, focused panes, and layout controls use distinct visual treatments and coexist mode collapses workspaces into a clickable switcher."
   }
  ]
 }

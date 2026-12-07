@@ -1113,16 +1113,28 @@ to the frame's own commands."
     (kill-buffer b2)))
 
 (ert-deftest childframe-wm-dock-labels-shows-add-button-without-properties ()
-  "The dock includes the workspace add button and returns a plain string."
-  (let* ((childframe-wm-default-controller
+  "The standalone dock includes numbered workspaces, `+', and returns plain text."
+  (let* ((saved-mode (bound-and-true-p tab-bar-mode))
+         (saved-fmt (copy-sequence tab-bar-format))
+         (saved-style childframe-wm-dock-style)
+         (childframe-wm-default-controller
           (childframe-wm-create :presenter 'null :workspaces '(main docs) :layout 'tiled))
          (c childframe-wm-default-controller)
          (buf (cfwm-tests--buffer "*dock-plus*")))
-    (childframe-wm-open c :buffer buf :title "d1")
-    (let ((labels (childframe-wm-dock-labels)))
-      (should (string-match-p "\\+" labels))
-      (should (null (text-properties-at 0 labels))))
-    (kill-buffer buf)))
+    (unwind-protect
+        (progn
+          (setq childframe-wm-dock-style 'standalone)
+          (childframe-wm-dock-mode 1)
+          (childframe-wm-open c :buffer buf :title "d1")
+          (let ((labels (childframe-wm-dock-labels)))
+            (should (string-match-p "1:main" labels))
+            (should (string-match-p "\\+" labels))
+            (should (null (text-properties-at 0 labels)))))
+      (childframe-wm-dock-mode -1)
+      (setq childframe-wm-dock-style saved-style
+            tab-bar-format saved-fmt)
+      (tab-bar-mode (if saved-mode 1 -1))
+      (kill-buffer buf))))
 
 (ert-deftest childframe-wm-split-uses-active-tab-buffer ()
   "Splitting a pane with multiple tabs copies the active tab's buffer, not the first one."
@@ -2145,6 +2157,97 @@ to the frame's own commands."
           (childframe-wm-close c w2))
       (kill-buffer b1)
       (kill-buffer b2))))
+
+(ert-deftest childframe-wm-dock-visual-roles-and-coexist-switcher ()
+  "Workspace, focused pane, and layout use distinct backgrounds; coexist mode collapses workspaces into a switcher."
+  (let ((saved-mode (bound-and-true-p tab-bar-mode))
+        (saved-fmt (copy-sequence tab-bar-format))
+        (saved-style childframe-wm-dock-style)
+        (childframe-wm-default-controller
+         (childframe-wm-create :presenter 'null :workspaces '(main docs) :layout 'tiled)))
+    (let* ((c childframe-wm-default-controller)
+           (b1 (cfwm-tests--buffer "*vr-1*"))
+           (b2 (cfwm-tests--buffer "*vr-2*"))
+           (w1 (childframe-wm-open c :buffer b1 :title "Alpha"))
+           (w2 (childframe-wm-open c :buffer b2 :title "Beta")))
+      (unwind-protect
+          (progn
+            (setq childframe-wm-dock-style 'coexist)
+            (childframe-wm-dock-mode 1)
+            (let* ((entries (childframe-wm-dock-tabs))
+                   (labels (childframe-wm-dock-labels))
+                   (sw (cl-find 'cfwm-dock-ws-switcher entries :key #'car))
+                   (pane (cl-find (intern (format "cfwm-dock-%s" w2)) entries :key #'car))
+                   (lay (cl-find 'cfwm-dock-layout entries :key #'car))
+                   (ws-face (and sw (get-text-property 0 'face (nth 2 sw))))
+                   (pane-face (and pane (get-text-property 0 'face (nth 2 pane))))
+                   (lay-face (and lay (get-text-property 0 'face (nth 2 lay))))
+                   (ws-bg (face-attribute ws-face :background nil t))
+                   (pane-bg (face-attribute pane-face :background nil t))
+                   (lay-bg (face-attribute lay-face :background nil t)))
+              ;; Coexist order: workspace switcher › panes │ outlined layout control, no duplicate +
+              (should sw)
+              (should-not (cl-find 'cfwm-dock-ws-add entries :key #'car))
+              (should (string-match-p "1:main ▾" (nth 2 sw)))
+              (should (string-match-p "⊞ Tiled" (nth 2 lay)))
+              (should (< (string-search "1:main ▾" labels)
+                         (string-search "›" labels)))
+              (should (< (string-search "›" labels)
+                         (string-search "Alpha" labels)))
+              (should (< (string-search "Beta" labels)
+                         (string-search "│" labels)))
+              (should (< (string-search "│" labels)
+                         (string-search "Tiled" labels)))
+              ;; Three mutually exclusive visual grammars
+              (should-not (equal ws-bg pane-bg))
+              (should-not (equal lay-bg pane-bg))
+              (should-not (equal lay-bg ws-bg))
+              (should-not (face-attribute ws-face :underline nil t))
+              (should (face-attribute pane-face :underline nil t))
+              (should (eq 'normal (face-attribute lay-face :weight nil t)))
+              (should (face-attribute lay-face :box nil t))
+              ;; Clicking switcher opens menu to switch workspaces; middle-click cycles
+              (let* ((map (cdr (assq 'childframe-wm-dock-mode minor-mode-map-alist)))
+                     (on-up (lookup-key map [tab-bar mouse-1]))
+                     (on-mid (lookup-key map [tab-bar mouse-2]))
+                     (ev (lambda (type)
+                           (list type (list (selected-frame) 'tab-bar '(0 . 0) 0
+                                            (cons (nth 2 sw) 1) 0 '(0 . 0) nil '(0 . 0) '(0 . 0)))))
+                     (menu-labels nil))
+                (cl-letf (((symbol-function 'x-popup-menu)
+                           (lambda (_ev menu)
+                             (let (target)
+                               (map-keymap (lambda (k v)
+                                             (when (and (consp v) (eq (car v) 'menu-item))
+                                               (push (nth 1 v) menu-labels)
+                                               (when (string-match-p "2: docs" (nth 1 v))
+                                                 (setq target (list k)))))
+                                           menu)
+                               target))))
+                  (funcall on-up (funcall ev 'mouse-1)))
+                (should (cl-some (lambda (s) (string-match-p "1: main" s)) menu-labels))
+                (should (cl-some (lambda (s) (string-match-p "New Workspace" s)) menu-labels))
+                (should (eq 'docs (plist-get (childframe-wm-state c) :active)))
+                ;; Middle-click cycles back to main
+                (funcall on-mid (funcall ev 'mouse-2))
+                (should (eq 'main (plist-get (childframe-wm-state c) :active))))
+              ;; Re-enabling dock while transitioning from standalone to coexist preserves native tabs
+              (childframe-wm-dock-mode -1)
+              (setq childframe-wm-dock-style 'standalone
+                    tab-bar-format '(tab-bar-format-tabs tab-bar-format-add-tab))
+              (childframe-wm-dock-mode 1)
+              (setq childframe-wm-dock-style 'coexist)
+              (childframe-wm-dock-mode 1)
+              (should (memq 'tab-bar-format-tabs tab-bar-format))
+              (should (memq 'childframe-wm-dock-tabs tab-bar-format))))
+        (childframe-wm-dock-mode -1)
+        (setq childframe-wm-dock-style saved-style
+              tab-bar-format saved-fmt)
+        (tab-bar-mode (if saved-mode 1 -1))
+        (when (childframe-wm-window c w1) (childframe-wm-close c w1))
+        (when (childframe-wm-window c w2) (childframe-wm-close c w2))
+        (kill-buffer b1)
+        (kill-buffer b2)))))
 
 (provide 'childframe-wm-tests)
 ;;; childframe-wm-tests.el ends here

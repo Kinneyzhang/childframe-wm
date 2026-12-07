@@ -368,21 +368,24 @@ and `C-x 1` solo state.
 - **Standalone 3-zone bar (`auto` default when `tab-bar-mode` was off and no custom `tab-bar-format` widgets are present)**: hides the redundant single native tab and spans three balanced zones:
 
 ```text
-  main   docs   +          README.md  notes.org  [ *scratch* ]  ◇ *Help*          Tiled ▾   Home
+  1:main  2:docs  +          README.md  notes.org  [ *scratch* ]  ◇ *Help*          ⊞ Tiled ▾   Home
 ```
 
-- **Coexist mode**: automatically used when native `tab-bar-mode` is already active, when `tab-bar-format` holds custom widgets (such as `tab-bar-format-global`), when multiple native Emacs tabs are open, or whenever `childframe-wm-dock-style` is set to `'coexist`. Preserves all user `tab-bar-format` items and renders the compact flat controls on the right.
+- **Coexist mode**: automatically used when native `tab-bar-mode` is already active, when `tab-bar-format` holds custom widgets (such as `tab-bar-format-global`), when multiple native Emacs tabs are open, or whenever `childframe-wm-dock-style` is set to `'coexist`. Preserves all user `tab-bar-format` items on the left and aligns a compact container-to-content hierarchy on the right (`1:main ▾  ›  panes  │  ⊞ Tiled ▾  Home`), avoiding a second `+` next to Emacs's native tab-bar `+`.
+
+Each role uses its own distinct visual grammar so workspaces, panes, and controls never look alike: active workspaces use a solid high-contrast theme-accent badge (`1:main`), focused panes are the only neutral elevated card with a bottom accent underline, and layout/home controls stay transparent with a crisp 1 px inner outline and icon (`⊞ Tiled ▾` / `◇ Floating ▾`).
 
 All left clicks trigger cleanly on `mouse-1` release (eliminating child-frame focus bounce and tolerating slight `drag-mouse-1` pointer jitter), and right clicks open tailored native menus instead of Emacs's tab-bar menu:
 
 | Zone | Visual | Left click | Middle click | Right-click menu |
 | --- | --- | --- | --- | --- |
-| **Workspaces** | soft accent pill for active, muted text for inactive | switch (or exit home on active) | delete (migrates panes) | rename, new, delete, jump to any pane in workspace |
-| **`+`** | muted `+` | prompt for name and create | — | same as left |
-| **Panes** | elevated card + accent underline for focused; crisp upright + subtle underline for open; dimmed italic (no underline) for minimized; `◇ ` for floated; `·N` for multi-tab | focus/restore (exits solo/home cleanly); minimize if already focused | close pane | focus/minimize, float/tile, solo (or maximize for floated panes), swap master, move workspace, close |
-| **Overflow `+N ▾`** | shown when panes overflow | dropdown menu of all folded panes | — | same as left |
-| **Layout** | `Tiled ▾` (tinted when global `floating`) | label toggles `tiled ⇄ floating`; `▾` opens layout & arrange menu | balance ratios | toggle layout, arrange (`master`/`grid`/`columns`), balance, float/tile focused, undo |
-| **`Home`** | highlighted strictly while parked at home | park/restore active workspace panes | — | toggle home, open buffer/file in new pane |
+| **Workspaces (standalone)** | numbered solid accent badge (`1:main`) for active, muted text for inactive | switch (or exit home on active) | delete (migrates panes) | rename, new, delete, jump to any pane in workspace |
+| **Workspace switcher (coexist)** | compact solid accent dropdown (`1:main ▾`) followed by `›` | open workspace menu (switch, new, rename, delete, restore pane) | cycle to next workspace | same as left |
+| **`+` (standalone)** | muted `+` | prompt for name and create | — | same as left |
+| **Panes** | neutral elevated card + accent underline for focused; crisp upright + subtle underline for open; dimmed italic (no underline) for minimized; `◇ ` for floated; `·N` for multi-tab | focus/restore (exits solo/home cleanly); minimize if already focused | close pane | focus/minimize, float/tile, solo (or maximize for floated panes), swap master, move workspace, close |
+| **Overflow `+N ▾`** | outlined dropdown when panes overflow | dropdown menu of all folded panes | — | same as left |
+| **Layout** | transparent 1 px outlined split button `⊞ Tiled ▾` (accent outline for `◇ Floating ▾`) | label toggles `tiled ⇄ floating`; `▾` opens layout & arrange menu | balance ratios | toggle layout, arrange (`master`/`grid`/`columns`), balance, float/tile focused, undo |
+| **`Home`** | ghost text (accent outline strictly while parked at home) | park/restore active workspace panes | — | toggle home, open buffer/file in new pane |
 
 While `childframe-wm-dock-mode` is active, the bottom mode-line layout indicator yields automatically so the layout label is never duplicated; disabling the dock restores the clickable mode-line indicator. While panes are open, the parent frame's bottom mode line automatically tracks the focused pane's live `mode-line-format` (and restores the parent window's own mode line at `Home` or once the last pane closes), keeping the echo area clean.
 
