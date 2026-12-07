@@ -572,18 +572,24 @@ minor mode 的键图，会让 `C-x` 前缀里只剩一个 `2`。
 
 ## 19. 代码在哪
 
-| 文件 | 负责什么 |
-| --- | --- |
-| `childframe-wm.el` | 控制器、布局、命令、会话、色板接口 |
-| `lisp/childframe-wm-record.el` | 窗格和标签的记录 |
-| `lisp/childframe-wm-theme.el` | 色板 |
-| `lisp/childframe-wm-title.el` | 标题行 |
-| `lisp/childframe-wm-surface.el` | frame、上色、窗格 minor mode |
-| `lisp/childframe-wm-present.el` | presenter：真 frame，或只记录 |
-| `lisp/childframe-wm-tree.el` | 分割树 |
-| `lisp/childframe-wm-drag.el` | 拖动和它的预览 |
-| `lisp/childframe-wm-dock.el` | 任务栏 |
-| `lisp/childframe-wm-minibuffer.el` | 输入浮层 |
+整个包采用四层无环依赖分层，底层完全脱离 GUI，可在 `--batch` 下以 `null` presenter 独立运行：
+
+| 层级 | 文件 | 职责 |
+| --- | --- | --- |
+| 第 0 层（纯数据与算法） | `lisp/childframe-wm-record.el` | 核心结构（`tab` / `window` / `controller`）、校验、纯查询、frame 像素几何原语 |
+| 第 0 层（纯数据与算法） | `lisp/childframe-wm-tree.el` | 纯二叉分割树、重排预设、同轴均衡与索引序列化 |
+| 第 0 层（纯数据与算法） | `lisp/childframe-wm-theme.el` | WCAG 对比度色板推导、十六进制混色与顶层 frame 色板缓存 |
+| 第 1 层（无头领域核心） | `lisp/childframe-wm-present.el` | presenter 反转边界（`frames` 真子窗口 vs `null` 批处理记录器）与 UI 通知原语 |
+| 第 1 层（无头领域核心） | `lisp/childframe-wm-core.el` | 控制器、工作区、窗格、标签、平铺/浮动布局与边界缩放核心引擎 |
+| 第 1 层（无头领域核心） | `lisp/childframe-wm-undo.el` | 按控制器维护的布局快照捕获与撤销还原 |
+| 第 1 层（无头领域核心） | `lisp/childframe-wm-session.el` | 会话序列化、磁盘持久化与旧布局迁移 |
+| 第 1 层（无头领域核心） | `lisp/childframe-wm-commands.el` | 交互命令、方向聚焦、回主窗口、独显、微调与弹窗关闭 |
+| 第 2 层（原生界面与交互） | `lisp/childframe-wm-title.el` | 原生 `tab-line` 标题/标签条排版、扩展名保留截断与坐标命中 |
+| 第 2 层（原生界面与交互） | `lisp/childframe-wm-minibuffer.el` | 复用式居中 `minibuffer-only` 输入浮层生命周期 |
+| 第 2 层（原生界面与交互） | `lisp/childframe-wm-drag.el` | 鼠标拖放分屏、浮窗拖动、标签拖拽分离、边框与垫层缝隙缩放 |
+| 第 2 层（原生界面与交互） | `lisp/childframe-wm-surface.el` | 真子窗口 presenter、背景垫层、窗格 minor mode 重映射与生命周期钩子 |
+| 第 2 层（原生界面与交互） | `lisp/childframe-wm-dock.el` | 自适应三段式顶部任务栏与原生右键上下文菜单 |
+| 第 3 层（公共入口） | `childframe-wm.el` | Public API 清单、`lisp/` 自动寻路、`display-buffer` 弹窗路由、mode-line 指示、全局 minor mode 与可选键图 |
 
 为什么是这样设计的、背后量过什么，都在 `docs/architecture.zh-CN.md` 里。
 

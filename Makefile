@@ -2,7 +2,7 @@
 .NOTPARALLEL:
 EMACS ?= emacs
 LOAD_PATH = -L . -L lisp -L tests
-SOURCES = childframe-wm.el lisp/childframe-wm-record.el lisp/childframe-wm-theme.el lisp/childframe-wm-title.el lisp/childframe-wm-surface.el lisp/childframe-wm-present.el lisp/childframe-wm-tree.el lisp/childframe-wm-drag.el lisp/childframe-wm-minibuffer.el lisp/childframe-wm-dock.el tests/childframe-wm-tests.el
+SOURCES = lisp/childframe-wm-record.el lisp/childframe-wm-tree.el lisp/childframe-wm-theme.el lisp/childframe-wm-present.el lisp/childframe-wm-core.el lisp/childframe-wm-undo.el lisp/childframe-wm-session.el lisp/childframe-wm-commands.el lisp/childframe-wm-title.el lisp/childframe-wm-minibuffer.el lisp/childframe-wm-drag.el lisp/childframe-wm-surface.el lisp/childframe-wm-dock.el childframe-wm.el tests/childframe-wm-tests.el
 
 .PHONY: all compile load test acceptance check clean structure-check api-check setup-hooks
 

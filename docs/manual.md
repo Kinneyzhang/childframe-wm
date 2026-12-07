@@ -578,18 +578,24 @@ touches a frame, which is how the test suite runs:
 
 ## 19. Where the code lives
 
-| File | Responsibility |
-| --- | --- |
-| `childframe-wm.el` | the controller, layouts, commands, sessions, palette API |
-| `lisp/childframe-wm-record.el` | window and tab records |
-| `lisp/childframe-wm-theme.el` | the palette |
-| `lisp/childframe-wm-title.el` | the title row |
-| `lisp/childframe-wm-surface.el` | frames, styling, the pane mode |
-| `lisp/childframe-wm-present.el` | presenters: real frames, or a recorder |
-| `lisp/childframe-wm-tree.el` | the split tree |
-| `lisp/childframe-wm-drag.el` | dragging and its preview |
-| `lisp/childframe-wm-dock.el` | the taskbar |
-| `lisp/childframe-wm-minibuffer.el` | the prompt overlay |
+The package is organized as a four-layer acyclic dependency graph:
+
+| Layer | File | Responsibility |
+| --- | --- | --- |
+| Layer 0 (Data & Math) | `lisp/childframe-wm-record.el` | structs (`tab`, `window`, `controller`), validation, pure queries, frame geometry primitives |
+| Layer 0 (Data & Math) | `lisp/childframe-wm-tree.el` | pure binary split tree, arrange presets, balancing, index serialization |
+| Layer 0 (Data & Math) | `lisp/childframe-wm-theme.el` | WCAG-checked theme palette derivation, hex blending, per-frame palette cache |
+| Layer 1 (Domain Core) | `lisp/childframe-wm-present.el` | presenter inversion boundary (`frames` vs `null` recorder) and chrome hooks |
+| Layer 1 (Domain Core) | `lisp/childframe-wm-core.el` | controller, workspace, window, tab, tiled/floating layout, and boundary resize engine |
+| Layer 1 (Domain Core) | `lisp/childframe-wm-undo.el` | per-controller layout snapshot capture and undo restoration |
+| Layer 1 (Domain Core) | `lisp/childframe-wm-session.el` | session serialization, file persistence, and legacy layout migration |
+| Layer 1 (Domain Core) | `lisp/childframe-wm-commands.el` | interactive user commands, directional focus, home parking, solo maximize, nudge |
+| Layer 2 (UI & Chrome) | `lisp/childframe-wm-title.el` | native `tab-line` title/tab strip layout, truncation, and hit-testing |
+| Layer 2 (UI & Chrome) | `lisp/childframe-wm-minibuffer.el` | shared centred `minibuffer-only` popup frame lifecycle |
+| Layer 2 (UI & Chrome) | `lisp/childframe-wm-drag.el` | pointer drag/drop splitting, tab transfer/detach, border and gutter resizing |
+| Layer 2 (UI & Chrome) | `lisp/childframe-wm-surface.el` | native child-frame presenter, background mat, pane minor mode, lifecycle hooks |
+| Layer 2 (UI & Chrome) | `lisp/childframe-wm-dock.el` | adaptive three-zone top-bar taskbar and native context menus |
+| Layer 3 (Entry Facade) | `childframe-wm.el` | public API inventory, `lisp/` path setup, `display-buffer` routing, mode-line indicator, global minor modes, `childframe-wm-command-map` |
 
 `docs/architecture.zh-CN.md` explains why the design is what it is, including the
 measurements behind it.

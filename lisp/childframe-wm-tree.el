@@ -1,19 +1,14 @@
-;;; childframe-wm-tree.el --- Split tree for a tiled workspace -*- lexical-binding: t; -*-
+;;; childframe-wm-tree.el --- Pure binary split tree for tiled panes -*- lexical-binding: t; -*-
 
 ;; Copyright (C) 2026 Kinneyzhang
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 ;;; Commentary:
 
-;; Internal: a tiled workspace is a binary tree of splits and leaves, not a
-;; row of equal columns.  A leaf is `(leaf . ID)'; a split is
-;; `(split AXIS RATIO FIRST SECOND)' where AXIS is `h' for two panes side by
-;; side, and RATIO is FIRST's share of the split's own length.
-;;
-;; The tree is what a drop needs: releasing a pane on the left half of another
-;; turns that leaf into `(split h 0.5 dragged other)', which is exactly the
-;; half the preview showed.  Geometry is answered in pixels, because the panes
-;; are child frames and a frame moves in pixels.
+;; Internal: pure binary split tree geometry for a tiled workspace.
+;; A leaf is `(leaf . ID)'; a split is `(split AXIS RATIO FIRST SECOND)' where
+;; AXIS is `h' (side by side) or `v' (top over bottom) and RATIO is FIRST's
+;; share of the split length.  Zero GUI or controller dependencies.
 
 ;;; Code:
 
@@ -23,13 +18,17 @@
   "Smallest pixel edge a leaf keeps on wide frames when a split divides it.")
 
 (defun cfwm-tree--min-share (length)
-  "Return the smallest pixel share allowed inside a split of LENGTH pixels.
-Keeps `cfwm-tree--minimum' on full-sized frames while scaling down smoothly on
-compact subtrees or batch character frames so seams never lock at 50%."
+  "Return the smallest pixel share allowed inside a split of LENGTH pixels."
   (min cfwm-tree--minimum (max 4 (/ length 6))))
 
+(defun cfwm-tree--split-share (length ratio)
+  "Return the pixel share for FIRST child of a split of LENGTH with RATIO."
+  (let* ((min-s (cfwm-tree--min-share length))
+         (share (max min-s (min (- length min-s) (round (* length ratio))))))
+    (if (< (- length min-s) min-s) (/ length 2) share)))
+
 (defun cfwm-tree--leaf (id)
-  "Return the leaf carrying window ID."
+  "Return a leaf carrying window ID."
   (cons 'leaf id))
 
 (defun cfwm-tree--split (axis ratio first second)
@@ -41,11 +40,11 @@ compact subtrees or batch character frames so seams never lock at 50%."
   (and (consp node) (eq (car node) 'leaf)))
 
 (defun cfwm-tree--axis (node)
-  "Return the axis of split NODE."
+  "Return the axis (`h' or `v') of split NODE."
   (nth 1 node))
 
 (defun cfwm-tree--ratio (node)
-  "Return the ratio of split NODE."
+  "Return the split ratio of split NODE."
   (nth 2 node))
 
 (defun cfwm-tree--first (node)
@@ -70,16 +69,9 @@ compact subtrees or batch character frames so seams never lock at 50%."
    ((cfwm-tree--leaf-p node)
     (list (list (cdr node) x y width height)))
    (t
-    (let* ((ratio (cfwm-tree--ratio node))
-           (h (eq (cfwm-tree--axis node) 'h))
-           (length (if h width height))
-           (min-s (cfwm-tree--min-share length))
-           (share (max min-s
-                       (min (- length min-s)
-                            (round (* length ratio)))))
-           (share (if (< (- length min-s) min-s)
-                      (/ length 2)
-                    share)))
+    (let* ((h (eq (cfwm-tree--axis node) 'h))
+           (share (cfwm-tree--split-share (if h width height)
+                                          (cfwm-tree--ratio node))))
       (if h
           (append (cfwm-tree--rects (cfwm-tree--first node) x y share height)
                   (cfwm-tree--rects (cfwm-tree--second node)
@@ -87,6 +79,40 @@ compact subtrees or batch character frames so seams never lock at 50%."
         (append (cfwm-tree--rects (cfwm-tree--first node) x y width share)
                 (cfwm-tree--rects (cfwm-tree--second node)
                                   x (+ y share) width (- height share))))))))
+
+(defun cfwm-tree--node-bounds (node target x y width height)
+  "Return un-inset (X Y WIDTH HEIGHT) for split TARGET within NODE."
+  (cond
+   ((null node) nil)
+   ((eq node target) (list x y width height))
+   ((cfwm-tree--leaf-p node) nil)
+   (t
+    (let* ((h (eq (cfwm-tree--axis node) 'h))
+           (share (cfwm-tree--split-share (if h width height)
+                                          (cfwm-tree--ratio node))))
+      (if h
+          (or (cfwm-tree--node-bounds (cfwm-tree--first node) target
+                                      x y share height)
+              (cfwm-tree--node-bounds (cfwm-tree--second node) target
+                                      (+ x share) y (- width share) height))
+        (or (cfwm-tree--node-bounds (cfwm-tree--first node) target
+                                    x y width share)
+            (cfwm-tree--node-bounds (cfwm-tree--second node) target
+                                    x (+ y share) width (- height share))))))))
+
+(defun cfwm-tree--set-ratio (node target ratio)
+  "Return NODE with split TARGET's ratio updated to RATIO."
+  (cond
+   ((null node) nil)
+   ((cfwm-tree--leaf-p node) node)
+   ((and (equal (cfwm-tree--first node) (cfwm-tree--first target))
+         (equal (cfwm-tree--second node) (cfwm-tree--second target)))
+    (cfwm-tree--split (cfwm-tree--axis node) ratio
+                      (cfwm-tree--first node) (cfwm-tree--second node)))
+   (t (cfwm-tree--split
+       (cfwm-tree--axis node) (cfwm-tree--ratio node)
+       (cfwm-tree--set-ratio (cfwm-tree--first node) target ratio)
+       (cfwm-tree--set-ratio (cfwm-tree--second node) target ratio)))))
 
 (defun cfwm-tree--replace (node id replacement)
   "Return NODE with window ID's leaf replaced by REPLACEMENT."
@@ -112,17 +138,14 @@ compact subtrees or batch character frames so seams never lock at 50%."
                                    first second)))))))
 
 (defun cfwm-tree--split-at (node target dragged side)
-  "Return NODE with DRAGGED taken from its leaf and dropped on TARGET's SIDE.
-SIDE is `left', `right', `top' or `bottom'.  TARGET keeps the other half, which
-is the half the preview left uncovered."
+  "Return NODE with DRAGGED dropped on SIDE (`left'/`right'/`top'/`bottom')."
   (let* ((without (cfwm-tree--without node dragged))
          (target (if (eq target dragged)
                      (car (cfwm-tree--leaves without))
                    target))
          (dragged-node (cfwm-tree--leaf dragged))
          (target-node (cfwm-tree--leaf target)))
-    (when (and without target
-               (memq side '(left right top bottom)))
+    (when (and without target (memq side '(left right top bottom)))
       (cfwm-tree--replace
        without target
        (pcase side
@@ -133,9 +156,8 @@ is the half the preview left uncovered."
 
 (defun cfwm-tree--axis-span (node axis)
   "Return how many slots NODE spans along AXIS (`h' or `v').
-Splits on the same axis sum their children's spans; splits on the orthogonal
-axis take the maximum so splitting one column vertically does not shrink its
-horizontal neighbours."
+Same-axis splits sum their children's spans; orthogonal splits take the max so
+vertical splits never shrink adjacent horizontal columns."
   (cond
    ((null node) 0)
    ((cfwm-tree--leaf-p node) 1)
@@ -147,12 +169,7 @@ horizontal neighbours."
          (cfwm-tree--axis-span (cfwm-tree--second node) axis)))))
 
 (defun cfwm-tree--balance (node)
-  "Return NODE with every split dividing its length by its same-axis span.
-A drop turns a leaf into a split, and a split nested inside a split on the same
-axis keeps halving one pane's share: four panes dropped in a row used to leave a
-column 176 pixels wide.  Setting each ratio from its same-axis span gives every
-column or row an equal share without letting vertical splits shrink adjacent
-columns."
+  "Return NODE with every split dividing its length by its same-axis span."
   (cond
    ((null node) nil)
    ((cfwm-tree--leaf-p node) node)
@@ -166,9 +183,7 @@ columns."
                           first second)))))
 
 (defun cfwm-tree--balance-axis (node axis)
-  "Return NODE with only AXIS splits rebalanced by same-axis span.
-Splits on the orthogonal axis keep their existing ratios untouched, so a
-vertical split in the right column preserves a custom width on the left."
+  "Return NODE with only AXIS splits rebalanced by same-axis span."
   (cond
    ((null node) nil)
    ((cfwm-tree--leaf-p node) node)
@@ -220,8 +235,6 @@ the `master' preset (defaults 1 and 0.6)."
             (setq rest (nthcdr rows rest))))
         (cfwm-tree--stack-nodes (nreverse col-nodes) 'h)))
      (t
-      ;; `master': two panes split evenly 50/50; three or more keep master-count
-      ;; panes on the left at master-size and stack the rest on the right.
       (if (= count 2)
           (cfwm-tree--split 'h 0.5
                             (cfwm-tree--leaf (nth 0 ids))
@@ -248,7 +261,7 @@ the `master' preset (defaults 1 and 0.6)."
                         (cfwm-tree--swap (cfwm-tree--second node) a b)))))
 
 (defun cfwm-tree--build (ids &optional axis)
-  "Return a balanced tree of IDS, splitting on AXIS and then alternating."
+  "Return a balanced binary tree of IDS, alternating split axes from AXIS."
   (cond
    ((null ids) nil)
    ((= 1 (length ids)) (cfwm-tree--leaf (car ids)))
@@ -260,10 +273,6 @@ the `master' preset (defaults 1 and 0.6)."
                           (cfwm-tree--build first next)
                           (cfwm-tree--build second next))))))
 
-(defun cfwm-tree--child-leaf-p (node id)
-  "Return non-nil when NODE is the leaf of window ID."
-  (and (cfwm-tree--leaf-p node) (eq (cdr node) id)))
-
 (defun cfwm-tree--contains-p (node id)
   "Return non-nil when subtree NODE contains window ID."
   (cond
@@ -274,10 +283,7 @@ the `master' preset (defaults 1 and 0.6)."
 
 (defun cfwm-tree--edge-split (node id edge)
   "Return the deepest split in NODE whose divider sits on EDGE of pane ID.
-EDGE is `left', `right', `top' or `bottom'.  Searching the ancestor chain rather
-than only the immediate parent lets a nested layout such as a 2x2 grid resize
-its outer divider from any pane touching that seam, while an outer boundary of
-the whole arrangement still returns nil."
+EDGE is `left', `right', `top' or `bottom'; outer boundaries return nil."
   (let ((wanted-axis (if (memq edge '(left right)) 'h 'v))
         (wanted-side (if (memq edge '(right bottom)) 'first 'second))
         (best nil)
@@ -297,7 +303,7 @@ the whole arrangement still returns nil."
     best))
 
 (defun cfwm-tree--keep (node ids)
-  "Return NODE with only the leaves whose id is in IDS."
+  "Return NODE retaining only leaves whose id appears in IDS."
   (cond
    ((null node) nil)
    ((cfwm-tree--leaf-p node)
@@ -310,7 +316,7 @@ the whole arrangement still returns nil."
                                    first second)))))))
 
 (defun cfwm-tree--append (node id)
-  "Return NODE with a leaf for ID sharing with the last leaf it has."
+  "Return NODE with a leaf for ID split beside the rightmost/bottom leaf."
   (cond
    ((null node) (cfwm-tree--leaf id))
    ((cfwm-tree--leaf-p node)
@@ -320,11 +326,7 @@ the whole arrangement still returns nil."
                         (cfwm-tree--append (cfwm-tree--second node) id)))))
 
 (defun cfwm-tree--adjust (tree ids)
-  "Return TREE holding exactly IDS, in IDS order for the ones it knew.
-A window that joined since the last call is appended beside the last leaf and
-horizontal spans are rebalanced; a window that left takes its sibling's place.
-A nil TREE (or one with no surviving leaves) builds a balanced grid, which is
-what a fresh workspace shows."
+  "Return TREE holding exactly IDS, preserving known splits and appending new ids."
   (if (null ids)
       nil
     (let ((kept (cfwm-tree--keep tree ids))
@@ -338,6 +340,33 @@ what a fresh workspace shows."
         (if added
             (cfwm-tree--balance-axis kept 'h)
           kept)))))
+
+(defun cfwm-tree--to-index (tree ids)
+  "Return TREE with each leaf id replaced by its 0-based index in IDS."
+  (cond
+   ((null tree) nil)
+   ((cfwm-tree--leaf-p tree)
+    (cfwm-tree--leaf (or (cl-position (cdr tree) ids) 0)))
+   (t (cfwm-tree--split (cfwm-tree--axis tree) (cfwm-tree--ratio tree)
+                        (cfwm-tree--to-index (cfwm-tree--first tree) ids)
+                        (cfwm-tree--to-index (cfwm-tree--second tree) ids)))))
+
+(defun cfwm-tree--from-index (tree ids)
+  "Return TREE with numeric leaves mapped back to IDS, pruning missing entries."
+  (cond
+   ((null tree) nil)
+   ((cfwm-tree--leaf-p tree)
+    (let* ((idx (cdr tree))
+           (id (and (integerp idx) (>= idx 0) (nth idx ids))))
+      (when id (cfwm-tree--leaf id))))
+   (t
+    (let ((first (cfwm-tree--from-index (cfwm-tree--first tree) ids))
+          (second (cfwm-tree--from-index (cfwm-tree--second tree) ids)))
+      (cond
+       ((null first) second)
+       ((null second) first)
+       (t (cfwm-tree--split (cfwm-tree--axis tree) (cfwm-tree--ratio tree)
+                            first second)))))))
 
 (provide 'childframe-wm-tree)
 ;;; childframe-wm-tree.el ends here

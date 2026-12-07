@@ -1,89 +1,79 @@
-;;; childframe-wm-minibuffer.el --- A centred input frame -*- lexical-binding: t; -*-
+;;; childframe-wm-minibuffer.el --- Centred minibuffer popup frame -*- lexical-binding: t; -*-
 
 ;; Copyright (C) 2026 Kinneyzhang
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 ;;; Commentary:
 
-;; Internal: where a pane asks for input.
-;;
-;; Every pane attaches its `minibuffer' parameter to the parent frame's native
-;; minibuffer window so ordinary echo messages (`message', ElDoc, `Wrote ...',
-;; `Quit', focus status) always appear in the parent frame's bottom echo area
-;; and never wake a hidden popup frame.
-;;
-;; When an interactive prompt (`M-x', `counsel-M-x', `swiper', `C-x b',
-;; `completing-read', etc.) opens from inside a pane — and
-;; `childframe-wm-input-style' is `popup' with
-;; `minibuffer-follows-selected-frame' set to `t' — Emacs moves the active
-;; minibuffer into a single reused, centred `minibuffer-only' child frame while
-;; preserving `minibuffer-selected-window' on the originating pane.  The popup
-;; is created genuinely invisible (`visibility . nil') and returns immediately
-;; to `make-frame-invisible' when the prompt finishes or is cancelled.
-;;
-;; Lifecycle guarantees:
-;; 1. `cfwm-input--ensure-focus' re-asserts popup focus once after
-;;    `minibuffer-setup-hook' completes so asynchronous macOS AppKit window
-;;    mapping and completion UI setup (`ivy', `vertico') never drop focus.
-;; 2. `cfwm-input--sync-focus' (on `after-focus-change-function') only hides
-;;    when `minibuffer-depth' is 0 — never mid-transition while opening.
-;; 3. `cfwm-input--sync' (on `post-command-hook') hides the popup whenever
-;;    `minibuffer-depth' is 0 or a real command executes outside the minibuffer.
-;; 4. `cfwm-input--quit-advice' and `cfwm-input--mb-quit-advice' (around
-;;    `keyboard-quit' and `minibuffer-keyboard-quit') guarantee that `C-g'
-;;    always aborts an active pane prompt or dismisses any stray popup frame.
+;; Internal: manages a single reused, centred `minibuffer-only' child frame for
+;; interactive prompts invoked from panes.  Ordinary echo messages remain on the
+;; parent frame; active prompts move into the popup on demand when
+;; `childframe-wm-input-style' is `popup' and `minibuffer-follows-selected-frame'
+;; is t.
 
 ;;; Code:
 
 (require 'cl-lib)
-
-(declare-function cfwm--live-frame-p "childframe-wm-record" (frame))
-(declare-function cfwm--top-frame "childframe-wm" (&optional frame))
-(declare-function childframe-wm-palette "childframe-wm-theme" (&optional frame))
+(require 'childframe-wm-record)
+(require 'childframe-wm-theme)
 
 (defcustom childframe-wm-input-style 'popup
-  "Where a minibuffer prompt opened from a pane appears.
-`popup' (the default) shows a centred child frame while the prompt is active
-and hides it immediately when the prompt finishes or is aborted.  `parent'
-always uses the parent frame's bottom minibuffer."
+  "Where a minibuffer prompt opened from a pane appears: `popup' or `parent'."
   :type '(choice (const :tag "Centred popup frame" popup)
                  (const :tag "Parent frame minibuffer" parent))
   :group 'childframe-wm)
 
 (defcustom childframe-wm-input-width-share 0.5
-  "Fraction of the parent frame's width the input frame takes."
+  "Fraction of the parent frame's width the input popup takes."
   :type 'number
   :group 'childframe-wm)
 
 (defcustom childframe-wm-input-min-width 400
-  "Smallest pixel width of the input frame."
+  "Smallest pixel width of the input popup frame."
   :type 'integer
   :group 'childframe-wm)
 
 (defcustom childframe-wm-input-max-width 900
-  "Largest pixel width of the input frame."
+  "Largest pixel width of the input popup frame."
   :type 'integer
   :group 'childframe-wm)
 
 (defcustom childframe-wm-input-lines 10
-  "Rows of candidates the input frame shows below the prompt."
+  "Minimum candidate rows shown below the prompt in the input popup."
   :type 'integer
   :group 'childframe-wm)
 
 (defvar cfwm-input--popup nil
-  "The shared input frame, or nil when none was made yet.")
+  "Reused input popup frame, or nil.")
 
 (defvar cfwm-input--parked t
-  "Non-nil while the input frame is hidden.")
+  "Non-nil while the input popup is hidden.")
 
 (defvar cfwm-input--parent nil
-  "The parent frame the input frame sits over.")
+  "Parent frame the input popup sits over.")
 
 (defvar cfwm-input--origin-frame nil
-  "The pane frame that started the current popup prompt, to refocus on exit.")
+  "Pane frame that started the current popup prompt, refocused on exit.")
 
 (defvar cfwm-input--session-active nil
   "Non-nil while a minibuffer prompt started from a pane is active.")
+
+(defun cfwm-input--popup-visible-p ()
+  "Return non-nil when `cfwm-input--popup' is live and visible."
+  (and (cfwm--live-frame-p cfwm-input--popup)
+       (frame-visible-p cfwm-input--popup)))
+
+(defun cfwm-input--hide ()
+  "Hide the input popup frame."
+  (setq cfwm-input--parked t)
+  (when (cfwm-input--popup-visible-p)
+    (make-frame-invisible cfwm-input--popup)))
+
+(defun cfwm-input--reset-session ()
+  "Clear active popup session tracking and hide the popup frame."
+  (setq cfwm-input--session-active nil
+        cfwm-input--origin-frame nil)
+  (cfwm-input--hide))
 
 (defun cfwm-input--candidate-rows ()
   "Return how many candidate rows the input frame should accommodate."
@@ -96,9 +86,7 @@ always uses the parent frame's bottom minibuffer."
          0)))
 
 (defun cfwm-input--geometry (parent)
-  "Return (X Y WIDTH HEIGHT) for the input frame over PARENT.
-The input frame is a child frame of PARENT, so X and Y are pixels relative to
-PARENT's own inner origin, not screen coordinates."
+  "Return inner pixel rectangle (X Y W H) for the input popup over PARENT."
   (let* ((parent-w (frame-pixel-width parent))
          (parent-h (frame-pixel-height parent))
          (width (min (max 1 (- parent-w 16))
@@ -107,8 +95,6 @@ PARENT's own inner origin, not screen coordinates."
                                (round (* childframe-wm-input-width-share parent-w))))))
          (line (frame-char-height parent))
          (rows (cfwm-input--candidate-rows))
-         ;; prompt row + candidate rows + breathing room so the last candidate
-         ;; is never clipped by the bottom border
          (height (min (max (* line 4) (- parent-h 48))
                       (+ (* line (1+ rows)) 10)))
          (x (max 0 (/ (- parent-w width) 2)))
@@ -117,30 +103,17 @@ PARENT's own inner origin, not screen coordinates."
     (list x y width height)))
 
 (defun cfwm-input--apply-geometry (frame parent)
-  "Place and size the input child FRAME over PARENT."
+  "Place and size the input popup FRAME over PARENT."
   (when (and (cfwm--live-frame-p frame) (cfwm--live-frame-p parent))
-    (let* ((frame-resize-pixelwise t)
-           (geometry (cfwm-input--geometry parent))
-           (x (nth 0 geometry))
-           (y (nth 1 geometry))
-           (w (nth 2 geometry))
-           (h (nth 3 geometry))
-           (extra-w (max 0 (- (frame-pixel-width frame) (frame-text-width frame))))
-           (extra-h (max 0 (- (frame-pixel-height frame) (frame-text-height frame)))))
-      (modify-frame-parameters
-       frame
-       (list (cons 'left x)
-             (cons 'top y)
-             (cons 'width (cons 'text-pixels (max 1 (- w extra-w))))
-             (cons 'height (cons 'text-pixels (max 1 (- h extra-h)))))))))
+    (cfwm--apply-frame-rect frame (cfwm-input--geometry parent))))
 
 (defun cfwm-input--restyle (&optional frame)
-  "Paint the input frame from its parent frame's current palette."
+  "Paint the input popup FRAME from its parent frame's current palette."
   (let ((frame (or frame cfwm-input--popup)))
     (when (cfwm--live-frame-p frame)
       (let* ((frame-resize-pixelwise t)
              (parent (or (frame-parent frame) cfwm-input--parent (selected-frame)))
-             (palette (childframe-wm-palette parent))
+             (palette (cfwm-theme-cached-palette parent))
              (body (plist-get palette :surface))
              (ink (plist-get palette :ink))
              (edge (plist-get palette :accent))
@@ -157,9 +130,7 @@ PARENT's own inner origin, not screen coordinates."
         (set-frame-parameter frame 'background-color body)))))
 
 (defun cfwm-input-frame (&optional parent)
-  "Return the shared input frame over PARENT, creating it invisible on first use.
-The frame is reused across prompts so opening a prompt never stalls the window
-server, and any orphan input frame from a previous load is removed."
+  "Return the shared input popup over PARENT, creating it invisible on first use."
   (let ((parent (or parent (cfwm--top-frame (selected-frame)))))
     (unless (and (cfwm--live-frame-p cfwm-input--popup)
                  (eq cfwm-input--parent parent))
@@ -189,8 +160,6 @@ server, and any orphan input frame from a previous load is removed."
                                 (cons 'drag-with-tab-line nil)
                                 (cons 'drag-internal-border nil)
                                 (cons 'keep-ratio nil)
-                                ;; Fringe provides crisp horizontal padding that
-                                ;; ivy/swiper/vertico cannot reset via margins.
                                 (cons 'left-fringe 10)
                                 (cons 'right-fringe 10)
                                 (cons 'mode-line-format nil)
@@ -204,19 +173,8 @@ server, and any orphan input frame from a previous load is removed."
     cfwm-input--popup))
 
 (defun cfwm-input-window (parent)
-  "Return the minibuffer window a pane over PARENT should attach to.
-Panes attach to PARENT's native minibuffer window so echo-area messages always
-display in PARENT's bottom echo area and never wake a hidden popup frame.
-Active prompts opened from a pane move into `cfwm-input--popup' on demand."
-  (and (cfwm--live-frame-p parent)
-       (minibuffer-window parent)))
-
-(defun cfwm-input--hide ()
-  "Truly hide the input popup frame."
-  (setq cfwm-input--parked t)
-  (when (and (cfwm--live-frame-p cfwm-input--popup)
-             (frame-visible-p cfwm-input--popup))
-    (make-frame-invisible cfwm-input--popup)))
+  "Return the minibuffer window a pane over PARENT should attach to."
+  (and (cfwm--live-frame-p parent) (minibuffer-window parent)))
 
 (defun cfwm-input--popup-supported-p ()
   "Return non-nil when the centred popup minibuffer can be used."
@@ -234,12 +192,10 @@ Active prompts opened from a pane move into `cfwm-input--popup' on demand."
     (raise-frame cfwm-input--popup)
     (select-frame-set-input-focus cfwm-input--popup)
     (let ((mbw (minibuffer-window cfwm-input--popup)))
-      (when (window-live-p mbw)
-        (select-window mbw)))))
+      (when (window-live-p mbw) (select-window mbw)))))
 
 (defun cfwm-input--reveal (&rest _)
-  "Show the centred input frame when a prompt opens from a pane.
-Prompts opened from the parent frame stay in the parent frame's own minibuffer."
+  "Show the centred input popup when a prompt opens from a pane."
   (when (cfwm-input--popup-supported-p)
     (let* ((msw (minibuffer-selected-window))
            (src-frame (and (window-live-p msw) (window-frame msw)))
@@ -260,49 +216,30 @@ Prompts opened from the parent frame stay in the parent frame's own minibuffer."
                   cfwm-input--parked nil)
             (cfwm-input--apply-geometry popup parent)
             (cfwm-input--focus-popup)
-            ;; Re-assert focus once after completion setup hooks (e.g. ivy /
-            ;; swiper) and macOS async window mapping settle.
             (run-at-time 0 nil #'cfwm-input--focus-popup)))))))
 
 (defun cfwm-input--conceal (&rest _)
-  "Hide the input frame once its outermost prompt finishes or is cancelled."
+  "Hide the input popup once its outermost prompt finishes or aborts."
   (if (<= (minibuffer-depth) 1)
       (let ((origin cfwm-input--origin-frame))
-        (setq cfwm-input--session-active nil
-              cfwm-input--origin-frame nil)
-        (cfwm-input--hide)
-        (when (and (cfwm--live-frame-p origin)
-                   (frame-visible-p origin))
+        (cfwm-input--reset-session)
+        (when (and (cfwm--live-frame-p origin) (frame-visible-p origin))
           (select-frame-set-input-focus origin)))
     (when cfwm-input--session-active
       (run-at-time 0 nil #'cfwm-input--focus-popup))))
 
 (defun cfwm-input--sync-focus (&rest _)
-  "Hide the popup on focus change only when no minibuffer prompt is active.
-Never hides mid-prompt, because macOS AppKit emits asynchronous sibling focus
-events while mapping the popup itself."
-  (when (<= (minibuffer-depth) 0)
-    (when (or cfwm-input--session-active
-              (and (cfwm--live-frame-p cfwm-input--popup)
-                   (frame-visible-p cfwm-input--popup)))
-      (setq cfwm-input--session-active nil
-            cfwm-input--origin-frame nil)
-      (cfwm-input--hide))))
+  "Hide the popup on focus change when no minibuffer prompt is active."
+  (when (and (<= (minibuffer-depth) 0)
+             (or cfwm-input--session-active (cfwm-input--popup-visible-p)))
+    (cfwm-input--reset-session)))
 
 (defun cfwm-input--sync (&rest _)
-  "Enforce clean popup visibility after every command.
-If no minibuffer is active, hide any visible popup.  If a real command ran
-outside the minibuffer (e.g. clicking onto a pane while a prompt is open), hide
-the popup so no blank box lingers while keeping `C-g' able to abort the prompt;
-if focus later returns to that active minibuffer, reveal the popup again."
+  "Keep popup visibility consistent after every command."
   (cond
    ((<= (minibuffer-depth) 0)
-    (when (or cfwm-input--session-active
-              (and (cfwm--live-frame-p cfwm-input--popup)
-                   (frame-visible-p cfwm-input--popup)))
-      (setq cfwm-input--session-active nil
-            cfwm-input--origin-frame nil)
-      (cfwm-input--hide)))
+    (when (or cfwm-input--session-active (cfwm-input--popup-visible-p))
+      (cfwm-input--reset-session)))
    ((and cfwm-input--session-active
          (minibufferp)
          (cfwm--live-frame-p cfwm-input--popup)
@@ -311,59 +248,40 @@ if focus later returns to that active minibuffer, reveal the popup again."
    ((and cfwm-input--session-active
          (not (minibufferp))
          (not (eq (selected-frame) cfwm-input--popup))
-         (cfwm--live-frame-p cfwm-input--popup)
-         (frame-visible-p cfwm-input--popup))
+         (cfwm-input--popup-visible-p))
     (cfwm-input--hide))))
 
 (defun cfwm-input--abort-active ()
-  "Abort the innermost active minibuffer cleanly, even from another frame."
+  "Abort the innermost active minibuffer, even when focus drifted elsewhere."
   (let ((mbw (active-minibuffer-window)))
     (if (window-live-p mbw)
         (progn
-          (unless (eq (selected-window) mbw)
-            (select-window mbw))
+          (unless (eq (selected-window) mbw) (select-window mbw))
           (abort-recursive-edit))
-      (setq cfwm-input--session-active nil
-            cfwm-input--origin-frame nil)
-      (cfwm-input--hide)
+      (cfwm-input--reset-session)
       nil)))
 
 (defun cfwm-input--quit-advice (orig &rest args)
-  "Make `C-g' reliably abort an active pane minibuffer or dismiss a stale popup.
-When focus drifted out of the popup onto a pane or parent frame, ordinary
-`keyboard-quit' would not close the recursive minibuffer; aborting it here
-matches standard single-frame Emacs expectations."
+  "Make `C-g' abort an active pane minibuffer or dismiss any stale popup."
   (cond
    ((and (> (minibuffer-depth) 0)
-         (or cfwm-input--session-active
-             (and (cfwm--live-frame-p cfwm-input--popup)
-                  (frame-visible-p cfwm-input--popup))))
+         (or cfwm-input--session-active (cfwm-input--popup-visible-p)))
     (cfwm-input--abort-active))
-   ((and (<= (minibuffer-depth) 0)
-         (cfwm--live-frame-p cfwm-input--popup)
-         (frame-visible-p cfwm-input--popup))
-    (setq cfwm-input--session-active nil
-          cfwm-input--origin-frame nil)
-    (cfwm-input--hide)
+   ((and (<= (minibuffer-depth) 0) (cfwm-input--popup-visible-p))
+    (cfwm-input--reset-session)
     (apply orig args))
-   (t
-    (apply orig args))))
+   (t (apply orig args))))
 
 (defun cfwm-input--mb-quit-advice (orig &rest args)
-  "Ensure `minibuffer-keyboard-quit' (used by Ivy/Swiper/Counsel) exits cleanly."
+  "Ensure `minibuffer-keyboard-quit' exits a pane popup cleanly."
   (cond
-   ((and (<= (minibuffer-depth) 0)
-         (cfwm--live-frame-p cfwm-input--popup)
-         (frame-visible-p cfwm-input--popup))
-    (setq cfwm-input--session-active nil
-          cfwm-input--origin-frame nil)
-    (cfwm-input--hide))
+   ((and (<= (minibuffer-depth) 0) (cfwm-input--popup-visible-p))
+    (cfwm-input--reset-session))
    ((and (> (minibuffer-depth) 0)
          cfwm-input--session-active
          (not (minibuffer-window-active-p (selected-window))))
     (cfwm-input--abort-active))
-   (t
-    (apply orig args))))
+   (t (apply orig args))))
 
 (defun childframe-wm-input-enable ()
   "Enable the centred input popup lifecycle for pane minibuffer prompts."
@@ -384,15 +302,11 @@ matches standard single-frame Emacs expectations."
   (remove-function after-focus-change-function #'cfwm-input--sync-focus)
   (advice-remove 'keyboard-quit #'cfwm-input--quit-advice)
   (advice-remove 'minibuffer-keyboard-quit #'cfwm-input--mb-quit-advice)
-  (setq cfwm-input--session-active nil
-        cfwm-input--origin-frame nil)
-  (cfwm-input--hide))
+  (cfwm-input--reset-session))
 
 (defun cfwm-input--close ()
-  "Delete the shared input frame when idle."
-  (setq cfwm-input--session-active nil
-        cfwm-input--origin-frame nil
-        cfwm-input--parked t)
+  "Delete the shared input popup frame when idle."
+  (cfwm-input--reset-session)
   (when (cfwm--live-frame-p cfwm-input--popup)
     (let ((frame cfwm-input--popup))
       (setq cfwm-input--popup nil
@@ -400,7 +314,7 @@ matches standard single-frame Emacs expectations."
       (ignore-errors (delete-frame frame t)))))
 
 (defun cfwm-input--cleanup ()
-  "Tear down the input popup once all panes are closed and no prompt is active."
+  "Tear down the input popup once all panes close and no prompt is active."
   (when (<= (minibuffer-depth) 0)
     (childframe-wm-input-disable)
     (cfwm-input--close)))
