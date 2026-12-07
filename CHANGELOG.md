@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-07
+
 ### Added
 
 - **Controller & presenters**: Core controller managing window records, stacking
@@ -61,3 +63,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `childframe-wm-dock-mode`, and ignore middle-clicks on non-pane dock items.
 - Fix directional focus alignment, forward same-pane tab moves, dead-buffer
   session restore pruning, and `tree-drop` undo from `tile` layout.
+
+[Unreleased]: https://github.com/Kinneyzhang/childframe-wm/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/Kinneyzhang/childframe-wm/releases/tag/v0.1.0
