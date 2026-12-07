@@ -26,6 +26,9 @@
 (declare-function cfwm--window-tabs "childframe-wm-record" (window))
 (declare-function cfwm--window-active-tab "childframe-wm-record" (window))
 (declare-function cfwm--window-frame "childframe-wm-record" (window))
+(declare-function cfwm--window-floating "childframe-wm-record" (window))
+(declare-function cfwm--window-popup "childframe-wm-record" (window))
+(declare-function cfwm--controller-layout "childframe-wm" (controller))
 (declare-function cfwm--tab-id "childframe-wm-record" (tab))
 (declare-function cfwm--tab-title "childframe-wm-record" (tab))
 (declare-function cfwm--tab-buffer "childframe-wm-record" (tab))
@@ -81,6 +84,18 @@ strip still says which tabs are there without competing with the active one."
 
 (defconst cfwm-title--lead " "
   "One-cell left padding aligning the first tab chip with pane fringe padding.")
+
+(defconst cfwm-title--float-lead " ◇ "
+  "Leading prefix drawn on a pane individually floated above a tiled workspace.")
+
+(defun cfwm-title--floating-badge-p (pane frame)
+  "Return non-nil when PANE should show a floating badge on FRAME."
+  (let* ((controller (and (framep frame) (frame-live-p frame)
+                          (frame-parameter frame 'cfwm-controller)))
+         (layout (and controller (cfwm--controller-layout controller))))
+    (and (not (eq layout 'floating))
+         (or (cfwm--window-floating pane)
+             (cfwm--window-popup pane)))))
 
 (defvar cfwm-title--pending nil
   "Where a dragged tab would be inserted, as (FRAME . INDEX).
@@ -186,7 +201,10 @@ and hit-testing always agree."
                          (cfwm--window-frame pane))
                     (selected-frame)))
          (usable (max 1 (or columns 80)))
-         (grip-width (string-width cfwm-title--lead))
+         (lead-str (if (cfwm-title--floating-badge-p pane frame)
+                       cfwm-title--float-lead
+                     cfwm-title--lead))
+         (grip-width (string-width lead-str))
          ;; a tab may take a third of the row at most, so two long names cannot
          ;; crowd out every other tab of the pane
          (cap (max 6 (min cfwm-title--tab-width (/ usable 3))))
@@ -222,6 +240,7 @@ and hit-testing always agree."
         (setq chosen (cl-remove-if-not (lambda (item) (memq item selected)) items)
               hidden (max 0 (- (length items) (length chosen))))))
     (list :columns usable
+          :lead lead-str
           :grip-width grip-width
           :cap cap
           :cells chosen
@@ -271,12 +290,18 @@ or a solo tab moves/rearranges the whole pane."
          (usable (plist-get layout :columns))
          (active (cfwm--window-active-tab window))
          (cells (plist-get layout :cells))
-         (lead (propertize cfwm-title--lead
+         (float-badge (cfwm-title--floating-badge-p window frame))
+         (lead-str (or (plist-get layout :lead) cfwm-title--lead))
+         (lead (propertize lead-str
                            'face (list :inherit 'tab-line
                                        :background bar
-                                       :foreground (plist-get palette :ink-muted))
+                                       :foreground (if float-badge
+                                                       (plist-get palette :accent)
+                                                     (plist-get palette :ink-muted)))
                            'cfwm-hit 'bar
-                           'help-echo "拖动标题栏空白区重排或移动窗格"))
+                           'help-echo (if float-badge
+                                          "浮动窗格 — 拖动标题栏移动位置"
+                                        "拖动标题栏空白区重排或移动窗格")))
          (tail-str (plist-get layout :tail))
          (tail (when tail-str
                  (propertize tail-str

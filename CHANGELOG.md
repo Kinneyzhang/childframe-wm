@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Per-pane floating**: `childframe-wm-toggle-float`,
+  `childframe-wm-set-floating`, and `:floating` option on `childframe-wm-open`
+  to float individual panes above the tiled grid with `◇` title/dock badges,
+  accented floating borders, independent resize/drag, session persistence, and
+  drag-to-dock back into tiling.
+- **One-shot arrange presets**: `childframe-wm-arrange` (`master`, `grid`,
+  `columns`) builds clean binary split trees directly inside `tiled` layout;
+  `childframe-wm-swap-master` now works inside custom locked trees as well.
+- **Productized 3-zone top bar**: Standalone 3-zone mode (`workspaces` left,
+  optically centred `panes` with clickable `+N ▾` overflow menu middle,
+  `平铺 ▾` split button + `主窗` right) when the dock owns `tab-bar-mode`,
+  automatic right-aligned coexist mode when user `tab-bar-mode` is active, and
+  native right-click context menus across workspaces, panes, layout, and home.
+
+### Changed
+
+- **Unified 2-state layout model**: Merged `tile` and `tree` into a single
+  `tiled` layout backed by one binary split tree alongside `floating`, removing
+  the duplicate tile-shape geometry engine. Legacy saved sessions with `tile` or
+  `tree` upgrade seamlessly to `tiled` on restore.
+- **Taskbar interaction & aesthetics**: Replaced mismatched Unicode dots and
+  hard box outlines with flat theme-derived pills, moved all dock left clicks to
+  `mouse-1` release with `drag-mouse-1` jitter resilience, made clicking an
+  already-focused pane toggle-minimize it, and fixed `主窗` highlighting and
+  `solo`/`home` synchronization.
+
 ## [0.1.0] - 2026-12-07
 
 ### Added

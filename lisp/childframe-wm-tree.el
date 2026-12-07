@@ -20,7 +20,13 @@
 (require 'cl-lib)
 
 (defconst cfwm-tree--minimum 80
-  "Smallest pixel edge a leaf may keep when a split divides it.")
+  "Smallest pixel edge a leaf keeps on wide frames when a split divides it.")
+
+(defun cfwm-tree--min-share (length)
+  "Return the smallest pixel share allowed inside a split of LENGTH pixels.
+Keeps `cfwm-tree--minimum' on full-sized frames while scaling down smoothly on
+compact subtrees or batch character frames so seams never lock at 50%."
+  (min cfwm-tree--minimum (max 4 (/ length 6))))
 
 (defun cfwm-tree--leaf (id)
   "Return the leaf carrying window ID."
@@ -67,10 +73,11 @@
     (let* ((ratio (cfwm-tree--ratio node))
            (h (eq (cfwm-tree--axis node) 'h))
            (length (if h width height))
-           (share (max cfwm-tree--minimum
-                       (min (- length cfwm-tree--minimum)
+           (min-s (cfwm-tree--min-share length))
+           (share (max min-s
+                       (min (- length min-s)
                             (round (* length ratio)))))
-           (share (if (< (- length cfwm-tree--minimum) cfwm-tree--minimum)
+           (share (if (< (- length min-s) min-s)
                       (/ length 2)
                     share)))
       (if h
@@ -174,6 +181,71 @@ vertical split in the right column preserves a custom width on the left."
                           (/ (float n1) (max 1 (+ n1 n2))))
                       (cfwm-tree--ratio node))))
         (cfwm-tree--split node-axis ratio first second)))))
+
+(defun cfwm-tree--stack-nodes (nodes axis)
+  "Combine NODES along AXIS (`h' or `v') with equal shares."
+  (let ((count (length nodes)))
+    (cond
+     ((= count 0) nil)
+     ((= count 1) (car nodes))
+     (t (cfwm-tree--split axis (/ 1.0 count)
+                          (car nodes)
+                          (cfwm-tree--stack-nodes (cdr nodes) axis))))))
+
+(defun cfwm-tree--stack (ids axis)
+  "Arrange leaf IDS along AXIS (`h' or `v') with equal shares."
+  (cfwm-tree--stack-nodes (mapcar #'cfwm-tree--leaf ids) axis))
+
+(defun cfwm-tree--build-preset (style ids &optional master-count master-size)
+  "Build a split tree for IDS matching preset STYLE.
+STYLE is `master', `grid' or `columns'.  MASTER-COUNT and MASTER-SIZE govern
+the `master' preset (defaults 1 and 0.6)."
+  (let ((count (length ids)))
+    (cond
+     ((= count 0) nil)
+     ((= count 1) (cfwm-tree--leaf (car ids)))
+     ((eq style 'columns)
+      (cfwm-tree--stack ids 'h))
+     ((eq style 'grid)
+      (let* ((cols (ceiling (sqrt count)))
+             (counts (cl-loop for c below cols
+                              collect (cl-loop for i below count
+                                               when (= (mod i cols) c)
+                                               count i)))
+             (rest ids)
+             (col-nodes nil))
+        (dolist (rows counts)
+          (when (> rows 0)
+            (push (cfwm-tree--stack (cl-subseq rest 0 rows) 'v) col-nodes)
+            (setq rest (nthcdr rows rest))))
+        (cfwm-tree--stack-nodes (nreverse col-nodes) 'h)))
+     (t
+      ;; `master': two panes split evenly 50/50; three or more keep master-count
+      ;; panes on the left at master-size and stack the rest on the right.
+      (if (= count 2)
+          (cfwm-tree--split 'h 0.5
+                            (cfwm-tree--leaf (nth 0 ids))
+                            (cfwm-tree--leaf (nth 1 ids)))
+        (let* ((m (max 1 (min (max 1 (or master-count 1)) (1- count))))
+               (share (max 0.1 (min 0.9 (float (or master-size 0.6)))))
+               (left (cl-subseq ids 0 m))
+               (right (cl-subseq ids m)))
+          (cfwm-tree--split 'h share
+                            (cfwm-tree--stack left 'v)
+                            (cfwm-tree--stack right 'v))))))))
+
+(defun cfwm-tree--swap (node a b)
+  "Return NODE with leaves A and B swapped in place, preserving split ratios."
+  (cond
+   ((null node) nil)
+   ((cfwm-tree--leaf-p node)
+    (cond
+     ((eq (cdr node) a) (cfwm-tree--leaf b))
+     ((eq (cdr node) b) (cfwm-tree--leaf a))
+     (t node)))
+   (t (cfwm-tree--split (cfwm-tree--axis node) (cfwm-tree--ratio node)
+                        (cfwm-tree--swap (cfwm-tree--first node) a b)
+                        (cfwm-tree--swap (cfwm-tree--second node) a b)))))
 
 (defun cfwm-tree--build (ids &optional axis)
   "Return a balanced tree of IDS, splitting on AXIS and then alternating."

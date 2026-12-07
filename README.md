@@ -7,9 +7,9 @@ English | [简体中文](README.zh-CN.md)
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/License-GPLv3%2B-blue.svg)](LICENSE)
 [![Emacs 30.1+](https://img.shields.io/badge/Emacs-30.1%2B-7F5AB6.svg)](https://www.gnu.org/software/emacs/)
 
-A child-frame window manager for Emacs supporting tiled, split-tree, and floating
-layouts, per-pane tabs, workspaces, a tab-bar taskbar, a centred minibuffer
-popup, and transient `display-buffer` popups.
+A child-frame window manager for Emacs with a unified tiled & floating layout
+model, per-pane floating, per-pane tabs, workspaces, a three-zone top taskbar,
+a centred minibuffer popup, and transient `display-buffer` popups.
 
 Each pane is a real child frame showing an ordinary Emacs buffer, so `isearch`,
 completion, major modes, and your own key bindings continue to work natively. A
@@ -20,19 +20,19 @@ geometry; child frames are purely its presentation layer.
   ┌───────────────────────────────────────────────────────────┐
   │  notes.org*  todo.org                                     │  ← native tab-line strip
   ├───────────────────────────────────────────────────────────┤
-  │  * [X] tiled, split-tree, and floating layouts            │
+  │  * [X] unified tiled & floating layouts + per-pane float  │
   │  * [X] per-pane tabs, workspaces, undo, and sessions      │
-  │  * [X] taskbar: [panes] │ [⌂ workspaces +] │ [layout]     │
+  │  * [X] 3-zone top bar: workspaces · panes · layout menu   │
   └───────────────────────────────────────────────────────────┘
 ```
 
 ## Features
 
 - **Real buffers**: Every pane displays a live buffer with 10 px fringe padding unaffected by `window-margins`.
-- **Three layouts**: Automatic `tile` (`master`, `grid`, `columns`), manual binary split `tree` (preserving orthogonal widths across splits and layout switches), and free `floating` placement.
-- **Native per-pane tabs**: Rendered in `tab-line` with zero scroll overhead, modified `*` badges, full-path tooltips, independent per-tab `point`/`window-start` memory, `+N` overflow picker, drag-to-reorder, and drag-out to split.
-- **Direct mouse manipulation**: Drag title bars to move or split panes; drag borders, fringes, corners, or the 8 px gutter (including 4-way intersections) to resize; press `ESC` or `C-g` to cancel.
-- **Taskbar & workspaces**: Tab-bar taskbar `[active panes] │ [⌂ workspaces +] │ [layout]`; create, rename, delete workspaces, and move panes across them with per-workspace trees and solo state.
+- **Two simple layouts, full power**: `tiled` (default — one unified binary split tree that starts cleanly from `master`/`grid`/`columns` presets and seamlessly honors manual splits, drops, and seam drags, with one-shot `childframe-wm-arrange` presets) and `floating` (free placement). Any individual pane can also float above the tiled grid (`childframe-wm-toggle-float`) and dock back on demand.
+- **Native per-pane tabs**: Rendered in `tab-line` with zero scroll overhead, modified `*` badges, floating `◇` badges, full-path tooltips, independent per-tab `point`/`window-start` memory, `+N` overflow picker, drag-to-reorder, and drag-out to split.
+- **Direct mouse manipulation**: Drag title bars to split/dock tiled panes or slide floating panes; drag borders, fringes, corners, or the 8 px gutter (including 4-way intersections) to resize; press `ESC` or `C-g` to cancel.
+- **Productized 3-zone top bar & workspaces**: Clean flat top bar (`[workspaces +]` left, optically centred `[active panes +N ▾]` middle, `[平铺 ▾  主窗]` right when standalone; automatically coexists on the right when native Emacs `tab-bar-mode` is active). All clicks fire reliably on `mouse-1` release, focused panes toggle-minimize on click, and every control provides a native right-click menu.
 - **Transient popups & centred prompt**: Centred minibuffer overlay (`childframe-wm-input-style`) and optional `childframe-wm-display-buffer-mode` to show `*Help*`, `*grep*`, `*compilation*`, and `*Completions*` without breaking tiled layouts.
 - **Emacs-friendly key design**: No global keyboard prefix is bound by default; every action is an interactive command for you to bind as you prefer. Inside a pane, standard Emacs window/tab commands (`split-window-below`, `other-window`, `delete-window`, etc.) are automatically remapped via `[remap ...]`.
 - **Sessions & undo**: Up to 20 undo steps across layouts/tabs, plus automatic session save/restore on exit.
@@ -105,9 +105,10 @@ Invoke via `M-x` or bind to your own keys:
 | **Navigation** | `childframe-wm-cycle` | Cycle to the next visible pane |
 | | `childframe-wm-focus-left` / `down` / `up` / `right` | Move focus directionally |
 | **Layout** | `childframe-wm-split-below` / `childframe-wm-split-right` | Split the focused pane vertically or horizontally |
-| | `childframe-wm-toggle-layout` | Cycle layouts (`tree` → `tile` → `floating`) |
-| | `childframe-wm-set-tile-style` | Pick `tile` style (`master`, `grid`, `columns`) |
-| | `childframe-wm-balance` | Rebalance split-tree ratios or reset tile weights |
+| | `childframe-wm-toggle-layout` | Toggle between `tiled` and `floating` |
+| | `childframe-wm-toggle-float` | Float the focused pane above tiled panes, or dock it back |
+| | `childframe-wm-arrange` / `childframe-wm-set-tile-style` | Rearrange tiled panes into `master`, `grid`, or `columns` |
+| | `childframe-wm-balance` | Rebalance split-tree ratios to equal shares |
 | | `childframe-wm-set-tile-gap` | Set the pixel gap between panes |
 | | `childframe-wm-swap-master-focused` | Move focused pane to the `master` slot |
 | | `childframe-wm-nudge` | Arrow-key move / Shift-arrow resize (repeatable) |
@@ -138,7 +139,7 @@ Inside any pane, Emacs's standard window and tab commands (`split-window-below`,
 
 ```sh
 make setup-hooks  # install repository pre-commit and commit-msg hooks
-make check        # structure check (policy 12), zero-warning byte-compile, 84 ERT tests, API check
+make check        # structure check (policy 12), zero-warning byte-compile, 90 ERT tests, API check
 make compile      # byte-compile with warnings as errors
 make test         # run ERT acceptance tests only (uses headless `null` presenter)
 ```

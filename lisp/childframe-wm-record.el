@@ -44,9 +44,9 @@ selected window so callers never signal `window-live-p'."
 
 (cl-defstruct (cfwm--window (:constructor cfwm--window-create))
   id title host keys close dismiss dedicated workspace intent rect saved state frame timer fit order
-  tabs active-tab popup)
+  tabs active-tab popup floating)
 
-(cl-defun cfwm--make-window (id spaces active order &key title buffer intent close dismiss dedicated workspace (keys t) fit)
+(cl-defun cfwm--make-window (id spaces active order &key title buffer intent close dismiss dedicated workspace (keys t) fit floating)
   "Validate the arguments for window ID and return its record.
 SPACES and ACTIVE come from the controller; a window may only join a workspace
 the controller already owns.  A window shows BUFFER, or an ETAF VIEW mounted
@@ -80,6 +80,7 @@ in a hidden buffer this record creates."
      :intent intent
      :rect (cfwm--resolve-intent intent)
      :state 'normal
+     :floating (and floating t)
      :tabs (list (cfwm--tab-create :id 't1
                                    :title (or (and title (format "%s" title))
                                               (buffer-name buffer))
@@ -171,6 +172,9 @@ minimized and sits in that workspace."
         :workspace (cfwm--window-workspace window)
         :rect (copy-sequence (cfwm--window-rect window))
         :maximized (and (cfwm--window-saved window) t)
+        :floating (and (or (cfwm--window-floating window)
+                           (cfwm--window-popup window))
+                       t)
         :visible (and (eq (cfwm--window-state window) 'normal)
                       (or (null active) (eq (cfwm--window-workspace window) active)))
         :state (cfwm--window-state window)

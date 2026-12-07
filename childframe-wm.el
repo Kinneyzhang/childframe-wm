@@ -10,8 +10,9 @@
 
 ;;; Commentary:
 
-;; A child-frame window manager for Emacs supporting tiled, split-tree, and
-;; floating layouts, per-pane tabs, workspaces, a tab-bar taskbar, a centred
+;; A child-frame window manager for Emacs supporting tiled (unified split tree
+;; with master/grid/columns arrange presets) and floating layouts, per-pane
+;; floating, per-pane tabs, workspaces, a three-zone tab-bar taskbar, a centred
 ;; minibuffer popup, and transient `display-buffer' popups.
 ;;
 ;; Each window is a real child frame that holds an ordinary buffer, so every
@@ -35,10 +36,10 @@
 ;; WORKSPACES is a nonempty list of workspace keys, default `(main)'.  PRESENTER
 ;; is `frames' (the default) to draw real child frames, or `null' to record
 ;; operations without creating a frame, which is what batch tests use.  LAYOUT
-;; is `tile' (the default), `tree' or `floating', and decides how the windows
-;; this controller opens are placed.
+;; is `tiled' (the default) or `floating', and decides how the windows this
+;; controller opens are placed.
 ;;
-;; Function: childframe-wm-open (controller &key title buffer intent close dismiss dedicated workspace (keys t) fit)
+;; Function: childframe-wm-open (controller &key title buffer intent close dismiss dedicated workspace (keys t) fit floating)
 ;;;###autoload (autoload 'childframe-wm-open "childframe-wm" nil nil)
 ;; Open BUFFER in a window and return its id, a symbol.  The pane shows the
 ;; buffer as it is, so anything that draws into one, ETAF included, appears in
@@ -51,7 +52,8 @@
 ;; `display-buffer' from replacing the buffer.  WORKSPACE defaults to the
 ;; controller's active workspace.  KEYS nil makes the window click-through: it
 ;; never takes the keyboard, which suits a status or preview window.  FIT
-;; non-nil sizes the window to its content once it is shown.
+;; non-nil sizes the window to its content once it is shown.  FLOATING non-nil
+;; floats the pane above the tiled split tree without reflowing tiled panes.
 ;;
 ;; Function: childframe-wm-close (controller id)
 ;;;###autoload (autoload 'childframe-wm-close "childframe-wm" nil nil)
@@ -152,20 +154,24 @@
 ;; The dock's button labels as one string, without text properties, in the order
 ;; they are drawn.  Empty when no window is open.
 ;;
+;; Function: childframe-wm-dock-enabled-p ()
+;; Return non-nil when the dock is currently installed in `tab-bar-format'.
+;;
 ;; Variable: childframe-wm-tile-style
-;; How the `tile' layout arranges windows: `master' (oldest on the left, the
-;; rest stacked on the right), `grid', or `columns'.  Defaults to `master'.
+;; Default arrangement preset used by `tiled' layout and `childframe-wm-arrange':
+;; `master' (oldest on the left, the rest stacked on the right), `grid', or
+;; `columns'.  Defaults to `master'.
 ;;
 ;; Variable: childframe-wm-master-count
-;; How many windows the `master' style keeps in the master column (1).
+;; How many windows the `master' preset keeps in the master column (1).
 ;;
 ;; Variable: childframe-wm-master-size
-;; Share of the width the master column takes in the `master' style (0.6).
+;; Share of the width the master column takes in the `master' preset (0.6).
 ;;
 ;; Variable: childframe-wm-default-layout
-;; Layout a new controller starts in: `tile' (the default), `tree' or
-;; `floating'.  `childframe-wm-create' takes `:layout' to override it per
-;; controller, and `childframe-wm-set-layout' changes it later.
+;; Layout a new controller starts in: `tiled' (the default) or `floating'.
+;; `childframe-wm-create' takes `:layout' to override it per controller, and
+;; `childframe-wm-set-layout' changes it later.
 ;;
 ;; Variable: childframe-wm-tile-gap
 ;; Visible width of the gutter between two panes and along the frame edges (8).
@@ -204,10 +210,24 @@
 ;; for a negative or non-integer value.  Returns GAP.
 ;;
 ;; Function: childframe-wm-set-layout (controller layout)
-;; Switch CONTROLLER to LAYOUT: `floating', `tile' or `tree'.  Returns LAYOUT.
-;; Tiling places the windows immediately; switching to `tree' preserves an
-;; existing split tree when present; leaving tiling keeps the last geometry.
-;; Signals `childframe-wm-error' for an unknown layout.
+;; Switch CONTROLLER to LAYOUT: `tiled' or `floating'.  Returns LAYOUT.
+;; Tiling places non-floating panes in the workspace's split tree immediately;
+;; switching to `floating' keeps every pane's current geometry.  Signals
+;; `childframe-wm-error' for an unknown layout.
+;;
+;; Function: childframe-wm-arrange (style &optional controller)
+;;;###autoload (autoload 'childframe-wm-arrange "childframe-wm" t)
+;; Rearrange CONTROLLER's tiled panes into preset STYLE (`master', `grid' or
+;; `columns') and unlock automatic preset placement until the user splits or
+;; drags manually again.
+;;
+;; Function: childframe-wm-set-floating (controller id floating)
+;; Set whether individual pane ID of CONTROLLER floats above the tiled tree.
+;;
+;; Function: childframe-wm-toggle-float (&optional controller id)
+;;;###autoload (autoload 'childframe-wm-toggle-float "childframe-wm" t)
+;; Interactive: float the focused pane above tiled panes, or dock it back into
+;; the tiled split tree.
 ;;
 ;; Function: childframe-wm-tree-drop (controller dragged target side)
 ;; Put DRAGGED on SIDE of TARGET and lay the panes out again.  SIDE is `left',
@@ -292,11 +312,11 @@
 ;; `cfwm-layout-cycle' gives, and return it.
 ;;
 ;; Function: cfwm-layout-label (layout)
-;; Return the name the user sees for LAYOUT: 平铺, 分割 or 浮动.
+;; Return the name the user sees for LAYOUT: 平铺 or 浮动.
 ;;
 ;; Function: childframe-wm-toggle-layout ()
 ;;;###autoload (autoload 'childframe-wm-toggle-layout "childframe-wm" t)
-;; Interactive: cycle the active controller through `tree', `tile' and `floating'.
+;; Interactive: toggle the active controller between `tiled' and `floating'.
 ;;
 ;; Function: childframe-wm-swap-master (controller id)
 ;; Make window ID the first one the `master' style places, so the next retile
@@ -494,7 +514,7 @@
 ;; Minimum candidate rows shown in the centred input popup.
 ;;
 ;; Variable: childframe-wm-layout-labels
-;; Alist mapping layout symbols (`tree', `tile', `floating') to display strings.
+;; Alist mapping layout symbols (`tiled', `floating') to display strings.
 ;;
 ;; Variable: childframe-wm-display-buffer-action
 ;; How `childframe-wm-display-buffer-mode' shows special buffers opened from a
@@ -566,8 +586,8 @@
 
 (cl-defstruct (cfwm--controller (:constructor cfwm--controller-create))
   name workspaces active presenter windows stack history parent layout serial
-  tree tree-locked tile-weights
-  workspace-trees workspace-weights workspace-solo undo-stack)
+  tree tree-locked
+  workspace-trees workspace-solo undo-stack)
 
 (defvar cfwm--controllers nil
   "Controllers created in this session.
@@ -582,16 +602,16 @@ controller that is currently drawing panes, not only the one in use.")
 
 (defvar cfwm-home-state nil
   "Last trip home state:
-\(FRAME CONTROLLER IDS TREE LOCK WEIGHTS FOCUSED WORKSPACE).")
+\(FRAME CONTROLLER IDS TREE LOCK FOCUSED WORKSPACE).")
 
-(defcustom childframe-wm-default-layout 'tile
+(defcustom childframe-wm-default-layout 'tiled
   "How a new controller places the windows it opens.
-`tile' arranges them for you, `tree' keeps the splits you make, and `floating'
-leaves every window where it was put.  A controller created without a `:layout'
+`tiled' arranges panes inside a unified split tree (starting from
+`childframe-wm-tile-style' and honoring manual splits, drops and seam drags);
+`floating' places every pane freely.  A controller created without a `:layout'
 argument uses this value; `childframe-wm-set-layout' changes it afterwards."
-  :type '(choice (const :tag "Tiled" tile)
-                 (const :tag "Tree of splits" tree)
-                 (const :tag "Free placement" floating))
+  :type '(choice (const :tag "Tiled" tiled)
+                 (const :tag "Floating" floating))
   :group 'childframe-wm)
 
 (cl-defun childframe-wm-create (&key name (workspaces '(main)) (presenter 'frames)
@@ -614,15 +634,13 @@ argument uses this value; `childframe-wm-set-layout' changes it afterwards."
       ;; level one: a child frame, possibly a stale one, would make the next
       ;; window its child and shrink everything that is measured against it.
       :parent (cfwm--top-frame (selected-frame))
-      :tile-weights nil
       :layout (progn
-                (unless (memq layout '(floating tile tree))
+                (unless (memq layout '(tiled floating))
                   (signal 'childframe-wm-error (list "unknown layout" layout)))
                 layout)
       :tree nil
       :tree-locked nil
       :workspace-trees (make-hash-table :test #'eq)
-      :workspace-weights (make-hash-table :test #'eq)
       :workspace-solo (make-hash-table :test #'eq)
       :undo-stack nil
       :serial 0)))
@@ -635,23 +653,18 @@ argument uses this value; `childframe-wm-set-layout' changes it afterwards."
       controller)))
 
 (defun cfwm--save-workspace-state (controller workspace)
-  "Persist CONTROLLER's current tree and tile weights under WORKSPACE."
+  "Persist CONTROLLER's current split tree under WORKSPACE."
   (when workspace
     (puthash workspace
              (cons (cfwm--controller-tree controller)
                    (cfwm--controller-tree-locked controller))
-             (cfwm--controller-workspace-trees controller))
-    (puthash workspace
-             (cfwm--controller-tile-weights controller)
-             (cfwm--controller-workspace-weights controller))))
+             (cfwm--controller-workspace-trees controller))))
 
 (defun cfwm--load-workspace-state (controller workspace)
-  "Load WORKSPACE's saved tree and tile weights into CONTROLLER."
-  (let ((saved-tree (gethash workspace (cfwm--controller-workspace-trees controller)))
-        (saved-weights (gethash workspace (cfwm--controller-workspace-weights controller))))
+  "Load WORKSPACE's saved split tree into CONTROLLER."
+  (let ((saved-tree (gethash workspace (cfwm--controller-workspace-trees controller))))
     (setf (cfwm--controller-tree controller) (car-safe saved-tree)
-          (cfwm--controller-tree-locked controller) (cdr-safe saved-tree)
-          (cfwm--controller-tile-weights controller) saved-weights)))
+          (cfwm--controller-tree-locked controller) (cdr-safe saved-tree))))
 
 (defun cfwm--sync-workspace-visibility (controller)
   "Show non-minimized windows in CONTROLLER's active workspace and hide all others."
@@ -709,21 +722,26 @@ under the pointer is a button the user misses."
 
 ;;;; Windows
 
-(cl-defun childframe-wm-open (controller &key title buffer intent close dismiss dedicated workspace (keys t) fit)
-  "Open BUFFER as a floating window and return its id."
+(cl-defun childframe-wm-open (controller &key title buffer intent close dismiss dedicated workspace (keys t) fit floating)
+  "Open BUFFER as a managed window and return its id."
   (let* ((id (cfwm--fresh-id controller))
          (previous-active (cfwm--controller-active controller))
          (controller (prog1 controller
                        (setf (cfwm--controller-serial controller)
                              (1+ (cfwm--controller-serial controller)))))
+         (effective-intent (or intent
+                               (when (and floating
+                                          (eq (cfwm--controller-layout controller) 'tiled))
+                                 (cons 'rect (cfwm--floating-default-rect controller)))))
          (window (cfwm--make-window id
                                    (cfwm--controller-workspaces controller)
                                    previous-active
                                    (cfwm--controller-serial controller)
                                    :title title :buffer buffer
-                                   :intent intent
+                                   :intent effective-intent
                                    :close close :dismiss dismiss :dedicated dedicated
-                                   :workspace workspace :keys keys :fit fit)))
+                                   :workspace workspace :keys keys :fit fit
+                                   :floating floating)))
     (when (and (consp cfwm-home-state) (eq (nth 1 cfwm-home-state) controller))
       (setq cfwm-home-state nil))
     (let ((target-ws (cfwm--window-workspace window)))
@@ -758,6 +776,7 @@ under the pointer is a button the user misses."
     ;; Frames opened hidden in `tile'/`tree' layouts become visible only once
     ;; retiled to their final cell, preventing any open/split flash or jump.
     (let ((frame (cfwm--window-frame window)))
+      (cfwm--sync-frame-z-group controller window)
       (when (and (cfwm--live-frame-p frame)
                  (not (frame-visible-p frame))
                  (not (eq (cfwm--window-state window) 'minimized))
@@ -831,6 +850,67 @@ Return non-nil when ID existed."
       (cfwm--announce-focus controller)
       (cfwm--refresh-dock)
       id)))
+
+(defun cfwm--home-active-p (controller)
+  "Return non-nil when `childframe-wm-home' parked panes for CONTROLLER."
+  (and (consp cfwm-home-state)
+       (eq (nth 1 cfwm-home-state) controller)
+       (cfwm--live-frame-p (nth 0 cfwm-home-state))
+       (eq (cfwm--controller-active controller) (nth 6 cfwm-home-state))))
+
+(defun cfwm--solo-active-p (controller)
+  "Return non-nil when CONTROLLER's active workspace is in solo maximize."
+  (let* ((workspace (cfwm--controller-active controller))
+         (saved (gethash workspace (cfwm--controller-workspace-solo controller)))
+         (visible (cfwm--layout-windows controller)))
+    (and (consp saved)
+         (= 1 (length visible))
+         (cl-some (lambda (wid)
+                    (let ((w (cfwm--window-record controller wid)))
+                      (and w
+                           (eq (cfwm--window-workspace w) workspace)
+                           (eq (cfwm--window-state w) 'minimized))))
+                  (nth 0 saved))
+         t)))
+
+(defun cfwm--exit-solo (controller &optional focus-id)
+  "Restore panes hidden by solo maximize in CONTROLLER's active workspace.
+Focuses FOCUS-ID when given (else keeps current focus).  Returns non-nil when a
+solo state was restored."
+  (let* ((workspace (cfwm--controller-active controller))
+         (solos (cfwm--controller-workspace-solo controller))
+         (saved (gethash workspace solos))
+         (saved-ids (and (consp saved) (nth 0 saved)))
+         (saved-tree (and (consp saved) (nth 1 saved)))
+         (saved-locked (and (consp saved) (nth 2 saved)))
+         (presenter (cfwm--controller-presenter controller))
+         (restore-ids (cl-remove-if-not
+                       (lambda (wid)
+                         (let ((w (cfwm--window-record controller wid)))
+                           (and w
+                                (eq (cfwm--window-workspace w) workspace)
+                                (eq (cfwm--window-state w) 'minimized))))
+                       saved-ids)))
+    (when restore-ids
+      (let ((cfwm--suppress-undo t))
+        (remhash workspace solos)
+        (dolist (wid restore-ids)
+          (let ((w (cfwm--window-record controller wid)))
+            (when w
+              (setf (cfwm--window-state w) 'normal)
+              (when (cfwm--window-frame w)
+                (cfwm-present-show presenter (cfwm--window-frame w))))))
+        (when saved-tree
+          (let* ((vis-ids (mapcar #'cfwm--window-id (cfwm--layout-windows controller)))
+                 (kept (cfwm-tree--keep saved-tree vis-ids)))
+            (when kept
+              (setf (cfwm--controller-tree controller) kept
+                    (cfwm--controller-tree-locked controller) saved-locked))))
+        (childframe-wm-retile controller)
+        (when focus-id
+          (childframe-wm-focus controller focus-id))
+        (cfwm--refresh-dock))
+      t)))
 
 (defun cfwm--clear-home-state (controller)
   "Forget any parked home state belonging to CONTROLLER."
@@ -1210,14 +1290,10 @@ the arrangement of one of them."
       (setf (cfwm--window-workspace window) to)))
   (unless (eq from to)
     (let ((trees (cfwm--controller-workspace-trees controller))
-          (weights (cfwm--controller-workspace-weights controller))
           (solos (cfwm--controller-workspace-solo controller)))
       (when-let* ((saved (gethash from trees)))
         (remhash from trees)
         (puthash to saved trees))
-      (when-let* ((saved (gethash from weights)))
-        (remhash from weights)
-        (puthash to saved weights))
       (when-let* ((saved (gethash from solos)))
         (remhash from solos)
         (puthash to saved solos))))
@@ -1287,7 +1363,6 @@ when WORKSPACE is unknown, TARGET is invalid, or WORKSPACE is the last one."
           (cfwm--activate-workspace controller dest))
         (setf (cfwm--controller-workspaces controller) remaining)
         (remhash workspace (cfwm--controller-workspace-trees controller))
-        (remhash workspace (cfwm--controller-workspace-weights controller))
         (remhash workspace (cfwm--controller-workspace-solo controller))
         (cfwm--sync-workspace-visibility controller)
         (childframe-wm-retile controller)
@@ -1546,7 +1621,7 @@ area and by a usable minimum."
 ;;;; Layouts
 
 (defcustom childframe-wm-tile-style 'master
-  "How the `tile' layout arranges the visible windows.
+  "Default arrangement preset for `tiled' layout and `childframe-wm-arrange'.
 `master' puts the oldest window in a column on the left and stacks the rest on
 the right; `grid' uses a square grid; `columns' splits the frame into equal
 columns."
@@ -1556,12 +1631,12 @@ columns."
   :group 'childframe-wm)
 
 (defcustom childframe-wm-master-count 1
-  "How many windows the `master' tile style keeps in the master column."
+  "How many windows the `master' preset keeps in the master column."
   :type 'integer
   :group 'childframe-wm)
 
 (defcustom childframe-wm-master-size 0.6
-  "Share of the width the master column takes in the `master' tile style."
+  "Share of the width the master column takes in the `master' preset."
   :type 'float
   :group 'childframe-wm)
 
@@ -1624,230 +1699,12 @@ added back so panes never bounce when moving the cursor or clicking."
 (defconst cfwm--min-row 24
   "Smallest height a pane may be dragged down to, in pixels.")
 
-(defun cfwm--tile-row-counts (style count)
-  "Return how many rows each column of a STYLE arrangement of COUNT panes holds.
-An empty arrangement has no columns, which is not the same as one empty column:
-the caller would otherwise ask for a list of negative length."
-  (when (> count 0)
-    (pcase style
-      ('columns (make-list count 1))
-      ('grid (let ((cols (ceiling (sqrt count))))
-               (cl-loop for c below cols
-                        collect (cl-loop for i below count
-                                         when (= (mod i cols) c)
-                                         count i))))
-      (_ (let ((mcount (max 1 (min (max 1 childframe-wm-master-count)
-                                   (max 1 (1- count))))))
-           (if (= count 1)
-               '(1)
-             (list mcount (- count mcount))))))))
-
-(defun cfwm--tile-column-shares (style count)
-  "Return the STYLE arrangement's default column widths for COUNT panes."
-  (pcase style
-    ('columns (make-list count (/ 1.0 (max 1 count))))
-    ('grid (let ((cols (ceiling (sqrt (max 1 count)))))
-             (make-list cols (/ 1.0 cols))))
-    (_ (cond ((= count 1) '(1.0))
-             ;; two panes have no master to be smaller than: an even split is
-             ;; what a first split should look like
-             ((= count 2) '(0.5 0.5))
-             (t (let ((share (max 0.1 (min 0.9 (float childframe-wm-master-size)))))
-                  (list share (- 1.0 share))))))))
-
-(defun cfwm--cuts (origin total shares)
-  "Return the interior cut positions SHARES put in a run of TOTAL at ORIGIN.
-The last pane closes the run, so the result has one entry fewer than SHARES: the
-outer edges belong to the arrangement, not to a pair of panes."
-  (let ((offset origin)
-        (out nil))
-    (dolist (share (butlast shares))
-      (setq offset (+ offset (round (* total share))))
-      (push offset out))
-    (nreverse out)))
-
-(defun cfwm--tile-shape-derive (style count area)
-  "Return the boundaries a fresh STYLE arrangement of COUNT panes has in AREA.
-Boundaries are absolute pixels, which is what makes a drag land exactly where
-the pointer is: a share is rounded at every step and drifts away from the hand."
-  (let* ((left (nth 0 area))
-         (top (nth 1 area))
-         (width (nth 2 area))
-         (height (nth 3 area))
-         (rows (cfwm--tile-row-counts style count)))
-    (list :style style :area area
-          :x (cfwm--cuts left width (cfwm--tile-column-shares style count))
-          :y (mapcar (lambda (n) (cfwm--cuts top height (make-list n (/ 1.0 (max 1 n)))))
-                     rows))))
-
-(defun cfwm--tile-shape-fits-p (shape style count)
-  "Return non-nil when SHAPE describes a STYLE arrangement of COUNT panes."
-  (and (listp shape)
-       (eq (plist-get shape :style) style)
-       ;; a column of N panes has N-1 interior cuts, not N
-       (equal (mapcar #'length (plist-get shape :y))
-              (mapcar #'1- (cfwm--tile-row-counts style count)))
-       (= (length (plist-get shape :x))
-          (1- (length (cfwm--tile-column-shares style count))))))
-
-(defun cfwm--tile-shape-scale (shape area)
-  "Return SHAPE's boundaries moved to AREA, keeping their proportions.
-The frame can be resized while panes are open; the arrangement the user built
-then covers the new area instead of staying at the old pixel offsets."
-  (let* ((old (plist-get shape :area))
-         (old-left (nth 0 old))
-         (old-top (nth 1 old))
-         (old-width (max 1 (nth 2 old)))
-         (old-height (max 1 (nth 3 old)))
-         (left (nth 0 area))
-         (top (nth 1 area))
-         (width (nth 2 area))
-         (height (nth 3 area))
-         (move-x (lambda (x)
-                   (+ left (round (* width (/ (float (- x old-left)) old-width))))))
-         (move-y (lambda (y)
-                   (+ top (round (* height (/ (float (- y old-top)) old-height)))))))
-    (list :style (plist-get shape :style) :area area
-          :x (mapcar move-x (plist-get shape :x))
-          :y (mapcar (lambda (cuts) (mapcar move-y cuts)) (plist-get shape :y)))))
-
-(defun cfwm--tile-shape (controller count)
-  "Return the boundaries of CONTROLLER's tiled arrangement of COUNT panes.
-A shape the user has dragged is kept and scaled to the area it sits in; a shape
-the current panes no longer fit is derived from the style again."
-  (let* ((style (if (eq (cfwm--controller-layout controller) 'tree)
-                    'master
-                  childframe-wm-tile-style))
-         (area (cfwm--tile-area controller))
-         (shape (cfwm--controller-tile-weights controller)))
-    (if (cfwm--tile-shape-fits-p shape style count)
-        (cfwm--tile-shape-scale shape area)
-      (cfwm--tile-shape-derive style count area))))
-
-(defun cfwm--cells-from-shape (shape)
-  "Return the rectangles SHAPE describes, in pane order."
-  (let* ((area (plist-get shape :area))
-         (left (nth 0 area))
-         (top (nth 1 area))
-         (right (+ left (nth 2 area)))
-         (bottom (+ top (nth 3 area)))
-         (xs (append (plist-get shape :x) (list right)))
-         (cuts (plist-get shape :y))
-         (cells nil)
-         (x0 left))
-    (dolist (x xs)
-      (let ((y0 top))
-        (dolist (y (append (car cuts) (list bottom)))
-          (push (list x0 y0 (- x x0) (- y y0)) cells)
-          (setq y0 y)))
-      (setq x0 x)
-      (setq cuts (cdr cuts)))
-    (nreverse cells)))
-
-(defun cfwm--tile-boundaries (shape axis)
-  "Return the interior boundary positions of SHAPE on AXIS."
-  (if (eq axis 'x) (plist-get shape :x) (car (plist-get shape :y))))
-
-(defun cfwm--tile-nearest (positions value tolerance)
-  "Return the index of the POSITIONS entry nearest VALUE, or nil if none is near.
-TOLERANCE is how far a pane's painted edge may sit from the boundary: the half
-gutter it gives up on that side, plus rounding."
-  (let ((best nil)
-        (closest tolerance))
-    (cl-loop for position in positions
-             for index from 0
-             for distance = (abs (- position value))
-             when (< distance closest)
-             do (setq closest distance best index))
-    best))
-
-(defun cfwm--tile-column-at (shape x)
-  "Return the index of the column SHAPE puts X in."
-  (let* ((area (plist-get shape :area))
-         (left (nth 0 area))
-         (right (+ left (nth 2 area)))
-         (edges (append (plist-get shape :x) (list right))))
-    (cl-loop for c below (length edges)
-             for start = (if (= c 0) left (nth (1- c) edges))
-             for end = (nth c edges)
-             when (and (<= start x) (< x end))
-             return c)))
-
-(defun cfwm--tile-set-boundary (shape axis index coordinate &optional column)
-  "Return SHAPE with boundary INDEX on AXIS placed at COORDINATE.
-When AXIS is `y', COLUMN picks which column's horizontal cuts are adjusted
-(defaulting to 0).  The panes either side trade the space they meet over, and
-each keeps at least the minimum size, so the arrangement still fills the area."
-  (let* ((col (or column 0))
-         (all-y (plist-get shape :y))
-         (positions (if (eq axis 'x)
-                        (copy-sequence (plist-get shape :x))
-                      (and (>= col 0) (< col (length all-y))
-                           (copy-sequence (nth col all-y)))))
-         (area (plist-get shape :area))
-         (origin (if (eq axis 'x) (nth 0 area) (nth 1 area)))
-         (total (if (eq axis 'x) (nth 2 area) (nth 3 area)))
-         (minimum (if (eq axis 'x) cfwm--min-pane cfwm--min-row)))
-    (when (and positions (>= index 0) (< index (length positions)))
-      (let* ((low (+ (if (> index 0) (nth (1- index) positions) origin) minimum))
-             (high (- (if (< (1+ index) (length positions))
-                          (nth (1+ index) positions)
-                        (+ origin total))
-                      minimum)))
-        (when (<= low high)
-          (let ((value (max low (min high (round coordinate)))))
-            (unless (equal value (nth index positions))
-              (setf (nth index positions) value)
-              (if (eq axis 'x)
-                  (setf (plist-get shape :x) positions)
-                (let ((updated (copy-sequence all-y)))
-                  (setf (nth col updated) positions
-                        (plist-get shape :y) updated))))))))
-    shape))
-
-(defun cfwm--tile-seam (controller id edge)
-  "Return (AXIS INDEX SHAPE COLUMN POSITION) for the boundary at EDGE of pane ID.
-An outer edge has no seam: moving it would tear the arrangement away from the
-area it fills, so it stays put."
-  (let* ((windows (cfwm--layout-windows controller))
-         (count (length windows))
-         (window (cfwm--window-record controller id))
-         (rect (and window (not (cfwm--window-popup window))
-                    (cfwm--window-rect window)))
-         (shape (cfwm--tile-shape controller count))
-         (area (plist-get shape :area))
-         (outer (max 0 (- childframe-wm-tile-gap 1)))
-         (tolerance (max 6 (+ 3 (/ childframe-wm-tile-gap 2)))))
-    (when (and rect (> count 1))
-      (let* ((area-left (nth 0 area))
-             (area-top (nth 1 area))
-             (area-right (+ area-left (nth 2 area)))
-             (area-bottom (+ area-top (nth 3 area)))
-             (r-left (nth 0 rect))
-             (r-top (nth 1 rect))
-             (r-right (+ r-left (nth 2 rect)))
-             (r-bottom (+ r-top (nth 3 rect)))
-             (is-outer (pcase edge
-                         ('left (<= (- r-left area-left) (+ outer 2)))
-                         ('right (<= (- area-right r-right) (+ outer 2)))
-                         ('top (<= (- r-top area-top) (+ outer 2)))
-                         ('bottom (<= (- area-bottom r-bottom) (+ outer 2))))))
-        (unless is-outer
-          (pcase edge
-            ((or 'left 'right)
-             (let* ((value (if (eq edge 'right) r-right r-left))
-                    (index (cfwm--tile-nearest (cfwm--tile-boundaries shape 'x)
-                                               value tolerance)))
-               (when index
-                 (list 'x index shape nil (nth index (plist-get shape :x))))))
-            ((or 'top 'bottom)
-             (let* ((value (if (eq edge 'bottom) r-bottom r-top))
-                    (column (cfwm--tile-column-at shape r-left))
-                    (positions (and column (nth column (plist-get shape :y))))
-                    (index (and positions
-                                (cfwm--tile-nearest positions value tolerance))))
-               (when index
-                 (list 'y index shape column (nth index positions)))))))))))
+(defun cfwm--window-floating-p (controller window)
+  "Return non-nil when WINDOW floats freely rather than joining the tiled tree."
+  (or (eq (cfwm--controller-layout controller) 'floating)
+      (and window
+           (or (cfwm--window-floating window)
+               (cfwm--window-popup window)))))
 
 (defun cfwm--visible-windows (controller)
   "Return the windows of CONTROLLER that are visible in the active workspace."
@@ -1858,9 +1715,54 @@ area it fills, so it stays put."
               (cfwm--stable-windows controller)))
 
 (defun cfwm--layout-windows (controller)
-  "Return visible windows participating in `tile'/`tree' layout (excluding popups)."
-  (seq-filter (lambda (window) (not (cfwm--window-popup window)))
+  "Return visible windows participating in the `tiled' split tree."
+  (seq-filter (lambda (window)
+                (not (or (cfwm--window-floating window)
+                         (cfwm--window-popup window))))
               (cfwm--visible-windows controller)))
+
+(defun cfwm--floating-windows (controller)
+  "Return visible windows floating above the tiled layer in active workspace."
+  (seq-filter (lambda (window)
+                (or (cfwm--window-floating window)
+                    (cfwm--window-popup window)))
+              (cfwm--visible-windows controller)))
+
+(defun cfwm--sync-frame-z-group (controller window)
+  "Keep WINDOW's frame `z-group' and floating border in sync."
+  (let ((frame (and window (cfwm--window-frame window))))
+    (when (cfwm--live-frame-p frame)
+      (let* ((above (and (eq (cfwm--controller-layout controller) 'tiled)
+                         (or (cfwm--window-floating window)
+                             (cfwm--window-popup window))))
+             (palette (childframe-wm-palette (cfwm--controller-parent controller)))
+             (border (if above
+                         (let ((a (cfwm-theme--rgb (plist-get palette :accent)))
+                               (b (cfwm-theme--rgb (plist-get palette :line))))
+                           (if (and a b)
+                               (cfwm-theme--hex (cfwm-theme--mix a b 0.55))
+                             (plist-get palette :accent)))
+                       (plist-get palette :line))))
+        (set-frame-parameter frame 'z-group (when above 'above))
+        (ignore-errors
+          (set-face-background 'internal-border border frame)
+          (set-face-background 'child-frame-border border frame))))))
+
+(defun cfwm--raise-floating-layer (controller)
+  "Keep visible floating/popup panes above tiled panes without stealing focus."
+  (when (and (eq (cfwm--controller-presenter controller) 'frames)
+             (eq (cfwm--controller-layout controller) 'tiled))
+    (let* ((stack (cfwm--controller-stack controller))
+           (floats (sort (copy-sequence (cfwm--floating-windows controller))
+                         (lambda (a b)
+                           ;; raise back-to-front so newest floating stays highest
+                           (> (or (cl-position (cfwm--window-id a) stack) -1)
+                              (or (cl-position (cfwm--window-id b) stack) -1))))))
+      (dolist (win floats)
+        (cfwm--sync-frame-z-group controller win)
+        (let ((frame (cfwm--window-frame win)))
+          (when (and (cfwm--live-frame-p frame) (frame-visible-p frame))
+            (ignore-errors (raise-frame frame))))))))
 
 (defun cfwm--inset (cells area)
   "Return CELLS, which tile AREA, moved in so every seam and edge equals the gap.
@@ -1924,30 +1826,25 @@ that half gutter the moment it started."
 
 (defun cfwm--painted-position (controller id edge)
   "Return where EDGE of pane ID is drawn, in screen pixels.
-Tiled and tree panes stop short of the seam they share; a floating pane owns
-its own rectangle, so there the drawn edge is the stored one."
-  (if (memq (cfwm--controller-layout controller) '(tile tree))
-      (cfwm--painted-of-edge edge (cfwm--seam-position controller id edge))
-    (cfwm--boundary-position
-     (cfwm--window-rect (cfwm--window-record controller id)) edge)))
+Tiled panes stop short of the seam they share; a floating pane owns its own
+rectangle, so there the drawn edge is the stored one."
+  (let ((window (cfwm--window-record controller id)))
+    (if (and window (not (cfwm--window-floating-p controller window)))
+        (cfwm--painted-of-edge edge (cfwm--seam-position controller id edge))
+      (cfwm--boundary-position (cfwm--window-rect window) edge))))
 
-(defun cfwm--tile-rects (controller windows)
-  "Return (ID . RECT) for WINDOWS of CONTROLLER under its layout.
-The rectangles tile the area with no space between them: every pane paints
-`childframe-wm-tile-gap' of its own surface along its edges, so the gutter is
-drawn rather than left open."
-  (let* ((area (cfwm--tile-area controller))
-         ;; the shape is stored as it is used: the arrangement then knows which
-         ;; area it describes, and a later command can tell that the frame grew
-         ;; or a dock appeared under it instead of leaving the panes a few pixels
-         ;; where they were
-         (shape (cfwm--tile-shape controller (length windows)))
-         (cells (progn
-                  (setf (cfwm--controller-tile-weights controller) shape)
-                  (cfwm--inset (cfwm--cells-from-shape shape) area))))
-    (cl-loop for window in windows
-             for cell in cells
-             collect (cons (cfwm--window-id window) cell))))
+(defun cfwm--ensure-tree (controller &optional windows)
+  "Ensure CONTROLLER's tiled split tree matches WINDOWS and return it."
+  (let* ((windows (or windows (cfwm--layout-windows controller)))
+         (ids (mapcar #'cfwm--window-id windows)))
+    (setf (cfwm--controller-tree controller)
+          (if (and (cfwm--controller-tree-locked controller)
+                   (cfwm--controller-tree controller))
+              (cfwm-tree--adjust (cfwm--controller-tree controller) ids)
+            (cfwm-tree--build-preset childframe-wm-tile-style ids
+                                     childframe-wm-master-count
+                                     childframe-wm-master-size)))
+    (cfwm--controller-tree controller)))
 
 (defun cfwm--tree-rects (controller windows)
   "Return (ID . RECT) for WINDOWS of CONTROLLER under its split tree.
@@ -1956,14 +1853,7 @@ panes by drag-and-drop always moves the dragged pane into its new slot."
   (let* ((area (cfwm--tile-area controller))
          (left (nth 0 area))
          (top (nth 1 area))
-         (ids (mapcar #'cfwm--window-id windows))
-         (tree (progn
-                 (setf (cfwm--controller-tree controller)
-                       (if (and (cfwm--controller-tree-locked controller)
-                                (cfwm--controller-tree controller))
-                           (cfwm-tree--adjust (cfwm--controller-tree controller) ids)
-                         (cfwm-tree--build ids)))
-                 (cfwm--controller-tree controller)))
+         (tree (cfwm--ensure-tree controller windows))
          (raw (cfwm-tree--rects tree left top (nth 2 area) (nth 3 area)))
          (leaf-ids (mapcar #'car raw))
          (cells (cfwm--inset (mapcar #'cdr raw) area)))
@@ -1993,8 +1883,8 @@ panes needs it: a floating window is a window on a desktop, a tiled pane is part
 of a panel grid whose gaps must show one deliberate colour."
   (when (eq (cfwm--controller-presenter controller) 'frames)
     (let* ((parent (cfwm--controller-parent controller))
-           (area (and (memq (cfwm--controller-layout controller) '(tile tree))
-                      (cfwm--visible-windows controller)
+           (area (and (eq (cfwm--controller-layout controller) 'tiled)
+                      (cfwm--layout-windows controller)
                       (cfwm--usable-area controller)))
            (shared (cl-find-if
                     (lambda (other)
@@ -2017,10 +1907,11 @@ of a panel grid whose gaps must show one deliberate colour."
     (let* ((ratio (cfwm-tree--ratio node))
            (h (eq (cfwm-tree--axis node) 'h))
            (length (if h width height))
-           (share (max cfwm-tree--minimum
-                       (min (- length cfwm-tree--minimum)
+           (min-s (cfwm-tree--min-share length))
+           (share (max min-s
+                       (min (- length min-s)
                             (round (* length ratio)))))
-           (share (if (< (- length cfwm-tree--minimum) cfwm-tree--minimum)
+           (share (if (< (- length min-s) min-s)
                       (/ length 2)
                     share)))
       (if h
@@ -2056,10 +1947,12 @@ inspect, so every sample of the last drag is kept and shown here."
     (with-current-buffer (get-buffer-create "*childframe-wm drag report*")
       (let ((inhibit-read-only t))
         (erase-buffer)
-        (insert (format "layout: %s  style: %s  gap: %d\n"
+        (insert (format "layout: %s  preset: %s  gap: %d\n"
                         (cfwm-layout-label (cfwm--controller-layout controller))
                         childframe-wm-tile-style childframe-wm-tile-gap))
-        (insert (format "weights: %S\n" (cfwm--controller-tile-weights controller)))
+        (insert (format "tree: %S  locked: %S\n"
+                        (cfwm--controller-tree controller)
+                        (cfwm--controller-tree-locked controller)))
         (insert (format "panes: %S\n"
                         (mapcar (lambda (w)
                                   (cons (cfwm--window-title w) (cfwm--window-rect w)))
@@ -2101,37 +1994,12 @@ minimum size keeps the pointer from folding the rectangle over itself."
       (setq bottom (max (round y) (+ top cfwm--min-row))))
     (list left top (- right left) (- bottom top))))
 
-(defun cfwm--tile-resize-to (controller id sides position)
-  "Place the tile boundaries at SIDES of pane ID at POSITION.
-Each boundary is set to where the pointer is, so a drag lands exactly there and
-the panes either side trade the space; a dropped pointer sample costs nothing,
-because the next one states the position again."
-  (let* ((windows (cfwm--layout-windows controller))
-         (shape (cfwm--tile-shape controller (length windows)))
-         (before (copy-tree shape))
-         (x (car position))
-         (y (cdr position)))
-    (dolist (side sides)
-      (let ((seam (cfwm--tile-seam controller id side)))
-        (when seam
-          (cfwm--tile-set-boundary shape (nth 0 seam) (nth 1 seam)
-                                   (cfwm--seam-of-edge side
-                                                       (if (eq (nth 0 seam) 'x) x y))
-                                   (nth 3 seam)))))
-    ;; a sample that asks for the boundary it already has must not repaint: the
-    ;; window server is the expensive part of a drag, and a slow sample would
-    ;; otherwise queue another, and another
-    (unless (equal before shape)
-      (setf (cfwm--controller-tile-weights controller) shape)
-      (childframe-wm-retile controller))
-    (cfwm--window-rect (cfwm--window-record controller id))))
-
 (defun cfwm--tree-set-boundary (controller id edge coordinate)
   "Move the tree divider on EDGE of pane ID to seam COORDINATE.
 Walks the ancestor chain via `cfwm-tree--edge-split' so outer dividers of
 nested layouts (such as the centre seam of a 2x2 grid) move smoothly too.
 Returns the new ratio, or nil when EDGE is an outer boundary."
-  (let* ((tree (cfwm--controller-tree controller))
+  (let* ((tree (cfwm--ensure-tree controller))
          (split (cfwm-tree--edge-split tree id edge))
          (area (and split (cfwm--tile-area controller)))
          (bounds (and split
@@ -2143,7 +2011,10 @@ Returns the new ratio, or nil when EDGE is an outer boundary."
              (begin (if horizontal (nth 0 bounds) (nth 1 bounds)))
              (extent (if horizontal (nth 2 bounds) (nth 3 bounds))))
         (when (> extent 0)
-          (let ((ratio (max 0.12 (min 0.88 (/ (float (- coordinate begin)) extent)))))
+          (let* ((min-px (cfwm-tree--min-share extent))
+                 (min-r (min 0.45 (max 0.08 (/ (float min-px) extent))))
+                 (ratio (max min-r (min (- 1.0 min-r)
+                                        (/ (float (- coordinate begin)) extent)))))
             (unless (equal ratio (cfwm-tree--ratio split))
               (setf (cfwm--controller-tree controller)
                     (cfwm--tree-set-ratio tree split ratio)
@@ -2174,32 +2045,22 @@ or two for a corner.  Returns the pane's rect."
          (sides (if (listp sides) sides (list sides))))
     (unless window
       (signal 'childframe-wm-error (list "unknown window" id)))
-    (pcase (if (cfwm--window-popup window)
-               'floating
-             (cfwm--controller-layout controller))
-      ('floating
-       (let* ((old (cfwm--window-rect window))
-              (rect (cfwm--floating-resized-rect old sides
-                                                 (car position) (cdr position)))
-              (frame (cfwm--window-frame window)))
-         (unless (equal old rect)
-           (setf (cfwm--window-saved window) nil
-                 (cfwm--window-rect window) rect)
-           (when (framep frame)
-             (cfwm-present-move (cfwm--controller-presenter controller) frame rect)))
-         rect))
-      ('tile (cfwm--tile-resize-to controller id sides position))
-      (_ (cfwm--tree-resize-to controller id sides position)))))
-
-(defun cfwm--tile-seam-position (controller id edge)
-  "Return where the tile boundary at EDGE of pane ID really is, in pixels."
-  (or (nth 4 (cfwm--tile-seam controller id edge))
-      (cfwm--boundary-position (cfwm--window-rect (cfwm--window-record controller id))
-                               edge)))
+    (if (cfwm--window-floating-p controller window)
+        (let* ((old (cfwm--window-rect window))
+               (rect (cfwm--floating-resized-rect old sides
+                                                  (car position) (cdr position)))
+               (frame (cfwm--window-frame window)))
+          (unless (equal old rect)
+            (setf (cfwm--window-saved window) nil
+                  (cfwm--window-rect window) rect)
+            (when (framep frame)
+              (cfwm-present-move (cfwm--controller-presenter controller) frame rect)))
+          rect)
+      (cfwm--tree-resize-to controller id sides position))))
 
 (defun cfwm--tree-seam-position (controller id edge)
   "Return where the tree boundary at EDGE of pane ID really is, in pixels."
-  (let* ((tree (cfwm--controller-tree controller))
+  (let* ((tree (cfwm--ensure-tree controller))
          (split (cfwm-tree--edge-split tree id edge))
          (area (and split (cfwm--tile-area controller)))
          (bounds (and split
@@ -2214,24 +2075,20 @@ or two for a corner.  Returns the pane's rect."
 
 (defun cfwm--has-seam-p (controller id edge)
   "Return non-nil when EDGE of pane ID is a movable interior seam."
-  (pcase (cfwm--controller-layout controller)
-    ('floating t)
-    ('tile (and (cfwm--tile-seam controller id edge) t))
-    (_ (and (cfwm-tree--edge-split (cfwm--controller-tree controller) id edge) t))))
+  (let ((window (cfwm--window-record controller id)))
+    (if (cfwm--window-floating-p controller window)
+        t
+      (and (cfwm-tree--edge-split (cfwm--ensure-tree controller) id edge) t))))
 
 (defun cfwm--seam-position (controller id edge)
   "Return where the boundary at EDGE of pane ID really is, in screen pixels.
 The painted rectangle stops half a gutter short of the seam, so a keyboard step
 measured from the paint would lose that half gutter every time it is pressed."
-  (pcase (cfwm--controller-layout controller)
-    ('floating (cfwm--boundary-position (cfwm--window-rect
-                                         (cfwm--window-record controller id))
-                                        edge))
-    ('tile (cfwm--tile-seam-position controller id edge))
-    (_ (or (cfwm--tree-seam-position controller id edge)
-           (cfwm--boundary-position (cfwm--window-rect
-                                     (cfwm--window-record controller id))
-                                    edge)))))
+  (let ((window (cfwm--window-record controller id)))
+    (if (cfwm--window-floating-p controller window)
+        (cfwm--boundary-position (cfwm--window-rect window) edge)
+      (or (cfwm--tree-seam-position controller id edge)
+          (cfwm--boundary-position (cfwm--window-rect window) edge)))))
 
 (defun childframe-wm-resize-edge (controller id edge pixels)
   "Move the boundary at EDGE of pane ID by PIXELS.
@@ -2263,15 +2120,13 @@ hole in the arrangement that never heals."
 
 (defun childframe-wm-retile (controller)
   "Recompute the geometry of CONTROLLER's windows under its layout.
-Does nothing while the layout is `floating'.  Transient popup panes keep their
-floating geometry above the tiled arrangement.  Returns the number of windows
-it placed."
+Does nothing while the layout is `floating'.  Individually floated panes and
+transient popups keep their floating geometry above the tiled arrangement.
+Returns the number of tiled windows placed."
   (cfwm--present-mat controller)
-  (when (memq (cfwm--controller-layout controller) '(tile tree))
+  (when (eq (cfwm--controller-layout controller) 'tiled)
     (let* ((tiled (cfwm--layout-windows controller))
-           (rects (if (eq (cfwm--controller-layout controller) 'tree)
-                      (cfwm--tree-rects controller tiled)
-                    (cfwm--tile-rects controller tiled))))
+           (rects (cfwm--tree-rects controller tiled)))
       (dolist (cell rects)
         (let* ((id (car cell))
                (rect (cdr cell))
@@ -2289,15 +2144,13 @@ it placed."
                 (when (framep frame)
                   (cfwm-present-move (cfwm--controller-presenter controller)
                                      frame rect)))))))
+      (cfwm--raise-floating-layer controller)
       (length rects))))
 
-(defun cfwm--ensure-tree-layout (controller)
-  "Put CONTROLLER into the tree layout when it is not already.
-A split arrangement is what the tree layout is; leaving the controller in
-`floating' would accept the drop and then place nothing, because that layout has
-no tree to place from."
-  (unless (eq (cfwm--controller-layout controller) 'tree)
-    (setf (cfwm--controller-layout controller) 'tree)))
+(defun cfwm--ensure-tiled-layout (controller)
+  "Put CONTROLLER into `tiled' layout when it is not already."
+  (unless (eq (cfwm--controller-layout controller) 'tiled)
+    (setf (cfwm--controller-layout controller) 'tiled)))
 
 (defun cfwm--set-controller-tree (controller tree &optional locked)
   "Store TREE and LOCKED flag on CONTROLLER."
@@ -2307,18 +2160,24 @@ no tree to place from."
 (defun childframe-wm-tree-drop (controller dragged target side)
   "Release DRAGGED on TARGET's SIDE and lay the panes out again.
 Returns the new tree.  TARGET keeps the half the preview left uncovered."
-  (let* ((ids (mapcar #'cfwm--window-id (cfwm--layout-windows controller)))
-         (tree (or (cfwm--controller-tree controller) (cfwm-tree--build ids)))
+  (let* ((dragged-rec (cfwm--window-record controller dragged))
+         (tree (cfwm--ensure-tree controller))
          (placed (cfwm-tree--split-at tree target dragged side))
          (axis (if (memq side '(left right)) 'h 'v))
          (placed (when placed (cfwm-tree--balance-axis placed axis))))
     (when placed
-      ;; Push undo BEFORE switching layout so `C-c w u' can restore `tile'.
       (cfwm--push-undo controller)
-      (cfwm--ensure-tree-layout controller)
+      (cfwm--ensure-tiled-layout controller)
+      (when (and dragged-rec
+                 (or (cfwm--window-floating dragged-rec)
+                     (cfwm--window-popup dragged-rec)))
+        (setf (cfwm--window-floating dragged-rec) nil
+              (cfwm--window-popup dragged-rec) nil)
+        (cfwm--sync-frame-z-group controller dragged-rec))
       (setf (cfwm--controller-tree controller) placed
             (cfwm--controller-tree-locked controller) t)
-      (childframe-wm-retile controller))
+      (childframe-wm-retile controller)
+      (cfwm--refresh-dock))
     (cfwm--controller-tree controller)))
 
 (defvar cfwm-undo-limit 20
@@ -2332,8 +2191,7 @@ Returns the new tree.  TARGET keeps the half the preview left uncovered."
 
 (defun cfwm--push-undo (controller)
   "Remember CONTROLLER's layout, workspaces, panes and tabs before they change.
-Snapshots are stored per controller and work in every layout (`tile', `tree'
-and `floating')."
+Snapshots are stored per controller and work in both `tiled' and `floating'."
   (unless cfwm--suppress-undo
     (let* ((snapshot
             (list :layout (cfwm--controller-layout controller)
@@ -2345,11 +2203,8 @@ and `floating')."
                   :focused (cfwm--focused controller)
                   :tree (copy-tree (cfwm--controller-tree controller))
                   :tree-locked (cfwm--controller-tree-locked controller)
-                  :tile-weights (copy-tree (cfwm--controller-tile-weights controller))
                   :workspace-trees (cfwm--copy-hash-table
                                     (cfwm--controller-workspace-trees controller))
-                  :workspace-weights (cfwm--copy-hash-table
-                                      (cfwm--controller-workspace-weights controller))
                   :workspace-solo (cfwm--copy-hash-table
                                    (cfwm--controller-workspace-solo controller))
                   :ids (mapcar #'cfwm--window-id (cfwm--stable-windows controller))
@@ -2368,6 +2223,7 @@ and `floating')."
                                   :keys (cfwm--window-keys window)
                                   :fit (cfwm--window-fit window)
                                   :popup (cfwm--window-popup window)
+                                  :floating (cfwm--window-floating window)
                                   :active-tab (cfwm--window-active-tab window)
                                   :tabs (mapcar #'copy-cfwm--tab
                                                 (cfwm--window-tabs window))))
@@ -2416,6 +2272,7 @@ CONTROLLER defaults to the one whose pane holds the keyboard."
                       (cfwm--window-saved window) (copy-sequence (plist-get entry :saved))
                       (cfwm--window-order window) (plist-get entry :order)
                       (cfwm--window-popup window) (plist-get entry :popup)
+                      (cfwm--window-floating window) (plist-get entry :floating)
                       (cfwm--window-state window) want-state)
                 (when live-tabs
                   (let* ((wanted-tab (plist-get entry :active-tab))
@@ -2441,6 +2298,7 @@ CONTROLLER defaults to the one whose pane holds the keyboard."
                        :keys (plist-get entry :keys)
                        :fit (plist-get entry :fit)
                        :popup (plist-get entry :popup)
+                       :floating (plist-get entry :floating)
                        :close (plist-get entry :close)
                        :dismiss (plist-get entry :dismiss)
                        :dedicated (plist-get entry :dedicated)
@@ -2477,14 +2335,10 @@ CONTROLLER defaults to the one whose pane holds the keyboard."
               (cfwm--controller-active controller) (plist-get snapshot :active)
               (cfwm--controller-workspace-trees controller)
               (cfwm--copy-hash-table (plist-get snapshot :workspace-trees))
-              (cfwm--controller-workspace-weights controller)
-              (cfwm--copy-hash-table (plist-get snapshot :workspace-weights))
               (cfwm--controller-workspace-solo controller)
               (if (hash-table-p (plist-get snapshot :workspace-solo))
                   (cfwm--copy-hash-table (plist-get snapshot :workspace-solo))
-                (make-hash-table :test #'eq))
-              (cfwm--controller-tile-weights controller)
-              (copy-tree (plist-get snapshot :tile-weights)))
+                (make-hash-table :test #'eq)))
         (let* ((ids (mapcar #'cfwm--window-id (cfwm--layout-windows controller)))
                (kept (cfwm-tree--keep (plist-get snapshot :tree) ids)))
           (setf (cfwm--controller-tree controller) kept
@@ -2492,9 +2346,9 @@ CONTROLLER defaults to the one whose pane holds the keyboard."
                 (and kept (plist-get snapshot :tree-locked))))
         (cfwm--sync-workspace-visibility controller)
         (dolist (window (cfwm--controller-window-list controller))
+          (cfwm--sync-frame-z-group controller window)
           (ignore-errors (cfwm--tab-show window controller))
-          (when (and (or (eq (cfwm--controller-layout controller) 'floating)
-                         (cfwm--window-popup window))
+          (when (and (cfwm--window-floating-p controller window)
                      (cfwm--window-frame window))
             (cfwm-present-move presenter (cfwm--window-frame window)
                                (cfwm--window-rect window))))
@@ -2524,11 +2378,13 @@ split makes a second pane and hands its geometry to the layout."
     (unless record
       (signal 'childframe-wm-error (list "unknown window" id)))
     (cfwm--push-undo controller)
-    (let* ((old-ids (mapcar #'cfwm--window-id (cfwm--layout-windows controller)))
-           (base-tree (or (cfwm--controller-tree controller)
-                          (cfwm-tree--build old-ids)))
+    (when (or (cfwm--window-floating record) (cfwm--window-popup record))
+      (setf (cfwm--window-floating record) nil
+            (cfwm--window-popup record) nil)
+      (cfwm--sync-frame-z-group controller record))
+    (let* ((base-tree (cfwm--ensure-tree controller))
            (buf (cfwm--window-buffer record)))
-      (cfwm--ensure-tree-layout controller)
+      (cfwm--ensure-tiled-layout controller)
       (let* ((new-id (childframe-wm-open controller
                                          :title (cfwm--window-title record)
                                          :buffer buf
@@ -2667,22 +2523,18 @@ on the frame behind them, so the frame looks as it did before any pane was
 opened.  Pressing it again restores exactly those panes and their split tree.
 Nothing is closed, so a trip home cannot lose work."
   (interactive)
-  (let ((frame (selected-frame))
-        (cfwm--suppress-undo t))
-    (if (and (consp cfwm-home-state)
-             (cfwm--live-frame-p (nth 0 cfwm-home-state))
-             (eq (cfwm--controller-active (nth 1 cfwm-home-state))
-                 (nth 7 cfwm-home-state))
+  (let* ((frame (selected-frame))
+         (controller (cfwm--active-controller))
+         (cfwm--suppress-undo t))
+    (if (and (cfwm--home-active-p controller)
              (or (eq frame (nth 0 cfwm-home-state))
-                 (eq frame (cfwm--top-frame (nth 0 cfwm-home-state)))))
+                 (eq (cfwm--top-frame frame) (nth 0 cfwm-home-state))))
         (let* ((main (nth 0 cfwm-home-state))
-               (controller (nth 1 cfwm-home-state))
                (ids (nth 2 cfwm-home-state))
                (saved-tree (nth 3 cfwm-home-state))
                (saved-locked (nth 4 cfwm-home-state))
-               (saved-weights (nth 5 cfwm-home-state))
-               (prev-focused (nth 6 cfwm-home-state))
-               (saved-ws (nth 7 cfwm-home-state))
+               (prev-focused (nth 5 cfwm-home-state))
+               (saved-ws (nth 6 cfwm-home-state))
                (presenter (cfwm--controller-presenter controller))
                (live-id nil))
           (setq cfwm-home-state nil)
@@ -2699,8 +2551,6 @@ Nothing is closed, so a trip home cannot lose work."
               (when kept
                 (setf (cfwm--controller-tree controller) kept
                       (cfwm--controller-tree-locked controller) saved-locked))))
-          (when saved-weights
-            (setf (cfwm--controller-tile-weights controller) saved-weights))
           (childframe-wm-retile controller)
           (let ((focus-id (if (and prev-focused
                                    (let ((w (cfwm--window-record controller prev-focused)))
@@ -2713,68 +2563,168 @@ Nothing is closed, so a trip home cannot lose work."
                 (select-frame-set-input-focus main))))
           (cfwm--refresh-dock)
           ids)
-      (let* ((controller (cfwm--active-controller))
-             (main (cfwm--top-frame frame))
+      (let* ((main (cfwm--top-frame frame))
              (presenter (cfwm--controller-presenter controller))
              (active-ws (cfwm--controller-active controller))
              (focused (cfwm--current-pane controller))
              (saved-tree (copy-tree (cfwm--controller-tree controller)))
              (saved-locked (cfwm--controller-tree-locked controller))
-             (saved-weights (copy-tree (cfwm--controller-tile-weights controller)))
              (ids (mapcar #'cfwm--window-id (cfwm--visible-windows controller))))
         (setq cfwm-home-state nil)
-        (when ids
-          (dolist (id ids)
-            (let ((window (cfwm--window-record controller id)))
-              (when window
-                (setf (cfwm--window-state window) 'minimized)
-                (when (cfwm--window-frame window)
-                  (cfwm-present-hide presenter (cfwm--window-frame window))))))
-          (setq cfwm-home-state
-                (list main controller ids saved-tree saved-locked saved-weights
-                      focused active-ws))
-          (cfwm--present-mat controller)
-          (cfwm--refresh-dock))
+        (if ids
+            (progn
+              (dolist (id ids)
+                (let ((window (cfwm--window-record controller id)))
+                  (when window
+                    (setf (cfwm--window-state window) 'minimized)
+                    (when (cfwm--window-frame window)
+                      (cfwm-present-hide presenter (cfwm--window-frame window))))))
+              (setq cfwm-home-state
+                    (list main controller ids saved-tree saved-locked
+                          focused active-ws))
+              (cfwm--present-mat controller)
+              (cfwm--refresh-dock))
+          (when (called-interactively-p 'any)
+            (message "当前工作区没有打开的窗格")))
         (when (cfwm--live-frame-p main)
           (select-frame-set-input-focus main))
         ids))))
 
 (defun childframe-wm-set-layout (controller layout)
-  "Switch CONTROLLER to LAYOUT: `floating', `tile' or `tree'.
-Returns LAYOUT.  Switching to `tile' or `tree' places windows immediately;
-switching to `tree' keeps any existing split tree (use `childframe-wm-balance'
-to reset ratios); switching to `floating' keeps the current rectangles."
-  (unless (memq layout '(floating tile tree))
+  "Switch CONTROLLER to LAYOUT: `tiled' or `floating'.
+Returns LAYOUT.  Switching to `tiled' places non-floating windows immediately
+while preserving any existing split tree; switching to `floating' keeps every
+window's current rectangle."
+  (unless (memq layout '(tiled floating))
     (signal 'childframe-wm-error (list "unknown layout" layout)))
   (let ((was (cfwm--controller-layout controller)))
     (unless (eq was layout)
       (cfwm--push-undo controller))
     (setf (cfwm--controller-layout controller) layout)
-    (unless (eq layout 'tile)
-      (setf (cfwm--controller-tile-weights controller) nil))
-    (when (and (eq layout 'tree) (eq was 'tree))
-      ;; explicitly asking for `tree' while already in `tree' resets to a clean
-      ;; balanced arrangement; cycling across layouts preserves the user's tree
-      (setf (cfwm--controller-tree controller) nil
-            (cfwm--controller-tree-locked controller) nil))
+    (dolist (window (cfwm--controller-window-list controller))
+      (cfwm--sync-frame-z-group controller window)
+      (when (cfwm--live-frame-p (cfwm--window-frame window))
+        (cfwm-surface--title-bar (cfwm--window-frame window))))
     (childframe-wm-retile controller)
     (cfwm--refresh-dock)
     layout))
 
+(defun cfwm--floating-default-rect (controller)
+  "Return a centred floating `(X Y W H)' rect inside CONTROLLER's usable area."
+  (let* ((area (cfwm--usable-area controller))
+         (ax (nth 0 area)) (ay (nth 1 area))
+         (aw (nth 2 area)) (ah (nth 3 area))
+         (w (min (max 360 (round (* aw 0.68))) (max 120 (- aw 32))))
+         (h (min (max 240 (round (* ah 0.66))) (max 100 (- ah 32))))
+         (x (+ ax (max 0 (/ (- aw w) 2))))
+         (y (+ ay (max 0 (/ (- ah h) 2)))))
+    (list x y w h)))
+
+(defun childframe-wm-set-floating (controller id floating)
+  "Set whether individual pane ID in CONTROLLER floats above tiled panes.
+FLOATING non-nil lifts pane ID out of the tiled split tree onto the floating
+layer; FLOATING nil docks pane ID back into the tiled tree.  Returns the new
+floating state."
+  (let ((window (cfwm--window-record controller id)))
+    (unless window
+      (signal 'childframe-wm-error (list "unknown window" id)))
+    (let ((want (and floating t))
+          (was (and (or (cfwm--window-floating window)
+                        (cfwm--window-popup window))
+                    t)))
+      (unless (eq want was)
+        (cfwm--push-undo controller)
+        (setf (cfwm--window-floating window) want)
+        (unless want
+          (setf (cfwm--window-popup window) nil
+                (cfwm--window-saved window) nil))
+        (if want
+            (let* ((tree (cfwm--controller-tree controller))
+                   (area (cfwm--usable-area controller))
+                   (cur (cfwm--window-rect window))
+                   (too-big (and cur area
+                                 (or (>= (nth 2 cur) (round (* (nth 2 area) 0.85)))
+                                     (>= (nth 3 cur) (round (* (nth 3 area) 0.85))))))
+                   (rect (if (or (null cur) too-big)
+                             (cfwm--floating-default-rect controller)
+                           (copy-sequence cur))))
+              (when tree
+                (setf (cfwm--controller-tree controller)
+                      (cfwm-tree--without tree id)))
+              (setf (cfwm--window-saved window) nil
+                    (cfwm--window-rect window) rect)
+              (cfwm--sync-frame-z-group controller window)
+              (when (cfwm--window-frame window)
+                (cfwm-present-move (cfwm--controller-presenter controller)
+                                   (cfwm--window-frame window) rect))
+              (childframe-wm-retile controller)
+              (childframe-wm-focus controller id))
+          (cfwm--sync-frame-z-group controller window)
+          (childframe-wm-retile controller)
+          (childframe-wm-focus controller id))
+        (when (cfwm--live-frame-p (cfwm--window-frame window))
+          (cfwm-surface--title-bar (cfwm--window-frame window)))
+        (cfwm--refresh-dock))
+      want)))
+
+;;;###autoload
+(defun childframe-wm-toggle-float (&optional controller id)
+  "Float the focused pane above tiled panes, or dock it back into tiling.
+CONTROLLER defaults to the active controller; ID defaults to the focused pane."
+  (interactive)
+  (let* ((controller (or controller (cfwm--active-controller)))
+         (id (or id (cfwm--current-pane controller)))
+         (window (and id (cfwm--window-record controller id))))
+    (unless window
+      (user-error "没有可切换浮动的窗格"))
+    (let* ((now-floating (not (or (cfwm--window-floating window)
+                                  (cfwm--window-popup window))))
+           (result (childframe-wm-set-floating controller id now-floating)))
+      (when (called-interactively-p 'any)
+        (message (if result "窗格已浮起" "窗格已沉回平铺")))
+      result)))
+
+;;;###autoload
+(defun childframe-wm-arrange (style &optional controller)
+  "Rearrange CONTROLLER's tiled panes into preset STYLE.
+STYLE is `master', `grid' or `columns'.  Switches to `tiled' layout if
+currently `floating', updates `childframe-wm-tile-style', and unlocks automatic
+preset layout until manually split or dragged again.  Returns STYLE."
+  (interactive
+   (list (intern (completing-read "重排预设: " '("master" "grid" "columns") nil t))))
+  (unless (memq style '(master grid columns))
+    (signal 'childframe-wm-error (list "unknown arrange preset" style)))
+  (let ((controller (or controller (cfwm--active-controller))))
+    (cfwm--push-undo controller)
+    (setq childframe-wm-tile-style style)
+    (setf (cfwm--controller-layout controller) 'tiled
+          (cfwm--controller-tree controller) nil
+          (cfwm--controller-tree-locked controller) nil)
+    (dolist (window (cfwm--controller-window-list controller))
+      (cfwm--sync-frame-z-group controller window)
+      (when (cfwm--live-frame-p (cfwm--window-frame window))
+        (cfwm-surface--title-bar (cfwm--window-frame window))))
+    (childframe-wm-retile controller)
+    (cfwm--refresh-dock)
+    (when (called-interactively-p 'any)
+      (message "已按%s重排"
+               (pcase style
+                 ('master "主副栏")
+                 ('grid "网格")
+                 ('columns "多列"))))
+    style))
+
 (defun childframe-wm-balance (&optional controller)
-  "Rebalance CONTROLLER's split tree ratios or reset tiled seam weights.
+  "Rebalance CONTROLLER's split tree ratios to equal shares.
 CONTROLLER defaults to the active controller."
   (interactive)
   (let* ((controller (or controller (cfwm--active-controller)))
          (layout (cfwm--controller-layout controller)))
     (cfwm--push-undo controller)
-    (pcase layout
-      ('tree
-       (let ((tree (cfwm--controller-tree controller)))
-         (when tree
-           (setf (cfwm--controller-tree controller) (cfwm-tree--balance tree)))))
-      ('tile
-       (setf (cfwm--controller-tile-weights controller) nil)))
+    (when (eq layout 'tiled)
+      (let ((tree (cfwm--ensure-tree controller)))
+        (when tree
+          (setf (cfwm--controller-tree controller) (cfwm-tree--balance tree)))))
     (childframe-wm-retile controller)
     (when (called-interactively-p 'any)
       (message "窗格比例已均衡"))
@@ -2841,14 +2791,13 @@ identity test would add a second copy of the same name."
         (seq-remove (lambda (entry) (equal entry cfwm--layout-mode-line-entry))
                     global-mode-string)))
 
-(defconst cfwm-layout-cycle '(tree tile floating)
-  "The layouts a user can switch between, in the order the key walks them.")
+(defconst cfwm-layout-cycle '(tiled floating)
+  "The two top-level layouts a user switches between: `tiled' and `floating'.")
 
 (defcustom childframe-wm-layout-labels
-  '((tree . "分割")
-    (tile . "平铺")
+  '((tiled . "平铺")
     (floating . "浮动"))
-  "Alist mapping layout symbols (`tree', `tile', `floating') to display labels."
+  "Alist mapping layout symbols (`tiled', `floating') to display labels."
   :type '(alist :key-type symbol :value-type string)
   :group 'childframe-wm)
 
@@ -2858,27 +2807,25 @@ identity test would add a second copy of the same name."
       (format "%s" layout)))
 
 (defun childframe-wm-layout-cycle ()
-  "Switch the active controller to the next layout and say which one it is.
-Dropping a pane and splitting one both mean an arrangement, so the tree layout
-is what those commands switch to; this command is how a user chooses otherwise."
+  "Toggle the active controller between `tiled' and `floating' layouts."
   (interactive)
   (let* ((controller (cfwm--active-controller))
          (current (cfwm--controller-layout controller))
          (index (or (cl-position current cfwm-layout-cycle) 0))
          (next (nth (mod (1+ index) (length cfwm-layout-cycle)) cfwm-layout-cycle)))
     (childframe-wm-set-layout controller next)
-    (message "Layout: %s" (cfwm-layout-label next))
+    (message "布局：%s" (cfwm-layout-label next))
     next))
 
 (defun childframe-wm-toggle-layout ()
-  "Switch the active controller to its next layout."
+  "Toggle the active controller between `tiled' and `floating'."
   (interactive)
   (childframe-wm-layout-cycle))
 
 (defun childframe-wm-swap-master (controller id)
-  "Make window ID the first one the `master' style places.
-Tiling order is the order the windows were opened, so this is how a window is
-brought forward without dragging it.  Returns ID."
+  "Bring window ID to the primary (master/first) slot of the tiled arrangement.
+In an unlocked preset this promotes ID's order; in a custom locked tree this
+swaps ID with the tree's first leaf in place.  Returns ID."
   (let ((window (cfwm--window-record controller id)))
     (unless window
       (signal 'childframe-wm-error (list "unknown window" id)))
@@ -2886,6 +2833,14 @@ brought forward without dragging it.  Returns ID."
     (let ((first (cl-loop for other in (cfwm--controller-window-list controller)
                           minimize (cfwm--window-order other))))
       (setf (cfwm--window-order window) (1- first)))
+    (when (and (cfwm--controller-tree-locked controller)
+               (cfwm--controller-tree controller)
+               (not (cfwm--window-floating-p controller window)))
+      (let* ((tree (cfwm--controller-tree controller))
+             (head (car (cfwm-tree--leaves tree))))
+        (when (and head (not (eq head id)) (cfwm-tree--contains-p tree id))
+          (setf (cfwm--controller-tree controller)
+                (cfwm-tree--swap tree id head)))))
     (childframe-wm-retile controller)
     (cfwm--refresh-dock)
     id))
@@ -2898,22 +2853,11 @@ brought forward without dragging it.  Returns ID."
     (and id (childframe-wm-swap-master controller id))))
 
 (defun childframe-wm-set-tile-style (style)
-  "Set `childframe-wm-tile-style' to STYLE and retile the active controller.
-Switches to `tile' layout when called from another layout so the style takes
-effect immediately."
+  "Rearrange the active controller into preset STYLE (`master', `grid', `columns').
+Delegates to `childframe-wm-arrange'."
   (interactive
-   (list (intern (completing-read "Tile style: " '("master" "grid" "columns") nil t))))
-  (let ((controller (cfwm--active-controller)))
-    (cfwm--push-undo controller)
-    (setq childframe-wm-tile-style style)
-    (setf (cfwm--controller-tile-weights controller) nil)
-    (unless (eq (cfwm--controller-layout controller) 'tile)
-      (setf (cfwm--controller-layout controller) 'tile))
-    (childframe-wm-retile controller)
-    (cfwm--refresh-dock)
-    (when (called-interactively-p 'any)
-      (message "平铺样式：%s" style))
-    style))
+   (list (intern (completing-read "重排预设: " '("master" "grid" "columns") nil t))))
+  (childframe-wm-arrange style))
 
 (defun cfwm--current-pane (controller)
   "Return the pane holding the keyboard, or the newest visible one.
@@ -2968,7 +2912,10 @@ A window is visible when it is not minimized and sits in the active workspace."
         (childframe-wm-retile controller))
       (let ((frame (cfwm--window-frame window)))
         (when frame
-          (cfwm-present-raise (cfwm--controller-presenter controller) frame)))
+          (cfwm--sync-frame-z-group controller window)
+          (cfwm-present-raise (cfwm--controller-presenter controller) frame)
+          (unless (cfwm--window-floating-p controller window)
+            (cfwm--raise-floating-layer controller))))
       (cfwm--announce-focus controller)
       (cfwm--refresh-dock)
       id)))
@@ -3066,46 +3013,43 @@ of falling back to another window and creating duplicate leaves."
          (parked-ids (and (consp cfwm-home-state)
                           (eq (nth 1 cfwm-home-state) controller)
                           (nth 2 cfwm-home-state)))
-         (focused-id (or (and parked-ids (nth 6 cfwm-home-state))
+         (focused-id (or (and parked-ids (nth 5 cfwm-home-state))
                          (cfwm--focused controller)))
          (ws-trees
           (delq nil
                 (mapcar (lambda (ws)
-                          (let ((tr (if (eq ws active)
-                                        (or (and parked-ids (nth 3 cfwm-home-state))
-                                            (cfwm--controller-tree controller))
-                                      (car-safe (gethash ws (cfwm--controller-workspace-trees controller))))))
+                          (let* ((pair (if (eq ws active)
+                                           (cons (or (and parked-ids (nth 3 cfwm-home-state))
+                                                     (cfwm--controller-tree controller))
+                                                 (if parked-ids
+                                                     (nth 4 cfwm-home-state)
+                                                   (cfwm--controller-tree-locked controller)))
+                                         (gethash ws (cfwm--controller-workspace-trees controller))))
+                                 (tr (car-safe pair)))
                             (when tr
                               (cons ws (cfwm--tree-to-index tr stable-ids)))))
-                        (cfwm--controller-workspaces controller))))
-         (ws-weights
-          (delq nil
-                (mapcar (lambda (ws)
-                          (let ((wt (if (eq ws active)
-                                        (or (and parked-ids (nth 5 cfwm-home-state))
-                                            (cfwm--controller-tile-weights controller))
-                                      (gethash ws (cfwm--controller-workspace-weights controller)))))
-                            (when wt
-                              (cons ws (copy-tree wt)))))
                         (cfwm--controller-workspaces controller)))))
     (list :version 2
           :active active
           :workspaces (copy-sequence (cfwm--controller-workspaces controller))
           :layout (cfwm--controller-layout controller)
           :tile-style childframe-wm-tile-style
+          :tree-locked (if parked-ids
+                           (nth 4 cfwm-home-state)
+                         (cfwm--controller-tree-locked controller))
           :focused (and focused-id (cl-position focused-id stable-ids))
           :order stable-ids
           :tree (let ((tree (or (and parked-ids (nth 3 cfwm-home-state))
                                 (cfwm--controller-tree controller))))
                   (and tree (cfwm--tree-to-index tree stable-ids)))
           :workspace-trees ws-trees
-          :workspace-weights ws-weights
           :windows (mapcar
                     (lambda (window)
                       (cfwm--save-tab-view window)
                       (list :title (cfwm--window-title window)
                             :workspace (cfwm--window-workspace window)
                             :rect (copy-sequence (cfwm--window-rect window))
+                            :floating (and (cfwm--window-floating window) t)
                             :minimized (and (eq (cfwm--window-state window) 'minimized)
                                             (not (memq (cfwm--window-id window) parked-ids)))
                             :active-tab (cfwm--window-active-tab window)
@@ -3155,7 +3099,11 @@ there instead of adding a second copy.  Returns the number of windows reopened."
       (insert-file-contents file)
       (goto-char (point-min))
       (let* ((saved (read (current-buffer)))
-             (saved-layout (plist-get saved :layout))
+             (raw-layout (plist-get saved :layout))
+             (saved-layout (pcase raw-layout
+                             ((or 'tiled 'tile 'tree) 'tiled)
+                             ('floating 'floating)
+                             (_ nil)))
              (saved-style (plist-get saved :tile-style))
              (saved-active (plist-get saved :active))
              (saved-focused (plist-get saved :focused))
@@ -3168,11 +3116,9 @@ there instead of adding a second copy.  Returns the number of windows reopened."
         (dolist (pane (cfwm--controller-window-list controller))
           (childframe-wm-close controller (cfwm--window-id pane)))
         (clrhash (cfwm--controller-workspace-trees controller))
-        (clrhash (cfwm--controller-workspace-weights controller))
         (clrhash (cfwm--controller-workspace-solo controller))
         (setf (cfwm--controller-tree controller) nil
-              (cfwm--controller-tree-locked controller) nil
-              (cfwm--controller-tile-weights controller) nil)
+              (cfwm--controller-tree-locked controller) nil)
         ;; Rebuild workspaces cleanly from the saved session.
         (let ((spaces nil))
           (dolist (ws (append saved-spaces
@@ -3186,7 +3132,7 @@ there instead of adding a second copy.  Returns the number of windows reopened."
         (when (memq saved-style '(master grid columns))
           (setq childframe-wm-tile-style saved-style))
         ;; temporarily float while reopening so saved rectangles stay intact
-        (when (memq saved-layout '(floating tile tree))
+        (when saved-layout
           (setf (cfwm--controller-layout controller) 'floating))
         (dolist (entry (plist-get saved :windows))
           (let* ((tabs (or (plist-get entry :tabs) (list entry)))
@@ -3207,6 +3153,7 @@ there instead of adding a second copy.  Returns the number of windows reopened."
                                          :buffer buffer
                                          :title (plist-get tab :title)
                                          :workspace (plist-get entry :workspace)
+                                         :floating (plist-get entry :floating)
                                          :intent (cons 'rect (plist-get entry :rect)))))
                                 (setq opened id)
                                 (cfwm--window-active (cfwm--window-record controller id)))
@@ -3233,10 +3180,9 @@ there instead of adding a second copy.  Returns the number of windows reopened."
               (when (plist-get entry :minimized)
                 (childframe-wm-minimize controller opened))
               (setq count (1+ count)))))
-        ;; translate saved trees and weights to fresh ids without index drift
+        ;; translate saved trees to fresh ids without index drift
         (let* ((fresh (nreverse created))
                (ws-trees (plist-get saved :workspace-trees))
-               (ws-weights (plist-get saved :workspace-weights))
                (fallback-tree (let ((saved-tree (plist-get saved :tree)))
                                 (and saved-tree fresh
                                      (cfwm--tree-from-index saved-tree fresh)))))
@@ -3247,24 +3193,21 @@ there instead of adding a second copy.  Returns the number of windows reopened."
                   (puthash (car pair)
                            (cons translated t)
                            (cfwm--controller-workspace-trees controller))))))
-          (dolist (pair ws-weights)
-            (when (and (symbolp (car pair)) (cdr pair))
-              (puthash (car pair) (copy-tree (cdr pair))
-                       (cfwm--controller-workspace-weights controller))))
           (when (and saved-active (memq saved-active (cfwm--controller-workspaces controller)))
             (childframe-wm-switch-workspace controller saved-active))
           (let ((active-tree (or (car-safe (gethash (cfwm--controller-active controller)
                                                     (cfwm--controller-workspace-trees controller)))
-                                 fallback-tree))
-                (active-wt (gethash (cfwm--controller-active controller)
-                                    (cfwm--controller-workspace-weights controller))))
-            (when (memq saved-layout '(floating tile tree))
+                                 fallback-tree)))
+            (when saved-layout
               (setf (cfwm--controller-layout controller) saved-layout))
-            (when (and active-tree (eq (cfwm--controller-layout controller) 'tree))
+            (when (and active-tree (eq (cfwm--controller-layout controller) 'tiled))
               (setf (cfwm--controller-tree controller) active-tree
-                    (cfwm--controller-tree-locked controller) t))
-            (when (and active-wt (eq (cfwm--controller-layout controller) 'tile))
-              (setf (cfwm--controller-tile-weights controller) active-wt))
+                    (cfwm--controller-tree-locked controller)
+                    (if (plist-member saved :tree-locked)
+                        (plist-get saved :tree-locked)
+                      t)))
+            (dolist (window (cfwm--controller-window-list controller))
+              (cfwm--sync-frame-z-group controller window))
             (childframe-wm-retile controller))
           (let ((focus-id (and (integerp saved-focused)
                                (>= saved-focused 0)
@@ -3345,7 +3288,7 @@ while the pane they belonged to is gone."
 
 (declare-function cfwm-dock-tabs "childframe-wm-dock" ())
 (declare-function cfwm-dock-labels "childframe-wm-dock" ())
-(declare-function childframe-wm-dock-enabled-p "childframe-wm-dock" ())
+(declare-function cfwm-dock-enabled-p "childframe-wm-dock" ())
 (declare-function childframe-wm-dock-enable "childframe-wm-dock" ())
 (declare-function childframe-wm-dock-disable "childframe-wm-dock" ())
 (defvar childframe-wm-dock-mode-map)
@@ -3511,71 +3454,39 @@ restores the most recently minimized one."
 
 (defun childframe-wm-toggle-maximize-focused ()
   "Give the focused pane the whole area, or give the other panes back.
-In `floating' layout this maximizes and restores the focused pane's own rect.
-In `tile' and `tree' layouts it hides the other currently visible panes and
-remembers both those ids and the split tree/weights per workspace so pressing
-it again restores the exact layout without unminimizing unrelated minimized
-panes."
+For a floating pane (or in `floating' layout) this maximizes and restores that
+pane's own rect.  For a tiled pane it hides the other currently visible tiled
+panes and remembers those ids and the split tree per workspace so pressing it
+again restores the exact layout without unminimizing unrelated minimized panes."
   (interactive)
   (let* ((controller (cfwm--active-controller))
-         (id (cfwm--current-pane controller)))
-    (unless id
+         (id (cfwm--current-pane controller))
+         (window (and id (cfwm--window-record controller id))))
+    (unless window
       (user-error "No pane is focused"))
-    (if (eq (cfwm--controller-layout controller) 'floating)
+    (if (cfwm--window-floating-p controller window)
         (childframe-wm-toggle-maximize controller id)
       (let* ((workspace (cfwm--controller-active controller))
              (presenter (cfwm--controller-presenter controller))
              (visible (cfwm--layout-windows controller))
-             (solos (cfwm--controller-workspace-solo controller))
-             (saved (gethash workspace solos))
-             (saved-ids (and (consp saved) (nth 0 saved)))
-             (saved-tree (and (consp saved) (nth 1 saved)))
-             (saved-locked (and (consp saved) (nth 2 saved)))
-             (saved-weights (and (consp saved) (nth 3 saved)))
-             (restore-ids (cl-remove-if-not
-                           (lambda (wid)
-                             (let ((w (cfwm--window-record controller wid)))
-                               (and w
-                                    (eq (cfwm--window-workspace w) workspace)
-                                    (eq (cfwm--window-state w) 'minimized))))
-                           saved-ids)))
+             (solos (cfwm--controller-workspace-solo controller)))
         (cond
-         ((and (= 1 (length visible)) restore-ids)
-          (let ((cfwm--suppress-undo t))
-            (remhash workspace solos)
-            (dolist (wid restore-ids)
-              (let ((w (cfwm--window-record controller wid)))
-                (when w
-                  (setf (cfwm--window-state w) 'normal)
-                  (when (cfwm--window-frame w)
-                    (cfwm-present-show presenter (cfwm--window-frame w))))))
-            (when saved-tree
-              (let* ((vis-ids (mapcar #'cfwm--window-id (cfwm--layout-windows controller)))
-                     (kept (cfwm-tree--keep saved-tree vis-ids)))
-                (when kept
-                  (setf (cfwm--controller-tree controller) kept
-                        (cfwm--controller-tree-locked controller) saved-locked))))
-            (when saved-weights
-              (setf (cfwm--controller-tile-weights controller) saved-weights))
-            (childframe-wm-retile controller)
-            (childframe-wm-focus controller id)
-            (cfwm--refresh-dock))
+         ((and (= 1 (length visible)) (cfwm--exit-solo controller id))
           (message "窗格已恢复"))
          ((cdr visible)
           (cfwm--push-undo controller)
           (let ((cfwm--suppress-undo t)
                 (saved-t (copy-tree (cfwm--controller-tree controller)))
                 (saved-l (cfwm--controller-tree-locked controller))
-                (saved-w (copy-tree (cfwm--controller-tile-weights controller)))
                 (hidden nil))
-            (dolist (window visible)
-              (let ((wid (cfwm--window-id window)))
+            (dolist (win visible)
+              (let ((wid (cfwm--window-id win)))
                 (unless (eq wid id)
                   (push wid hidden)
-                  (setf (cfwm--window-state window) 'minimized)
-                  (when (cfwm--window-frame window)
-                    (cfwm-present-hide presenter (cfwm--window-frame window))))))
-            (puthash workspace (list (nreverse hidden) saved-t saved-l saved-w) solos)
+                  (setf (cfwm--window-state win) 'minimized)
+                  (when (cfwm--window-frame win)
+                    (cfwm-present-hide presenter (cfwm--window-frame win))))))
+            (puthash workspace (list (nreverse hidden) saved-t saved-l) solos)
             (childframe-wm-retile controller)
             (childframe-wm-focus controller id)
             (cfwm--refresh-dock))
@@ -3591,14 +3502,15 @@ panes."
 
 (defun childframe-wm-resize-focused (dw dh)
   "Change the focused pane's size by DW and DH pixels.
-In `floating' layout only this pane changes.  In `tile' and `tree' layouts the
-command picks the pane's movable interior seam on each axis (`right' else
-`left'; `bottom' else `top') and moves it by the signed delta so opposing arrow
-keys always step cleanly back and forth."
+For a floating pane only this pane changes.  For a tiled pane the command picks
+the pane's movable interior seam on each axis (`right' else `left'; `bottom'
+else `top') and moves it by the signed delta so opposing arrow keys always step
+cleanly back and forth."
   (let* ((controller (cfwm--active-controller))
-         (id (cfwm--current-pane controller)))
-    (when id
-      (if (eq (cfwm--controller-layout controller) 'floating)
+         (id (cfwm--current-pane controller))
+         (window (and id (cfwm--window-record controller id))))
+    (when window
+      (if (cfwm--window-floating-p controller window)
           (childframe-wm-resize controller id dw dh)
         (progn
           (unless (zerop dw)
@@ -3747,20 +3659,22 @@ Arrow keys stay active transiently afterwards so they can be pressed repeatedly.
                     new-id))))
              ((eq childframe-wm-display-buffer-action 'floating)
               (let* ((cfwm--suppress-undo t)
+                     (rect-spec (cfwm--popup-rect controller))
                      (id (childframe-wm-open controller
                                              :buffer buffer
                                              :title (buffer-name buffer)
                                              :close 'bury
-                                             :intent (cfwm--popup-rect controller)))
+                                             :floating t
+                                             :intent rect-spec))
                      (rec (cfwm--window-record controller id)))
                 (when rec
                   (setf (cfwm--window-popup rec) t)
-                  (let ((rect (cdr (cfwm--popup-rect controller))))
+                  (let ((rect (cdr rect-spec)))
                     (setf (cfwm--window-rect rec) rect)
+                    (cfwm--sync-frame-z-group controller rec)
                     (when (cfwm--live-frame-p (cfwm--window-frame rec))
                       (cfwm-present-move (cfwm--controller-presenter controller)
                                          (cfwm--window-frame rec) rect)))
-                  (childframe-wm-retile controller)
                   (childframe-wm-focus controller id))
                 id)))))
       (when pane-id
@@ -3802,6 +3716,8 @@ or bind individual `childframe-wm-*' commands directly."
   "w" #'childframe-wm-switch-workspace-interactively
   "M" #'childframe-wm-toggle-maximize-focused
   "L" #'childframe-wm-toggle-layout
+  "F" #'childframe-wm-toggle-float
+  "a" #'childframe-wm-arrange
   "y" #'childframe-wm-set-tile-style
   "=" #'childframe-wm-balance
   "g" #'childframe-wm-set-tile-gap
@@ -3845,8 +3761,7 @@ or bind individual `childframe-wm-*' commands directly."
   "Return CMD when `childframe-wm-home' parked panes for the selected frame."
   (when (and (consp cfwm-home-state)
              (eq (selected-frame) (nth 0 cfwm-home-state))
-             (eq (cfwm--controller-active (nth 1 cfwm-home-state))
-                 (nth 7 cfwm-home-state)))
+             (cfwm--home-active-p (nth 1 cfwm-home-state)))
     cmd))
 
 (defvar childframe-wm-mode-map
@@ -3890,6 +3805,11 @@ or bind individual `childframe-wm-*' commands directly."
   "Return the dock of the selected frame's tab bar as a string."
   (require 'childframe-wm-dock)
   (cfwm-dock-tabs))
+
+(defun childframe-wm-dock-enabled-p ()
+  "Return non-nil when the dock is installed in `tab-bar-format'."
+  (and (featurep 'childframe-wm-dock)
+       (cfwm-dock-enabled-p)))
 
 ;;;###autoload
 (define-minor-mode childframe-wm-dock-mode

@@ -80,7 +80,7 @@ cost no row of content.
     (childframe-wm-open cfwm-demo--controller
                         :title (car entry)
                         :buffer (cfwm-demo--buffer (car entry) (cdr entry))))
-  (childframe-wm-set-layout cfwm-demo--controller 'tree)
+  (childframe-wm-arrange 'grid cfwm-demo--controller)
   (message "Drag a title onto another pane to split it"))
 
 (provide 'cfwm-demo)

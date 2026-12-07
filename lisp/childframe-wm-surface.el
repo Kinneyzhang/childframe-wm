@@ -37,7 +37,7 @@
 (declare-function cfwm-input--restyle "childframe-wm-minibuffer" (&optional frame))
 (declare-function cfwm-input--cleanup "childframe-wm-minibuffer" ())
 (declare-function cfwm-dock--restyle "childframe-wm-dock" (&optional frame))
-(declare-function childframe-wm-dock-enabled-p "childframe-wm-dock" ())
+(declare-function childframe-wm-dock-enabled-p "childframe-wm" ())
 (declare-function childframe-wm-quit-popup-window "childframe-wm" ())
 
 (declare-function childframe-wm-split-below "childframe-wm" ())
@@ -59,10 +59,9 @@
 (declare-function cfwm--push-undo "childframe-wm" (controller))
 (declare-function childframe-wm-resize-to "childframe-wm" (controller id sides position))
 (declare-function childframe-wm-retile "childframe-wm" (controller))
-(declare-function cfwm--controller-tile-weights "childframe-wm" (controller))
+(declare-function cfwm--window-floating-p "childframe-wm" (controller window))
 (declare-function cfwm--controller-layout "childframe-wm" (controller))
 (declare-function cfwm--controller-presenter "childframe-wm" (controller))
-(declare-function cfwm--tile-area "childframe-wm" (controller))
 (declare-function cfwm--controller-windows "childframe-wm" (controller))
 (declare-function cfwm--controller-parent "childframe-wm" (controller))
 (declare-function cfwm--controller-p "childframe-wm" (object))
@@ -219,16 +218,19 @@ and visible move/resize double-jumps."
 
 (defun childframe-wm-surface-open (window controller)
   "Create the frame for WINDOW of CONTROLLER and return it.
-In `tile' and `tree' layouts the frame starts hidden so `childframe-wm-retile'
-places it at its final cell before it becomes visible, eliminating open/split
-flashing and jumping."
+Tiled panes start hidden so `childframe-wm-retile' places them at their final
+cell before they become visible, eliminating open/split flashing and jumping."
   (unless (childframe-wm-surface-supported-p)
     (signal 'childframe-wm-error (list "this display cannot show child frames")))
   (childframe-wm-input-enable)
   (let* ((frame-resize-pixelwise t)
          (parent (or (cfwm--controller-parent controller) (selected-frame)))
          (rect (cfwm--window-rect window))
-         (defer-show (memq (cfwm--controller-layout controller) '(tile tree)))
+         (floating (cfwm--window-floating-p controller window))
+         (defer-show (not floating))
+         (float-above (and (eq (cfwm--controller-layout controller) 'tiled)
+                           (or (cfwm--window-floating window)
+                               (cfwm--window-popup window))))
          (params `((parent-frame . ,parent)
                    (undecorated . t)
                    (visibility . ,(not defer-show))
@@ -252,6 +254,7 @@ flashing and jumping."
                    (top-visible . 24)
                    (bottom-visible . 24)
                    (keep-ratio . nil)
+                   ,@(when float-above '((z-group . above)))
                    (cfwm-role . pane)
                    (title . ,(cfwm--window-title window))))
          (frame (make-frame (if (cfwm--window-keys window)
@@ -570,7 +573,7 @@ mutates the layout."
       (childframe-wm-resize-to controller id sides (cons tx ty)))))
 
 (defun cfwm-surface--snap-tiled ()
-  "Reconcile a tiled or tree pane whose frame geometry changed externally.
+  "Reconcile a tiled pane whose frame geometry changed externally.
 If the user resized a pane through the window system's native border handle,
 move the matching layout seam to match; otherwise snap the pane back to its
 layout cell."
@@ -579,25 +582,18 @@ layout cell."
     (dolist (frame (cfwm-surface--frames))
       (let* ((controller (frame-parameter frame 'cfwm-controller))
              (id (frame-parameter frame 'cfwm-window-id))
-             (window (and controller id (cfwm--window-record controller id)))
-             (layout (and controller (cfwm--controller-layout controller))))
+             (window (and controller id (cfwm--window-record controller id))))
         (when (and window
                    (frame-visible-p frame)
                    (not (frame-parameter frame 'cfwm-syncing))
-                   (memq layout '(tile tree)))
+                   (not (cfwm--window-floating-p controller window)))
           (let ((cur (cfwm-surface--frame-rect frame))
                 (old (cfwm--window-rect window)))
-            (cond
-             ((not (equal cur old))
+            (when (not (equal cur old))
               (cfwm-surface--native-resize controller id old cur)
               (unless (equal (cfwm-surface--frame-rect frame)
                              (cfwm--window-rect window))
-                (childframe-wm-retile controller)))
-             ((and (eq layout 'tile)
-                   (let ((shape (cfwm--controller-tile-weights controller)))
-                     (not (equal (plist-get shape :area)
-                                 (cfwm--tile-area controller)))))
-              (childframe-wm-retile controller)))))))))
+                (childframe-wm-retile controller)))))))))
 
 (defun cfwm-surface--aux-frame-p (frame)
   "Return non-nil when FRAME is an internal helper frame (input/preview/mat)."
@@ -676,19 +672,18 @@ Dragging the title bar and the resize border changes the frame directly, so the
 model has to read it back or the next geometry command would use a stale rect."
   (unless (cfwm-surface--aux-frame-p frame)
     (dolist (pane-frame (cfwm-surface--frames))
-      (let ((controller (frame-parameter pane-frame 'cfwm-controller))
-            (id (frame-parameter pane-frame 'cfwm-window-id)))
-        (when (and controller id
+      (let* ((controller (frame-parameter pane-frame 'cfwm-controller))
+             (id (frame-parameter pane-frame 'cfwm-window-id))
+             (window (and controller id (cfwm--window-record controller id))))
+        (when (and window
                    (frame-visible-p pane-frame)
                    ;; The layout owns the geometry while tiling: a drag must not
                    ;; rewrite the record, or the next retile would start from the
                    ;; dragged rectangle.
-                   (eq (cfwm--controller-layout controller) 'floating)
+                   (cfwm--window-floating-p controller window)
                    (not (frame-parameter pane-frame 'cfwm-syncing)))
-          (let* ((window (cfwm--window-record controller id))
-                 (rect (cfwm-surface--frame-rect pane-frame)))
-            (when (and window
-                       (not (equal rect (cfwm--window-rect window))))
+          (let ((rect (cfwm-surface--frame-rect pane-frame)))
+            (when (not (equal rect (cfwm--window-rect window)))
               (setf (cfwm--window-saved window) nil
                     (cfwm--window-rect window) rect))))))))
 

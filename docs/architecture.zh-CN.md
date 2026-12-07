@@ -1061,10 +1061,11 @@ w3 是 `("one.txt" "todo.md")`；再从 w1 拖一个标签到内容区，窗格�
 
 在上述基础之上，当前实现已进一步迭代以下关键点（替代早期草图中的旧方案）：
 
-- **任务栏顺序与胶囊**：顶部任务栏现已统一为 `[当前工作区窗格] │ [⌂ 工作区 +] │ [平铺/分割/浮动]`，布局名可通过 `childframe-wm-layout-labels` 自定义；窄窗口下 `⌂` 与布局胶囊始终保留。
-- **标题栏去抓手与状态反馈**：标题栏直接复用原生 `tab-line`，去掉多余的 `⠿` 抓手符号，靠单标签块或空白栏拖窗格；支持未保存 `*` 标记、完整路径 tooltip、以及每标签独立的 `point` / `window-start` 记忆；非当前暗色标签严格满足 WCAG AA（≥ 4.5:1）对比度。
+- **两态统一布局与单窗格浮动**：底层去掉重复的 `tile-shape` 几何引擎，统一由 `lisp/childframe-wm-tree.el` 承载 `tiled` 布局（`master` / `grid` / `columns` 通过 `childframe-wm-arrange` 一次性构树），对外仅暴露 `tiled`（平铺）与 `floating`（浮动）两种顶层布局，并新增单窗格浮起/沉回（`childframe-wm-toggle-float` / `childframe-wm-set-floating`），浮起窗格以 `z-group: above` 悬浮于平铺层之上、带 `◇` 标记与强调色边框，支持独立拖移缩放与会话持久化。
+- **产品化三段式顶部任务栏**：[lisp/childframe-wm-dock.el](../lisp/childframe-wm-dock.el) 在未启用原生 `tab-bar-mode` 时接管整条顶栏为左（工作区与 `+`）、中（视觉居中当前区窗格与可点击 `+N ▾` 溢出菜单）、右（`平铺 ▾` Split Button 与状态精确的 `主窗`）三区；已有原生 `tab-bar` 时自动兼容收于右侧。全部左键事件改为 `mouse-1` 松手触发（容忍 `drag-mouse-1` 轻抖，彻底消除与子 frame 的焦点回抢），点当前聚焦窗格可最小化收起，右键全面接管弹出原生上下文管理菜单，聚焦胶囊读取 `(cfwm--focused controller)` 避免被父 frame 同名 buffer 误导。
+- **标题栏去抓手与状态反馈**：标题栏直接复用原生 `tab-line`，去掉多余的 `⠿` 抓手符号，靠单标签块或空白栏拖窗格；支持未保存 `*` 标记、单窗格浮动 `◇` 标记、完整路径 tooltip、以及每标签独立的 `point` / `window-start` 记忆；非当前暗色标签严格满足 WCAG AA（≥ 4.5:1）对比度。
 - **输入浮层动态切换**：窗格改为通过 `minibuffer-follows-selected-frame` 与 `minibuffer-setup-hook` 配合共享 popup 浮层，普通 echo 消息不弹窗，`childframe-wm-input-style`（`popup` / `parent`）即时生效无需重建 frame。
-- **正交轴均衡与垫层缝隙直拖**：`tree` 分割树按同轴跨度（`axis-span`）均衡，纵向分屏不再挤窄相邻横向列宽，并提供 `C-c w =` 一键均衡；底层垫层 frame（mat）直接响应窗格间 8px 可见缝隙与十字交叉点的鼠标拖拽缩放，拖动中按 `ESC` / `C-g` 可取消还原。
+- **正交轴均衡与垫层缝隙直拖**：分割树按同轴跨度（`axis-span`）均衡，纵向分屏不再挤窄相邻横向列宽，并提供 `childframe-wm-balance` 一键均衡；底层垫层 frame（mat）直接响应窗格间 8px 可见缝隙与十字交叉点的鼠标拖拽缩放，拖动中按 `ESC` / `C-g` 可取消还原。
 - **`display-buffer` 弹窗集成**：新增 `childframe-wm-display-buffer-mode`，可将 `*Help*`、`*grep*`、`*compilation*`、`*Completions*` 等特殊缓冲区路由为居中临时浮窗（或标签/分屏）而不打乱平铺，按 `q` 关闭并返回原窗格。
 - **不写死全局快捷键与包规范就绪**：`childframe-wm-mode-map` 已移除写死的 `C-c w` 绑定，所有功能作为独立交互命令提供，`childframe-wm-command-map` 退为默认未绑定的可选前缀键图；入口文件内置 `.eln` 兼容的 `lisp/` 自动查找与全局 minor mode 自动加载，通过 `elpa-readiness` 全项校验。
 - **生命周期健壮性**：通过 `kill-buffer-hook` 自动清理被杀缓冲区对应的标签/窗格；共享同一缓冲区的分屏窗格在关闭其一时将 buffer-local 指针重绑给存活窗格；单窗口守卫从每次按键的 `post-command-hook` 迁至 `window-configuration-change-hook`。

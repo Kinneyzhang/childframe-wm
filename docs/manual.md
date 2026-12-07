@@ -27,7 +27,7 @@ Four words are used throughout:
 | pane | one child frame, holding exactly one Emacs window |
 | tab | one buffer shown in a pane; a pane can hold several and shows one at a time |
 | workspace | a named group of panes; only the active workspace is on screen |
-| layout | how panes are placed: `floating`, `tile` or `tree`; `tile` by default |
+| layout | how panes are placed: `tiled` (default) or `floating`; individual panes can also float above `tiled` |
 
 ## 2. Install and start
 
@@ -71,20 +71,22 @@ Or, from Lisp, with full control:
   (childframe-wm-close controller id))
 ```
 
-Panes are placed by the controller's layout.  A new controller starts in `tile`,
-so opening two buffers with `M-x childframe-wm-open-buffer` puts them side by
-side instead of stacking one over the other.  To change that default:
+Panes are placed by the controller's layout.  A new controller starts in `tiled`
+(defaulting to the `master` preset), so opening two buffers with
+`M-x childframe-wm-open-buffer` puts them side by side instead of stacking one
+over the other.  To change that default:
 
 ```elisp
-(setq childframe-wm-default-layout 'tree)     ; 'tile, 'tree or 'floating
+(setq childframe-wm-default-layout 'floating) ; 'tiled or 'floating
 
 (childframe-wm-create :layout 'floating)      ; or just this one controller
 ```
 
-`childframe-wm-tile-style` picks the arrangement: `master` (the default: a column
-plus a stack), `grid`, or `columns`.  To change the layout of panes that are
-already open, run `M-x childframe-wm-toggle-layout` or click the layout indicator
-in the mode line or taskbar.
+`childframe-wm-tile-style` picks the default preset (`master`, `grid`, or
+`columns`).  Run `M-x childframe-wm-arrange` to reshape tiled panes into a
+preset at any time, `M-x childframe-wm-toggle-float` to float or dock a single
+pane, or `M-x childframe-wm-toggle-layout` (or click the taskbar/mode-line
+pill) to switch between `tiled` and `floating`.
 
 ## 3. The first minute
 
@@ -176,9 +178,10 @@ unbound `childframe-wm-command-map`:
 
 | Command | Optional map key | Does |
 | --- | --- | --- |
-| `childframe-wm-toggle-layout` | `L` | cycle `tree` → `tile` → `floating` |
-| `childframe-wm-set-tile-style` | `y` | pick `tile` style (`master` / `grid` / `columns`) and apply immediately |
-| `childframe-wm-balance` | `=` | rebalance `tree` ratios or reset `tile` seam weights |
+| `childframe-wm-toggle-layout` | `L` | toggle between `tiled` and `floating` |
+| `childframe-wm-toggle-float` | `F` | float the focused pane above tiled panes, or dock it back |
+| `childframe-wm-arrange` / `childframe-wm-set-tile-style` | `a` / `y` | rearrange tiled panes into `master`, `grid`, or `columns` |
+| `childframe-wm-balance` | `=` | rebalance split-tree ratios to equal shares |
 | `childframe-wm-set-tile-gap` | `g` | ask for a new gap in pixels and apply it at once |
 
 ### Tabs
@@ -208,37 +211,37 @@ unbound `childframe-wm-command-map`:
 
 ## 6. Layouts
 
-The layout decides what a drop or a split does.  Three words, so three layouts;
-the last dock button and the mode line both name the current one, and a click on
-either cycles them.
+Only two workspace layouts exist, paired with per-pane floating:
 
-| Shown | Name | How panes are placed | A drop on a pane |
+| Shown | Name | How panes are placed | Dragging a title bar |
 | --- | --- | --- | --- |
-| 平铺 | `tile` | the program arranges them, shares from `childframe-wm-tile-style` | splits that pane in half and re-tiles |
-| 分割 | `tree` | the arrangement your splits built | same, keeping your shape |
-| 浮动 | `floating` | exactly where you put them | moves the dragged pane, no split |
+| 平铺 | `tiled` (default) | one unified binary split tree starting from `childframe-wm-tile-style` and seamlessly preserving manual splits, drops, and seam drags | drops onto a half of another pane to split/rearrange (floated panes slide freely) |
+| 浮动 | `floating` | every pane keeps its own position and size and may overlap | slides the dragged pane without splitting |
 
-平铺 and 分割 are both tiling; they differ only in who shapes it.  Splitting with
-`C-x 2` or dropping a pane leaves you in 分割, because the shape is then yours;
-splitting a column vertically rebalances only the vertical axis and keeps any
-custom column widths intact.  Cycling away from `tree` and back preserves your
-existing split tree; invoke `M-x childframe-wm-balance` whenever you want
-equal ratios again.  The display labels can be customized via
-`childframe-wm-layout-labels`.
+### One-shot arrange presets (`childframe-wm-arrange`)
 
-`childframe-wm-tile-style` decides how `tile` divides space.  It is a setting for
-the tiled layout, not a fourth layout:
+`master`, `grid`, and `columns` are arrange presets inside `tiled` rather than separate top-level modes:
 
-| `childframe-wm-tile-style` | Arrangement |
+| Preset | Arrangement |
 | --- | --- |
 | `master` (default) | `childframe-wm-master-count` panes in a column `childframe-wm-master-size` wide, the rest stacked beside it |
 | `grid` | a square grid |
 | `columns` | equal columns |
 
+After arranging, manual splits (`C-x 2` / `C-x 3`) and seam drags work seamlessly in place (vertical splits rebalance only the vertical axis without squeezing custom column widths). Switching `tiled` → `floating` → `tiled` preserves your split tree; run `M-x childframe-wm-balance` to reset ratios to equal shares. Display labels are customizable via `childframe-wm-layout-labels`.
+
 ```elisp
 (setq childframe-wm-tile-style 'grid)
 (setq childframe-wm-master-size 0.5)
 ```
+
+### Per-pane floating (`childframe-wm-toggle-float`)
+
+Any individual pane in a `tiled` workspace can be floated above the tiled grid (for reference docs, logs, or scratch notes) without switching the entire workspace to `floating`:
+
+- Run `M-x childframe-wm-toggle-float` (or right-click a pane in the taskbar) to lift the pane onto the floating layer with a `◇` title/taskbar badge and accented border while remaining tiled panes fill the freed space.
+- Drag its title bar to move it and drag any edge or corner to resize it independently.
+- Run `M-x childframe-wm-toggle-float` again, use its context menu, or drag its title onto a tiled pane's half to dock it back into the split tree.
 
 ### The gap between panes
 
@@ -328,11 +331,10 @@ pixels exactly.
 A boundary drag asks the layout what that edge can move, so the arrangement keeps
 its promise rather than turning into loose rectangles.
 
-| Layout | Drag the seam between panes | Drag the pane's own outer edge |
+| Layout / Pane | Drag the seam between panes | Drag the pane's own outer edge |
 | --- | --- | --- |
-| `tree` | moves that split's ratio (including outer ancestor splits); neighbours trade space and stay tiled | nothing: an outer edge belongs to the whole arrangement |
-| `tile` (`master`, `grid`, `columns`) | moves any interior horizontal or vertical seam; neighbours trade space, stored per controller | nothing |
-| `floating` | resizes this pane alone | the same |
+| `tiled` (tiled pane) | moves that split's ratio (including outer ancestor splits); neighbours trade space and stay tiled | nothing: an outer edge belongs to the whole arrangement |
+| `floating` or floated pane | resizes this pane alone | the same |
 
 `childframe-wm-nudge` (Shift+arrow) or `childframe-wm-resize-focused` is the keyboard equivalent. Measured in a real frame: in `tree`
 dragging the left pane's right edge by 120 pixels took it from 469 to 590 and the
@@ -356,37 +358,31 @@ Use `childframe-wm-new-workspace` to add one, `childframe-wm-rename-current-work
 to rename the active one, `childframe-wm-delete-current-workspace` to delete the
 current workspace (migrating its panes to a surviving workspace; the last
 workspace cannot be deleted), and `childframe-wm-move-focused-to-workspace` to
-move the focused pane into another. Each workspace keeps its own split tree,
-tile weights, and `C-x 1` solo state.
+move the focused pane into another. Each workspace keeps its own split tree
+and `C-x 1` solo state.
 
 ## 10. The taskbar
 
-`childframe-wm-dock-mode` puts the taskbar at the right end of the tab bar, ordered left to right as `[active workspace panes] │ [⌂ workspaces +] │ [layout]`:
+`childframe-wm-dock-mode` renders a clean, flat top-bar taskbar:
 
+- **Standalone 3-zone bar (default)**: when `tab-bar-mode` was not already active, hides the redundant single native tab and spans three balanced zones:
+
+```text
+  main   docs   +          README.md  − notes.org  [ *scratch* ]  ◇ *Help*          平铺 ▾   主窗
 ```
-● notes.org  • app.log  ◦ todo.md  • top +2  │  ⌂  ◆ main(4)  docs(0)  +  │  平铺
-```
 
-| Part | Meaning | Click |
-| --- | --- | --- |
-| `● / • title` | a pane of the active workspace (`●` focused) | focuses it, restoring it if minimized; middle-click closes |
-| `◦ title` | a minimized pane | restores and focuses it |
-| `+N` | further tabs of that pane | the pane button focuses the pane |
-| `⌂` | the way home | focuses the parent frame (again to return) |
-| `◆ main(4)` | workspace `main`, active, holding four panes | switches to it and updates the pane strip on its left |
-| `docs(0)` | workspace `docs`, inactive, empty | switches to it and updates the pane strip on its left |
-| `+` | add a workspace | creates and switches to a new workspace |
-| `平铺` / `分割` / `浮动` | active layout (compact 2-char badge) | cycles layout |
+- **Coexist mode**: when native `tab-bar-mode` is already active (or multiple native Emacs tabs are open), keeps native tabs on the left and renders the compact flat controls on the right.
 
-A narrow frame drops things in a fixed order: pane buttons first, least recently
-focused first, then workspace buttons, with the active workspace last, while `⌂`
-and the far-right layout badge always stay. When not even the active workspace
-fits, the `+` button goes too, because offering "add" while hiding "where am I"
-is a trap. Your own tabs are not in this budget and are never dropped.
+All left clicks trigger cleanly on `mouse-1` release (eliminating child-frame focus bounce and tolerating slight `drag-mouse-1` pointer jitter), and right clicks open tailored native menus instead of Emacs's tab-bar menu:
 
-Measured on one frame narrowed from 1200 to 200 pixels: at 1200 everything was
-shown, at 420 the dock kept the newest pane only, at 330 only the workspaces, at
-260 only the active workspace, and at 200 just `⌂` and the layout badge.
+| Zone | Visual | Left click | Middle click | Right-click menu |
+| --- | --- | --- | --- | --- |
+| **Workspaces** | soft accent pill for active, muted text for inactive | switch (or exit home on active) | delete (migrates panes) | rename, new, delete, jump to any pane in workspace |
+| **`+`** | muted `+` | prompt for name and create | — | same as left |
+| **Panes** | elevated card + underline for focused; italic `− ` for minimized; `◇ ` for floated; `·N` for multi-tab | focus/restore (exits solo/home cleanly); minimize if already focused | close pane | focus/minimize, float/tile, solo, swap master, move workspace, close |
+| **Overflow `+N ▾`** | shown when panes overflow | dropdown menu of all folded panes | — | same as left |
+| **Layout** | `平铺 ▾` (tinted when global `floating`) | label toggles `tiled ⇄ floating`; `▾` opens layout & arrange menu | balance ratios | toggle layout, arrange (`master`/`grid`/`columns`), balance, float/tile focused, undo |
+| **`主窗` (Home)** | highlighted strictly while parked at home | park/restore active workspace panes | — | toggle home, open buffer/file in new pane |
 
 ## 11. The prompt
 
@@ -438,13 +434,14 @@ be reopened later:
 (childframe-wm-restore-session file other) ; a specific file and controller
 ```
 
-What a session holds: the workspaces, the active one, the layout, the tile style,
-the focused pane, per-workspace split trees and tile weights, and per pane its
-tabs (including saved `point` and `window-start`), the active tab, the workspace
-and the rectangle. Restoring closes the panes that are open first, because a
-session is the arrangement the user left rather than a second copy of it. Panes
-parked via `childframe-wm-home` are saved as visible so restoring
-never leaves them permanently minimized.
+What a session holds: the workspaces, the active one, the layout, the default
+arrange preset, the tree lock state, the focused pane, per-workspace split
+trees, and per pane its floating state, tabs (including saved `point` and
+`window-start`), active tab, workspace, and rectangle. Legacy sessions with
+`tile` or `tree` layouts upgrade seamlessly to `tiled`. Restoring closes the
+panes that are open first, because a session is the arrangement the user left
+rather than a second copy of it. Panes parked via `childframe-wm-home` are
+saved as visible so restoring never leaves them permanently minimized.
 
 A tab whose buffer came from an existing file comes back from that file; missing
 files or dead non-file buffers are skipped cleanly and pruned from the tree.
@@ -456,13 +453,13 @@ layout restored from one is a statement of sizes only.
 
 | Variable | Default | Effect |
 | --- | --- | --- |
-| `childframe-wm-default-layout` | `tile` | default layout for new controllers: `tile`, `tree`, or `floating` |
-| `childframe-wm-layout-labels` | `((tree . "分割") (tile . "平铺") (floating . "浮动"))` | display labels shown in the taskbar and mode line |
+| `childframe-wm-default-layout` | `tiled` | default layout for new controllers: `tiled` or `floating` |
+| `childframe-wm-layout-labels` | `((tiled . "平铺") (floating . "浮动"))` | display labels shown in the taskbar and mode line |
 | `childframe-wm-display-buffer-action` | `floating` | how `childframe-wm-display-buffer-mode` opens special buffers: `floating`, `tab`, `split`, or `nil` |
 | `childframe-wm-display-buffer-regexp` | regexp matching `*Help*`, `*grep*`, etc. | buffer names handled by `childframe-wm-display-buffer-mode` |
 | `childframe-wm-tile-gap` | 8 | visible pixels between two panes and at the frame edge |
 | `childframe-wm-pane-padding` | 10 | inner left and right fringe padding in pixels (independent of `window-margins`) |
-| `childframe-wm-tile-style` | `master` | `master`, `grid` or `columns` for the `tile` layout |
+| `childframe-wm-tile-style` | `master` | default preset for `tiled` layout and `childframe-wm-arrange`: `master`, `grid`, or `columns` |
 | `childframe-wm-master-count` | 1 | panes in the master column |
 | `childframe-wm-master-size` | 0.6 | width share of the master column |
 | `childframe-wm-nudge-step` | 10 | pixels per arrow-key nudge |

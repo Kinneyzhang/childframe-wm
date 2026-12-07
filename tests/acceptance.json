@@ -426,6 +426,36 @@
    "name": "childframe-wm-mode-binds-no-default-prefix",
    "file": "tests/childframe-wm-tests.el",
    "purpose": "Global minor mode binds no hardcoded user-reserved keyboard prefix while keeping an optional command map."
+  },
+  {
+   "name": "childframe-wm-arrange-presets-and-swap-master-in-locked-tree",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "One-shot arrange presets reshape tiled panes cleanly and swap-master works inside custom locked split trees."
+  },
+  {
+   "name": "childframe-wm-per-pane-floating-and-dock-back",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Individual panes float above tiled panes, resize independently, persist in sessions, and dock back on drop."
+  },
+  {
+   "name": "childframe-wm-legacy-session-upgrades-tile-and-tree-to-tiled",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Saved sessions using legacy tile or tree layouts restore cleanly as the unified tiled layout."
+  },
+  {
+   "name": "childframe-wm-dock-mouse-release-and-toggle-states",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Dock clicks execute on mouse-1 release, survive drag jitter, toggle focused pane minimize, and sync home/solo states."
+  },
+  {
+   "name": "childframe-wm-dock-standalone-and-coexist-modes",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Dock mode switches between clean 3-zone standalone mode and right-aligned coexist mode without corrupting user tab-bar-format."
+  },
+  {
+   "name": "childframe-wm-dock-overflow-folds-excess-panes",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Narrow frames fold overflowing panes into a clickable +N overflow pill preserving hidden pane IDs."
   }
  ]
 }

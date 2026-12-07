@@ -32,7 +32,8 @@
 (declare-function cfwm--window-record "childframe-wm" (controller id))
 (declare-function cfwm--usable-area "childframe-wm" (controller))
 (declare-function cfwm--tab-show "childframe-wm" (window &optional controller))
-(declare-function cfwm--ensure-tree-layout "childframe-wm" (controller))
+(declare-function cfwm--ensure-tiled-layout "childframe-wm" (controller))
+(declare-function cfwm--window-floating-p "childframe-wm" (controller window))
 (declare-function cfwm--set-controller-tree "childframe-wm" (controller tree &optional locked))
 (declare-function cfwm--push-undo "childframe-wm" (controller))
 (declare-function cfwm--has-seam-p "childframe-wm" (controller id edge))
@@ -508,8 +509,8 @@ splitting one: the same gesture honours the active layout."
       (ignore-errors (childframe-wm-focus controller id))
       (setq cfwm-drag--active t)
       (unwind-protect
-          (if (eq (cfwm--controller-layout controller) 'floating)
-              ;; floating: slide the pane, there is no arrangement to split
+          (if (cfwm--window-floating-p controller (cfwm--window-record controller id))
+              ;; floating pane: slide freely without altering the tiled tree
               (cfwm-drag--move-loop frame controller id)
             (condition-case nil
                 (unless (eq (cfwm-drag--loop id) 'cancel)
@@ -678,15 +679,18 @@ it is the precise target and the body is the forgiving one."
   "Open TAB of PANE as a new standalone pane in CONTROLLER.
 When POINT is `(X . Y)' and layout is `floating', place the pane at POINT."
   (let* ((source (cfwm--window-record controller pane))
-         (record (and source (cfwm--window-tab source tab))))
+         (record (and source (cfwm--window-tab source tab)))
+         (floating (cfwm--window-floating-p controller source)))
     (when (and record (cdr (cfwm--window-tabs source)))
       (cfwm--push-undo controller)
-      (let* ((intent (when (and point (eq (cfwm--controller-layout controller) 'floating))
+      (let* ((intent (when (and point floating)
                        (cfwm-drag--clamp-floating-rect
                         controller (car point) (cdr point) 640 360)))
              (new-id (childframe-wm-open controller
                                          :title (cfwm--tab-title record)
                                          :buffer (cfwm--tab-buffer record)
+                                         :floating (and floating
+                                                        (eq (cfwm--controller-layout controller) 'tiled))
                                          :intent intent)))
         (cfwm--tab-remove source tab)
         (cfwm--tab-show source controller)
@@ -743,7 +747,7 @@ is actually SIDE)."
         (let* ((old-ids (mapcar #'cfwm--window-id (cfwm--layout-windows target-controller)))
                (base-tree (or (cfwm--controller-tree target-controller)
                               (cfwm-tree--build old-ids))))
-          (cfwm--ensure-tree-layout target-controller)
+          (cfwm--ensure-tiled-layout target-controller)
           (let ((new-id (childframe-wm-open target-controller
                                             :title (cfwm--tab-title record)
                                             :buffer (cfwm--tab-buffer record))))
@@ -893,9 +897,9 @@ cancelling with Escape or `C-g' reverts the drag cleanly."
 
 (defun cfwm-drag--mat-seam-at (controller x y)
   "Return (FRAME ID SIDES) for the nearest interior seam at parent X Y, or nil.
-Lets the user grab the visible gutter between two tiled or tree panes directly
-on the mat frame instead of aiming at a 1-pixel frame border."
-  (when (and controller (memq (cfwm--controller-layout controller) '(tile tree)))
+Lets the user grab the visible gutter between two tiled panes directly on the
+mat frame instead of aiming at a 1-pixel frame border."
+  (when (and controller (eq (cfwm--controller-layout controller) 'tiled))
     (let* ((reach (+ (max 8 (or childframe-wm-tile-gap 8)) 8))
            (best-v nil) (best-vd reach)
            (best-h nil) (best-hd reach))

@@ -7,7 +7,7 @@
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/License-GPLv3%2B-blue.svg)](LICENSE)
 [![Emacs 30.1+](https://img.shields.io/badge/Emacs-30.1%2B-7F5AB6.svg)](https://www.gnu.org/software/emacs/)
 
-基于原生 child frame 的 Emacs 窗口管理器，提供自动平铺、分割树与自由浮动三种布局、窗格内多标签、多工作区、顶部任务栏、居中命令浮层与临时弹窗管理。
+基于原生 child frame 的 Emacs 窗口管理器，提供统一的「平铺 / 浮动」两态布局与单窗格浮动、窗格内多标签、多工作区、三段式顶部任务栏、居中命令浮层与临时弹窗管理。
 
 每个窗格都是真实的 child frame，里面显示普通 Emacs buffer，因此 `isearch`、补全、各 major mode 与你原有的键位都能原生工作。窗格记录、叠放顺序、焦点历史、工作区、标签与几何状态统一由 controller 维护，frame 只是呈现层。
 
@@ -15,19 +15,19 @@
   ┌───────────────────────────────────────────────────────────┐
   │  notes.org*  todo.org                                     │  ← 原生 tab-line 标签条
   ├───────────────────────────────────────────────────────────┤
-  │  * [X] 自动平铺、分割树与自由浮动三种布局                   │
+  │  * [X] 平铺 / 浮动两态布局 + 一键重排预设 + 单窗格浮起       │
   │  * [X] 窗格多标签、多工作区、撤销历史与会话恢复              │
-  │  * [X] 任务栏：[当前窗格] │ [⌂ 工作区 +] │ [布局]            │
+  │  * [X] 三段式顶栏：工作区 · 当前窗格 · 布局菜单与主窗控制     │
   └───────────────────────────────────────────────────────────┘
 ```
 
 ## 核心特性
 
 - **真 buffer 显示**：每个窗格直接承载真实 buffer，内置 10 px fringe 内边距，不受 `window-margins` 影响。
-- **三种布局**：`tile` 自动平铺（`master` / `grid` / `columns`）、`tree` 分割树（保留手工分屏结构与正交列宽，切布局不丢树）与 `floating` 自由浮动。
-- **窗格原生多标签**：基于 `tab-line` 零滚动开销渲染，支持未保存 `*` 标记、完整路径 tooltip、每标签独立光标/滚动记忆、溢出 `+N` 选择器，以及拖拽排序/跨窗格合并/拖出拆窗格。
-- **直接鼠标交互**：拖标题栏移动或拆分窗格；拖四边、左右内边距、四角或窗格间 8 px 缝隙（含十字交叉点）调整尺寸；拖动中按 `ESC` / `C-g` 取消还原。
-- **任务栏与多工作区**：tab-bar 右端显示 `[当前工作区窗格] │ [⌂ 工作区 +] │ [平铺/分割/浮动]`；支持新建、重命名、删除工作区与跨区移动窗格，每工作区独立维护布局树与独占状态。
+- **两态极简布局，全能不缩水**：对外只有 `tiled`（默认平铺）与 `floating`（全局浮动）两种布局。平铺底层统一走二叉分割树，新开窗格默认按 `master` / `grid` / `columns` 预设自动排齐，手切分屏或拖缝直接生效不跳模式；随时用 `childframe-wm-arrange` 一键重排，并支持任意单个窗格浮起或沉回平铺（`childframe-wm-toggle-float`）。
+- **窗格原生多标签**：基于 `tab-line` 零滚动开销渲染，支持未保存 `*` 标记、单窗格浮动 `◇` 标记、完整路径 tooltip、每标签独立光标/滚动记忆、溢出 `+N` 选择器，并支持拖拽排序、跨窗格合并与拖出拆窗格。
+- **直接鼠标交互**：平铺窗格拖标题栏拆分重排，浮动窗格拖标题栏自由移动；拖四边、左右内边距、四角或窗格间 8 px 缝隙（含十字交叉点）调整尺寸；拖动中按 `ESC` / `C-g` 取消还原。
+- **产品化三段式顶部任务栏与多工作区**：未启用原生 `tab-bar-mode` 时自动接管为左（工作区与 `+`）、中（居中当前工作区窗格与 `+N ▾` 溢出下拉）、右（`平铺 ▾` Split Button 与 `主窗`）三段式清爽顶栏；已有原生 `tab-bar` 时自动兼容收于右侧。左键统一在松手触发防焦点回抢，点当前聚焦窗格可最小化收起，右键全部提供专属管理菜单。
 - **居中输入浮层与弹窗接管**：内置居中 minibuffer 浮层（`childframe-wm-input-style`），可选启用 `childframe-wm-display-buffer-mode` 将 `*Help*`、`*grep*`、`*compilation*`、`*Completions*` 等特殊缓冲区显示为临时浮窗而不打乱平铺，按 `q` 关闭。
 - **不写死全局按键**：默认不占用任何 `C-c <字母>` 等用户保留键位；全部功能均以交互命令（`childframe-wm-*`）暴露，由用户按个人习惯自由绑定（同时提供默认未绑定的可选前缀键图 `childframe-wm-command-map`）。在窗格内部通过 `[remap ...]` 自动适配 Emacs 标准窗口与标签命令。
 - **撤销与会话持久化**：支持最多 20 步布局/标签撤销，退出 Emacs 时自动保存并可完整恢复会话。
@@ -100,9 +100,10 @@ git clone https://github.com/Kinneyzhang/childframe-wm.git ~/src/childframe-wm
 | **焦点导航** | `childframe-wm-cycle` | 循环切换到下一个可见窗格 |
 | | `childframe-wm-focus-left` / `down` / `up` / `right` | 按方向聚焦相邻窗格 |
 | **布局几何** | `childframe-wm-split-below` / `childframe-wm-split-right` | 向下 / 向右分出新窗格 |
-| | `childframe-wm-toggle-layout` | 循环切换布局（`tree` → `tile` → `floating`） |
-| | `childframe-wm-set-tile-style` | 切换 `tile` 样式（`master` / `grid` / `columns`） |
-| | `childframe-wm-balance` | 一键均衡分割树比例或重置平铺缝隙权重 |
+| | `childframe-wm-toggle-layout` | 在 `tiled`（平铺）与 `floating`（浮动）之间切换 |
+| | `childframe-wm-toggle-float` | 让当前窗格单独浮起或沉回平铺树 |
+| | `childframe-wm-arrange` / `childframe-wm-set-tile-style` | 一键按 `master` / `grid` / `columns` 预设重排平铺窗格 |
+| | `childframe-wm-balance` | 一键均衡当前分割树比例 |
 | | `childframe-wm-set-tile-gap` | 设置窗格间距（像素） |
 | | `childframe-wm-swap-master-focused` | 将当前窗格换到 `master` 主位 |
 | | `childframe-wm-nudge` | 方向键微调位置 / Shift+方向键调尺寸（支持连按） |
@@ -133,7 +134,7 @@ git clone https://github.com/Kinneyzhang/childframe-wm.git ~/src/childframe-wm
 
 ```sh
 make setup-hooks  # 安装仓库 pre-commit 与 commit-msg 钩子
-make check        # 结构策略检查（policy 12）、零警告字节编译、84 个 ERT 用例、公开 API 核对
+make check        # 结构策略检查（policy 12）、零警告字节编译、90 个 ERT 用例、公开 API 核对
 make compile      # 字节编译（警告即错误）
 make test         # 仅运行 ERT 验收测试（走 headless null presenter）
 ```
