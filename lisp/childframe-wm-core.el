@@ -55,8 +55,10 @@
   :type 'integer
   :group 'childframe-wm)
 
-(defcustom childframe-wm-status-line t
-  "Show the focused window's mode line in the echo area when focus moves."
+(defcustom childframe-wm-status-line nil
+  "When non-nil, also echo the focused pane's mode line in the echo area.
+Off by default because the parent frame's bottom mode line already tracks
+the focused pane directly."
   :type 'boolean
   :group 'childframe-wm)
 
@@ -1471,13 +1473,17 @@ STYLE is `master', `grid' or `columns'."
                          (and (window-live-p win) (eq (window-buffer win) buffer) win)
                          buffer))))
                (line (replace-regexp-in-string "[\r\n]+" " " line))
-               (text (concat (cfwm--window-title window)
-                             (if (string-empty-p line) "" (concat "  " line))))
+               (title (cfwm--window-title window))
+               (text (cond
+                      ((string-empty-p line) title)
+                      ((string-search title line) line)
+                      (t (concat title "  " line))))
                (parent (cfwm--parent-frame controller))
                (max-w (max 10 (- (frame-width (if (cfwm--live-frame-p parent)
                                                   parent
                                                 (selected-frame)))
-                                 2))))
+                                 2)))
+               (message-log-max nil))
           (message "%s" (truncate-string-to-width text max-w nil nil "…")))))))
 
 (provide 'childframe-wm-core)

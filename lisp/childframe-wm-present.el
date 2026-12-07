@@ -120,9 +120,10 @@ PRESENTER is `frames', `null', or a null presenter object.  Signals
     (cfwm-surface--release-buffer buffer)))
 
 (defun cfwm-present-refresh-dock ()
-  "Repaint the tab bar when the taskbar dock is currently active."
-  (when (and (fboundp 'childframe-wm-dock-enabled-p)
-             (childframe-wm-dock-enabled-p))
+  "Repaint the parent frame's tab bar and proxied mode line."
+  (when (or (not noninteractive)
+            (and (fboundp 'childframe-wm-dock-enabled-p)
+                 (childframe-wm-dock-enabled-p)))
     (force-mode-line-update t)))
 
 (provide 'childframe-wm-present)

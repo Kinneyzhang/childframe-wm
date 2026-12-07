@@ -161,7 +161,7 @@ Inside any pane, Emacs's standard window and tab commands (`split-window-below`,
 
 ```sh
 make setup-hooks  # install repository pre-commit and commit-msg hooks
-make check        # structure check (policy 12), zero-warning byte-compile, 94 ERT tests, API check
+make check        # structure check (policy 12), zero-warning byte-compile, 95 ERT tests, API check
 make compile      # byte-compile with warnings as errors
 make test         # run ERT acceptance tests only (uses headless `null` presenter)
 ```

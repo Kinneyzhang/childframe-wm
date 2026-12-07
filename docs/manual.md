@@ -384,7 +384,7 @@ All left clicks trigger cleanly on `mouse-1` release (eliminating child-frame fo
 | **Layout** | `Tiled ▾` (tinted when global `floating`) | label toggles `tiled ⇄ floating`; `▾` opens layout & arrange menu | balance ratios | toggle layout, arrange (`master`/`grid`/`columns`), balance, float/tile focused, undo |
 | **`Home`** | highlighted strictly while parked at home | park/restore active workspace panes | — | toggle home, open buffer/file in new pane |
 
-While `childframe-wm-dock-mode` is active, the bottom mode-line layout indicator yields automatically so the layout label is never duplicated; disabling the dock restores the clickable mode-line indicator.
+While `childframe-wm-dock-mode` is active, the bottom mode-line layout indicator yields automatically so the layout label is never duplicated; disabling the dock restores the clickable mode-line indicator. While panes are open, the parent frame's bottom mode line automatically tracks the focused pane's live `mode-line-format` (and restores the parent window's own mode line at `Home` or once the last pane closes), keeping the echo area clean.
 
 To localize the top-bar labels (or replace them with icons):
 
@@ -477,7 +477,7 @@ layout restored from one is a statement of sizes only.
 | `childframe-wm-master-count` | 1 | panes in the master column |
 | `childframe-wm-master-size` | 0.6 | width share of the master column |
 | `childframe-wm-nudge-step` | 10 | pixels per arrow-key nudge |
-| `childframe-wm-status-line` | `t` | echo the focused pane's mode line after a focus change |
+| `childframe-wm-status-line` | `nil` | when non-nil, also echo the focused pane's mode line in the echo area on focus change (without logging to `*Messages*`); off by default because the parent frame's bottom mode line tracks the focused pane directly |
 | `childframe-wm-title-style` | `auto` | `auto`, `ns`, `w32`, or `nil` for no title row |
 | `childframe-wm-session-file` | `~/.emacs.d/childframe-wm-session.el` | where the default controller is saved |
 | `childframe-wm-input-style` | `popup` | prompt presentation from panes: `popup` (centred overlay) or `parent` |

@@ -371,8 +371,9 @@
 ;; alive in the session.
 ;;
 ;; Variable: childframe-wm-status-line
-;; Non-nil (the default) echoes the focused window's mode line in the echo area
-;; when the focus moves, because a child frame has no mode line of its own.
+;; When non-nil (default nil), also echo the focused pane's mode line in the
+;; echo area when focus moves without logging to `*Messages*'.  By default the
+;; parent frame's bottom mode line directly tracks the focused pane.
 ;;
 ;; Variable: childframe-wm-session-file
 ;; Where the default controller is saved on exit.

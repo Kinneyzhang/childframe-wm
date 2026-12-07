@@ -476,6 +476,11 @@
    "name": "childframe-wm-dock-style-and-custom-tab-bar-preservation",
    "file": "tests/childframe-wm-tests.el",
    "purpose": "Dock style (auto, coexist, standalone) preserves custom tab-bar-format widgets and renders minimized panes without minus prefixes."
+  },
+  {
+   "name": "childframe-wm-status-line-quiet-by-default-and-deduplicated",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Echo-area status line defaults to nil, never logs to *Messages*, and avoids duplicating the pane title when opt-in enabled."
   }
  ]
 }

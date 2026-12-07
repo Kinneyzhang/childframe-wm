@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Unified live bottom mode line & clean echo area**: The parent frame's
+  bottom mode line now directly proxies the focused pane's live
+  `mode-line-format` (updating live as point, buffer state, or focus moves, and
+  restoring the parent window's own mode line at `Home` or after the last pane
+  closes). `childframe-wm-status-line` now defaults to `nil` so the echo area
+  stays quiet without stacking a duplicate text status bar or writing to
+  `*Messages*`; when explicitly opted in, it binds `message-log-max` to `nil`
+  and omits redundant title prefixes.
+
 ## [0.2.1] - 2026-12-07
 
 ### Added

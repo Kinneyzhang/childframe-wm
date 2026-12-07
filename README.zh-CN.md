@@ -160,7 +160,7 @@ git clone https://github.com/Kinneyzhang/childframe-wm.git ~/src/childframe-wm
 
 ```sh
 make setup-hooks  # 安装仓库 pre-commit 与 commit-msg 钩子
-make check        # 结构策略检查（policy 12）、零警告字节编译、94 个 ERT 用例、公开 API 核对
+make check        # 结构策略检查（policy 12）、零警告字节编译、95 个 ERT 用例、公开 API 核对
 make compile      # 字节编译（警告即错误）
 make test         # 仅运行 ERT 验收测试（走 headless null presenter）
 ```

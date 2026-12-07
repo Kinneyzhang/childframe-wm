@@ -393,7 +393,7 @@ minor mode 的键图，会让 `C-x` 前缀里只剩一个 `2`。
 | **布局按钮** | `Tiled ▾`（`floating` 为柔和提示底） | 点文字切换平铺/浮动；点 `▾` 弹布局与重排菜单 | 一键均衡比例 | 切换平铺/浮动、排成主副/网格/多列、均衡比例、当前窗格浮起/沉回、撤销布局 |
 | **主窗 `Home`** | 仅在挂起窗格回到主窗口时高亮 | 收起当前区全部窗格回到主 Emacs，再点完整恢复 | — | 收放窗格、在新窗格打开 buffer/文件 |
 
-开启 `childframe-wm-dock-mode` 时，底部 mode line 的布局指示自动隐藏，避免与顶栏右端的 `Tiled ▾` 重复；关闭任务栏后自动恢复。若希望顶栏按钮显示中文（或自定义图标），配置两项即可：
+开启 `childframe-wm-dock-mode` 时，底部 mode line 的布局指示自动隐藏，避免与顶栏右端的 `Tiled ▾` 重复；关闭任务栏后自动恢复。有窗格显示时，父 frame 底部 mode line 会直接实时代理当前聚焦窗格的 `mode-line-format`（回到 `Home` 或关闭最后一个窗格后自动恢复父窗口原本的 mode line），让底部保持单行真实状态栏，回显区保持干净。若希望顶栏按钮显示中文（或自定义图标），配置两项即可：
 
 ```elisp
 (setq childframe-wm-layout-labels '((tiled . "平铺") (floating . "浮动"))
@@ -472,7 +472,7 @@ minor mode 的键图，会让 `C-x` 前缀里只剩一个 `2`。
 | `childframe-wm-master-count` | 1 | 主列里放几个窗格 |
 | `childframe-wm-master-size` | 0.6 | 主列占的宽度比例 |
 | `childframe-wm-nudge-step` | 10 | 方向键一次挪多少像素 |
-| `childframe-wm-status-line` | `t` | 焦点变化时在回显区报一下窗格的 mode line |
+| `childframe-wm-status-line` | `nil` | 非空时焦点切换额外在回显区显示窗格 mode line（不写入 `*Messages*`）；默认关闭，父 frame 底部 mode line 已直接实时跟踪当前聚焦窗格 |
 | `childframe-wm-title-style` | `auto` | `auto`（图形界面自动启用标签条）、`ns`、`w32`、nil 不画标题行 |
 | `childframe-wm-session-file` | `~/.emacs.d/childframe-wm-session.el` | 默认控制器保存到哪 |
 | `childframe-wm-input-style` | `popup` | 窗格内交互输入位置：`popup`（居中浮层）或 `parent`（主窗口底部） |

@@ -52,6 +52,16 @@
   '((:eval (cfwm-surface--tab-line-value)))
   "Window `tab-line-format' parameter reading the frame's cached title strip.")
 
+(defconst cfwm-surface--parent-ml-spec
+  '((:eval (cfwm-surface--parent-mode-line)))
+  "Window `mode-line-format' parameter proxying the focused pane's mode line.")
+
+(defvar cfwm-surface--in-parent-ml nil
+  "Re-entry guard for `cfwm-surface--parent-mode-line'.")
+
+(defvar cfwm-surface--ml-stamp nil
+  "Last focused-pane state stamp synced to the parent mode line.")
+
 ;;;; Display capability and helpers
 
 (defun childframe-wm-surface-supported-p ()
@@ -228,6 +238,7 @@
         (select-frame frame)))
     (cfwm-surface--title-bar frame)
     (cfwm-surface--start-tracking)
+    (cfwm-surface--sync-parent-mode-line)
     frame))
 
 (defun childframe-wm-surface-close (frame)
@@ -292,6 +303,137 @@
 (defun cfwm-surface--tab-line-value ()
   "Return the cached pre-escaped title strip string for the current window."
   (or (frame-parameter (window-frame) 'cfwm-tab-line-str) ""))
+
+(defun cfwm-surface--parent-bottom-windows (parent)
+  "Return bottom windows of PARENT eligible for the mode-line proxy, left to right."
+  (when (cfwm--live-frame-p parent)
+    (let* ((root-bottom (nth 3 (window-pixel-edges (frame-root-window parent))))
+           (wins (cl-remove-if-not
+                  (lambda (w)
+                    (let ((ml (window-parameter w 'mode-line-format)))
+                      (and (window-live-p w)
+                           (not (window-minibuffer-p w))
+                           (= (nth 3 (window-pixel-edges w)) root-bottom)
+                           (or (null ml)
+                               (equal ml cfwm-surface--parent-ml-spec)))))
+                  (window-list parent 'no-minibuf))))
+      (sort wins (lambda (a b)
+                   (< (nth 0 (window-pixel-edges a))
+                      (nth 0 (window-pixel-edges b))))))))
+
+(defun cfwm-surface--focused-pane-for-parent (parent)
+  "Return the focused visible pane record over PARENT, or nil."
+  (when-let* ((ctrl (and (cfwm--live-frame-p parent)
+                         (frame-parameter parent 'cfwm-controller))))
+    (unless (cfwm--home-active-p ctrl)
+      (let* ((sel (selected-frame))
+             (id (or (and (eq (frame-parent sel) parent)
+                          (frame-parameter sel 'cfwm-window-id))
+                     (cfwm--focused ctrl)))
+             (win (and id (cfwm--window-record ctrl id))))
+        (when (and win
+                   (eq (cfwm--window-workspace win) (cfwm--controller-active ctrl))
+                   (not (eq (cfwm--window-state win) 'minimized))
+                   (cfwm--live-frame-p (cfwm--window-frame win))
+                   (frame-visible-p (cfwm--window-frame win)))
+          win)))))
+
+(defun cfwm-surface--parent-mode-line ()
+  "Render the focused pane's live mode line on its parent frame's bottom bar."
+  (if cfwm-surface--in-parent-ml
+      ""
+    (let* ((cfwm-surface--in-parent-ml t)
+           (win (selected-window))
+           (parent (and (window-live-p win) (window-frame win)))
+           (bottoms (cfwm-surface--parent-bottom-windows parent))
+           (pane (cfwm-surface--focused-pane-for-parent parent)))
+      (cond
+       ((and pane (eq win (car bottoms)))
+        (let* ((pframe (cfwm--window-frame pane))
+               (pwin (cfwm--live-window pframe))
+               (pbuf (and (window-live-p pwin) (window-buffer pwin)))
+               (face (if (facep 'mode-line-active) 'mode-line-active 'mode-line)))
+          (if (and (window-live-p pwin) (buffer-live-p pbuf))
+              (let* ((fmt (with-current-buffer pbuf
+                            (or mode-line-format
+                                (default-value 'mode-line-format))))
+                     (rendered (cfwm-surface--escape-percent
+                                (format-mode-line fmt face pwin pbuf))))
+                (concat rendered
+                        (propertize " "
+                                    'display `(space :align-to (,(window-pixel-width win)))
+                                    'face face)))
+            "")))
+       (pane
+        (let ((face (if (facep 'mode-line-active) 'mode-line-active 'mode-line)))
+          (propertize " "
+                      'display `(space :align-to (,(window-pixel-width win)))
+                      'face face)))
+       (t
+        (let* ((buf (and (window-live-p win) (window-buffer win)))
+               (fmt (and (buffer-live-p buf)
+                         (with-current-buffer buf
+                           (or mode-line-format
+                               (default-value 'mode-line-format))))))
+          (if fmt
+              (cfwm-surface--escape-percent
+               (format-mode-line fmt nil win buf))
+            "")))))))
+
+(defun cfwm-surface--sync-parent-mode-line ()
+  "Attach the focused-pane mode-line proxy to each active parent's bottom bar."
+  (dolist (parent (delete-dups
+                   (delq nil (mapcar #'frame-parent (cfwm-surface--frames)))))
+    (when (cfwm--live-frame-p parent)
+      (let ((bottoms (cfwm-surface--parent-bottom-windows parent)))
+        (dolist (w (window-list parent 'no-minibuf))
+          (cond
+           ((memq w bottoms)
+            (when (null (window-parameter w 'mode-line-format))
+              (set-window-parameter w 'mode-line-format
+                                    cfwm-surface--parent-ml-spec)))
+           ((equal (window-parameter w 'mode-line-format)
+                   cfwm-surface--parent-ml-spec)
+            (set-window-parameter w 'mode-line-format nil)))))))
+  (force-mode-line-update t))
+
+(defun cfwm-surface--clear-parent-mode-line ()
+  "Remove the focused-pane mode-line proxy from all top-level parent windows."
+  (setq cfwm-surface--ml-stamp nil)
+  (dolist (frame (frame-list))
+    (when (and (cfwm--live-frame-p frame) (not (frame-parent frame)))
+      (dolist (w (window-list frame 'no-minibuf))
+        (when (equal (window-parameter w 'mode-line-format)
+                     cfwm-surface--parent-ml-spec)
+          (set-window-parameter w 'mode-line-format nil)))))
+  (force-mode-line-update t))
+
+(defun cfwm-surface--refresh-parent-mode-line ()
+  "Mark the parent mode line dirty when the focused pane's state changed."
+  (let* ((sel (selected-frame))
+         (pwin (and (cfwm--live-frame-p sel)
+                    (frame-parameter sel 'cfwm-window-id)
+                    (cfwm--live-window sel)))
+         (pbuf (and (window-live-p pwin) (window-buffer pwin)))
+         (stamp (when (buffer-live-p pbuf)
+                  (list sel pbuf
+                        (buffer-modified-tick pbuf)
+                        (buffer-modified-p pbuf)
+                        (buffer-local-value 'buffer-read-only pbuf)
+                        (buffer-local-value 'major-mode pbuf)
+                        (window-point pwin)
+                        (window-start pwin)
+                        (with-current-buffer pbuf (point-min))
+                        (with-current-buffer pbuf (point-max))))))
+    (unless (equal stamp cfwm-surface--ml-stamp)
+      (setq cfwm-surface--ml-stamp stamp)
+      (let* ((parent (and (cfwm--live-frame-p sel) (frame-parent sel)))
+             (bottom (car (cfwm-surface--parent-bottom-windows parent)))
+             (mbuf (and (window-live-p bottom) (window-buffer bottom))))
+        (if (buffer-live-p mbuf)
+            (with-current-buffer mbuf
+              (force-mode-line-update))
+          (force-mode-line-update t))))))
 
 (defun cfwm-surface--buffer-owner (buffer)
   "Return (CONTROLLER . ID) for a live pane holding BUFFER, or nil."
@@ -672,7 +814,8 @@
           (with-selected-frame frame
             (let ((win (frame-selected-window frame)))
               (when (window-live-p win)
-                (ignore-errors (delete-other-windows win))))))))))
+                (ignore-errors (delete-other-windows win)))))))
+      (cfwm-surface--sync-parent-mode-line))))
 
 (defun cfwm-surface--orphan-frames ()
   "Return child frames created by this package that no live controller owns."
@@ -764,7 +907,8 @@
               (cfwm-surface--clear-title-cache selected)
               (ignore-errors (delete-frame selected t))
               (setq cfwm-surface--painted-selection nil))))
-        (cfwm-present-refresh-dock)))))
+        (cfwm-present-refresh-dock))))
+  (cfwm-surface--refresh-parent-mode-line))
 
 (defun cfwm-surface--buffer-changed (&optional frame-or-window)
   "Queue a title-bar refresh when a pane window switches buffer."
@@ -816,6 +960,7 @@
     (remove-hook 'disable-theme-functions #'cfwm-surface--theme-changed))
   (cfwm-theme-clear-cache)
   (setq cfwm-surface--painted-selection nil)
+  (cfwm-surface--clear-parent-mode-line)
   (cfwm-input--cleanup))
 
 (provide 'childframe-wm-surface)
