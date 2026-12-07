@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-07
+
 ### Added
 
 - **Per-pane floating**: `childframe-wm-toggle-float`,
@@ -34,6 +36,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `mouse-1` release with `drag-mouse-1` jitter resilience, made clicking an
   already-focused pane toggle-minimize it, and fixed `主窗` highlighting and
   `solo`/`home` synchronization.
+- **Four-layer acyclic architecture**: Split the monolithic `childframe-wm.el`
+  into strict acyclic layers (`record`/`tree`/`theme` -> `present`/`core`/`undo`/
+  `session`/`commands` -> `title`/`minibuffer`/`drag`/`surface`/`dock` -> thin
+  root facade), eliminating all 93 backward declarations into `childframe-wm.el`,
+  removing dead code and duplicate caches/helpers, and deferring surface hooks
+  to active pane lifecycle.
 
 ## [0.1.0] - 2026-12-07
 
@@ -92,5 +100,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fix directional focus alignment, forward same-pane tab moves, dead-buffer
   session restore pruning, and `tree-drop` undo from `tile` layout.
 
-[Unreleased]: https://github.com/Kinneyzhang/childframe-wm/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/Kinneyzhang/childframe-wm/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/Kinneyzhang/childframe-wm/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/Kinneyzhang/childframe-wm/releases/tag/v0.1.0
