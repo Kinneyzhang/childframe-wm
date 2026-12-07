@@ -519,8 +519,11 @@
   (let ((window (cfwm--window-record controller id)))
     (when window
       (cfwm--clear-home-state controller)
-      (let ((was-minimized (eq (cfwm--window-state window) 'minimized))
+      (let ((target-ws (cfwm--window-workspace window))
+            (was-minimized (eq (cfwm--window-state window) 'minimized))
             (frame (cfwm--window-frame window)))
+        (unless (eq target-ws (cfwm--controller-active controller))
+          (cfwm--activate-workspace controller target-ws))
         (setf (cfwm--window-state window) 'normal)
         (when (and was-minimized frame)
           (cfwm-present-show (cfwm--controller-presenter controller) frame)))
@@ -824,7 +827,8 @@ Returns the first restored pane id, or nil."
                 (cfwm--tab-show window controller))
                ((and (cfwm--live-frame-p (cfwm--window-frame window))
                      (frame-visible-p (cfwm--window-frame window)))
-                nil)
+                (let ((frame (cfwm--window-frame window)))
+                  (run-at-time 0 nil #'cfwm-present-title frame)))
                (t
                 (ignore-errors (childframe-wm-close controller id)))))))))))
 
@@ -1373,7 +1377,8 @@ STYLE is `master', `grid' or `columns'."
     (cfwm--push-undo controller)
     (when (eq layout 'tiled)
       (when-let* ((tree (cfwm--ensure-tree controller)))
-        (setf (cfwm--controller-tree controller) (cfwm-tree--balance tree))))
+        (setf (cfwm--controller-tree controller) (cfwm-tree--balance tree)
+              (cfwm--controller-tree-locked controller) t)))
     (childframe-wm-retile controller)
     (when (called-interactively-p 'any)
       (message "窗格比例已均衡"))
@@ -1432,9 +1437,9 @@ STYLE is `master', `grid' or `columns'."
       (setf (cfwm--window-floating record) nil
             (cfwm--window-popup record) nil)
       (cfwm--sync-frame-z-group controller record))
+    (cfwm--ensure-tiled-layout controller)
     (let ((base-tree (cfwm--ensure-tree controller))
           (buf (cfwm--window-buffer record)))
-      (cfwm--ensure-tiled-layout controller)
       (let* ((new-id (childframe-wm-open controller
                                          :title (cfwm--window-title record)
                                          :buffer buf

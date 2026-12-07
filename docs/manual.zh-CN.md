@@ -55,7 +55,7 @@
       └── 工作区、当前工作区、布局、叠放顺序、焦点历史
 ```
 
-四个词，后面一直用：
+五个核心概念，后文通用：
 
 | 词 | 意思 |
 | --- | --- |
@@ -120,7 +120,7 @@
 
 ## 3. 第一分钟
 
-先看顶部任务栏最右端的 `平铺 ▾`（或 `浮动 ▾`）和 mode line 右边的布局状态。
+先看顶部任务栏最右端的 `平铺 ▾`（或 `浮动 ▾`；未开启任务栏时由 mode line 显示布局标签）。
 点文字部分一键切换平铺/浮动，点 `▾` 或右键展开重排预设与单窗格浮动菜单。拖动整个窗格可以直接按住标题栏空白区（或单标签窗格的标签块）。
 
 | 做什么 | 命令 / 窗格内原生键 | 结果 |
@@ -246,7 +246,7 @@ minor mode 的键图，会让 `C-x` 前缀里只剩一个 `2`。
 | 平铺 | `tiled`（默认） | 统一由二叉分割树铺满整屏；新开窗格默认按 `childframe-wm-tile-style` 预设自动排齐，手切或拖缝后自动保留你的结构 | 拖到另一窗格半区拆分重排（单独浮起的窗格直接自由拖动） |
 | 浮动 | `floating` | 每个窗格保留独立坐标与尺寸，允许自由叠放 | 移动被拖窗格，不分割 |
 
-顶部任务栏右端（`平铺 ▾` / `浮动 ▾`）和 mode line 都显示当前布局；显示名称可通过 `childframe-wm-layout-labels` 自定义。
+顶部任务栏右端显示 `平铺 ▾` / `浮动 ▾`（开启任务栏时底部 mode line 自动避让不重复，关闭任务栏后由 mode line 接替显示）；显示名称可通过 `childframe-wm-layout-labels` 自定义。
 
 ### 一键重排预设（`childframe-wm-arrange`）
 
@@ -289,13 +289,12 @@ minor mode 的键图，会让 `C-x` 前缀里只剩一个 `2`。
 
 ## 7. 标签
 
-窗格的标题行就是标签条（没有多余的抓手图标）：每个标签一块，左侧与正文内边距对齐。
+窗格的标题行直接就是标签条：每个标签一块，左侧与正文内边距对齐。
 
 - 当前标签是亮块；其他标签保留淡淡色相并保证 WCAG AA（≥ 4.5:1）对比度
 - 已修改的文件缓冲区会在标签名后显示 `*` 标记；鼠标悬停 tooltip 显示完整文件路径、修改态与只读状态
 - 每个标签独立记住自己的光标位置（`point`）与窗口首行（`window-start`），切回时自动还原
-- 点标签块切过去；中键点标签块关掉它；缓冲区被 `kill-buffer` 杀死时对应标签自动清理
-- 每个标签占最多 20 列，放不下的折成 `+N`
+- 点标签块切过去；中键点标签块关掉它；缓冲区被 `kill-buffer` 杀死时对应标签自动清理（可见单标签窗格自动同步接替显示的缓冲区）
 - 关掉最后一个标签，窗格一起关：一个什么都显示不了的窗格没有存在的理由
 
 标签和窗格是两件事：`C-x t 2` 加标签（同一个缓冲区的第二个视图），`C-x 3` 加窗格。
@@ -357,11 +356,7 @@ minor mode 的键图，会让 `C-x` 前缀里只剩一个 `2`。
 排列区。比例存在控制器里，不影响别的控制器，也不会改掉 `childframe-wm-master-size`
 这个默认值。
 
-键盘等价是 `childframe-wm-nudge`（Shift+方向键）或 `childframe-wm-resize-focused`：在平铺布局下改的是边界，两侧互换；在浮动布局下
-只改这一块。实测（真实 GUI）：tree 下把左边窗格的右沿拖 120 像素，宽度 469 → 590，
-右侧窗格 947 → 826，两列仍对齐；平铺的主列缝拖 90 像素，`master-size`
-0.6 → 0.661，主列 852 → 939；floating 下把第二个窗格右沿拖 60 像素，只有它
-564 → 624。
+键盘等价是 `childframe-wm-nudge`（Shift+方向键）或 `childframe-wm-resize-focused`：在平铺布局下改的是共享接缝，两侧互换空间；在浮动布局或单窗格浮起态下只改这一块，拖动中按 `ESC` / `C-g` 可随时取消还原。
 
 ## 9. 工作区
 
@@ -393,17 +388,21 @@ minor mode 的键图，会让 `C-x` 前缀里只剩一个 `2`。
 | --- | --- | --- | --- | --- |
 | **工作区** | 活跃区柔和强调底，其余平底柔字 | 切换工作区（若已在当前区且在主窗态则恢复窗格） | 删除工作区（窗格自动迁移） | 重命名、新建、删除、直达该区下任意窗格 |
 | **新建 `+`** | 平底 `+` | 提示输入名称新建（回车用默认名） | — | 同左键 |
-| **窗格胶囊** | 聚焦态抬起底色+底线；最小化斜体带 `− `；浮起带 `◇ `；多标签带 `·N` | 未聚焦/最小化 → 聚焦恢复（同步退出独显/主窗态）；已聚焦 → 最小化收起 | 关闭窗格 | 聚焦/最小化、单独浮起/沉回、独显/恢复、设为主窗格、移到其他工作区、关闭 |
+| **窗格胶囊** | 聚焦态抬起底色+底线；最小化斜体带 `− `；浮起带 `◇ `；多标签带 `·N` | 未聚焦/最小化 → 聚焦恢复（同步退出独显/主窗态）；已聚焦 → 最小化收起 | 关闭窗格 | 聚焦/最小化、单独浮起/沉回、独显/恢复（浮动窗格为最大化/还原）、设为主窗格、移到其他工作区、关闭 |
 | **溢出 `+N ▾`** | 窗口变窄时折叠多余窗格 | 弹出被折叠窗格菜单一键恢复/聚焦 | — | 同左键 |
 | **布局按钮** | `平铺 ▾`（`floating` 为柔和提示底） | 点文字切换平铺/浮动；点 `▾` 弹布局与重排菜单 | 一键均衡比例 | 切换平铺/浮动、排成主副/网格/多列、均衡比例、当前窗格浮起/沉回、撤销布局 |
 | **主窗** | 仅在挂起窗格回到主窗口时高亮 | 收起当前区全部窗格回到主 Emacs，再点完整恢复 | — | 收放窗格、在新窗格打开 buffer/文件 |
 
+开启 `childframe-wm-dock-mode` 时，底部 mode line 的布局指示自动隐藏，避免与顶栏右端的 `平铺 ▾` 重复；关闭任务栏后自动恢复。
+
 ## 11. 输入浮层
 
 窗格平时复用主窗口底部的 echo area 显示普通消息（`message`、ElDoc、保存提示等），
-不会在后台常驻任何可见的输入框。只有在窗格内触发交互式输入（`M-x`、`C-x b`、
-`swiper`、`completing-read` 等）时，才会居中弹出共享输入浮层；命令完成或按 `C-g`
-取消后立刻真正隐藏（`make-frame-invisible`）并将焦点交回原窗格。
+不会在后台常驻任何可见的输入框。在窗格内触发交互式输入（`M-x`、`C-x b`、
+`swiper`、`completing-read` 等），或从顶部任务栏（`+` 新建工作区、右键重命名/删除、
+打开文件/缓冲区）与标签溢出 `+N` 发起提示时，都会居中弹出共享输入浮层；命令完成或按 `C-g`
+取消后立刻真正隐藏（`make-frame-invisible`）并将焦点交回原处。如果此时已有 minibuffer
+正在等待输入，再次点击顶栏按钮会自动聚焦现有提示而不会触发重入报错。
 
 ```elisp
 (setq childframe-wm-input-style 'popup)     ; `popup'（默认居中浮层）或 `parent'（主窗口底部）
@@ -429,7 +428,7 @@ minor mode 的键图，会让 `C-x` 前缀里只剩一个 `2`。
 
 默认 `'floating` 会在居中浮窗里显示匹配 `childframe-wm-display-buffer-regexp`
 的缓冲区（`*Help*`、`*Completions*`、`*grep*`、`*compilation*`、`*Warnings*` 等），
-不打乱当前平铺或分割树，也不会写入持久化会话；按 `q`（`quit-window` 自动 remap 到
+不打乱当前平铺布局，也不会写入持久化会话；按 `q`（`quit-window` 自动 remap 到
 `childframe-wm-quit-popup-window`）即可直接关掉弹窗并返回原窗格。
 
 ## 12. 会话
@@ -527,7 +526,7 @@ minor mode 的键图，会让 `C-x` 前缀里只剩一个 `2`。
 (etaf-mount that-buffer (lambda () (etaf-view ...)))
 ```
 
-窗格从来不知道自己显示的是什么缓冲区，所以抓手、标签、分屏、拖放、工作区、会话
+窗格从来不知道自己显示的是什么缓冲区，所以拖拽、标签、分屏、拖放、工作区、会话
 在渲染出来的页面上和在纯文本上一样工作。
 
 ## 16. 批处理与测试
@@ -539,7 +538,7 @@ minor mode 的键图，会让 `C-x` 前缀里只剩一个 `2`。
 (let* ((controller (childframe-wm-create :presenter 'null :workspaces '(main)))
        (one (childframe-wm-open controller :buffer (get-buffer "*scratch*") :title "one"))
        (two (childframe-wm-split controller one 'right)))
-  (childframe-wm-set-layout controller 'tree)
+  (childframe-wm-arrange 'grid controller)
   (mapcar (lambda (pane) (cons (plist-get pane :title) (plist-get pane :rect)))
           (childframe-wm-windows controller)))
 ```
@@ -564,8 +563,8 @@ minor mode 的键图，会让 `C-x` 前缀里只剩一个 `2`。
 | --- | --- | --- |
 | 报 `Wrong type argument: cfwm--window, nil` | 把别的控制器的窗格 id 传进来了 | 控制器和 id 一起传 |
 | 窗格还是上一套主题的颜色 | 换主题时钩子没跑到 | 开关一次主题就会重画；否则重开这个窗格 |
-| 一个窗格里出现两行标题 | 绕过了合并守卫 | 守卫挂在 `window-configuration-change-hook` 上，确认 `cfwm-surface--pane-mode` 是开着的 |
-| 回显区一直报 `Wrong type argument: cfwm--window, nil` | 重载后旧窗格的 frame 还在，记录已经没了 | 已修：窗格的标题行遇到没有记录的 frame 就不画，窗格在自己缓冲区的下一条命令里自动退场并关掉那块 frame |
+| 一个窗格里出现两行标题 | 某条命令绕过重映射在子 frame 内部拆了窗 | 单窗口合并守卫挂在 `window-configuration-change-hook` 上自动执行，确认窗格正常处于运行态即可 |
+| 手动重载后残留旧窗格 frame | 旧 frame 在新控制器里没有对应记录 | 无记录的 frame 不会重绘标题并会自动退场；通过 `delete-frame` 外部关闭的子 frame 也会由 `delete-frame-functions` 自动清理记录 |
 | 提示出现在主 frame | `childframe-wm-input-style` 设为了 `parent`，或启用了 `vertico-posframe` 等外部浮层 | 如需内置居中浮层，将 `childframe-wm-input-style` 设为 `'popup`（即时生效，无需重开窗格） |
 | 缝里露出文字 | 垫层 frame 被删了（reload 会重置它） | 任何一次重排都会重建；`M-x childframe-wm-set-tile-gap` 也能触发 |
 | `childframe-wm-set-tile-gap` 不接受这个值 | 缝宽必须是整数像素 | 给整数 |

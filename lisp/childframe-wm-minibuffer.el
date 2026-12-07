@@ -58,6 +58,12 @@
 (defvar cfwm-input--session-active nil
   "Non-nil while a minibuffer prompt started from a pane is active.")
 
+(defvar cfwm-input--force-popup nil
+  "When bound to a live parent frame, route the next prompt into the popup.")
+
+(defvar cfwm-input--pending-timer nil
+  "Pending zero-delay timer scheduled by `cfwm-input-schedule-prompt'.")
+
 (defun cfwm-input--popup-visible-p ()
   "Return non-nil when `cfwm-input--popup' is live and visible."
   (and (cfwm--live-frame-p cfwm-input--popup)
@@ -179,6 +185,7 @@
 (defun cfwm-input--popup-supported-p ()
   "Return non-nil when the centred popup minibuffer can be used."
   (and (eq childframe-wm-input-style 'popup)
+       (or (display-graphic-p) (featurep 'tty-child-frames))
        (eq (default-toplevel-value 'minibuffer-follows-selected-frame) t)))
 
 (defun cfwm-input--focus-popup ()
@@ -195,23 +202,32 @@
       (when (window-live-p mbw) (select-window mbw)))))
 
 (defun cfwm-input--reveal (&rest _)
-  "Show the centred input popup when a prompt opens from a pane."
+  "Show the centred input popup when a prompt opens from a pane or the dock."
   (when (cfwm-input--popup-supported-p)
     (let* ((msw (minibuffer-selected-window))
            (src-frame (and (window-live-p msw) (window-frame msw)))
            (from-pane (and (cfwm--live-frame-p src-frame)
                            (frame-parameter src-frame 'cfwm-window-id)))
+           (forced (and (cfwm--live-frame-p cfwm-input--force-popup)
+                        cfwm-input--force-popup))
            (nested (and cfwm-input--session-active
                         (cfwm--live-frame-p cfwm-input--popup))))
-      (when (or from-pane nested)
+      (when (or from-pane forced nested)
         (let* ((parent (cond
                         (from-pane (cfwm--top-frame src-frame))
+                        (forced (cfwm--top-frame forced))
                         ((cfwm--live-frame-p cfwm-input--parent) cfwm-input--parent)
                         (t (cfwm--top-frame (selected-frame)))))
                (popup (cfwm-input-frame parent)))
           (when (cfwm--live-frame-p popup)
-            (when (and from-pane (<= (minibuffer-depth) 1))
-              (setq cfwm-input--origin-frame src-frame))
+            (when (and (or from-pane forced) (<= (minibuffer-depth) 1))
+              (setq cfwm-input--origin-frame
+                    (cond
+                     (from-pane src-frame)
+                     ((and (cfwm--live-frame-p src-frame)
+                           (not (eq src-frame popup)))
+                      src-frame)
+                     (t parent))))
             (setq cfwm-input--session-active t
                   cfwm-input--parked nil)
             (cfwm-input--apply-geometry popup parent)
@@ -312,6 +328,74 @@
       (setq cfwm-input--popup nil
             cfwm-input--parent nil)
       (ignore-errors (delete-frame frame t)))))
+
+(defun cfwm-input--focus-active-minibuffer ()
+  "Refocus an already-active minibuffer prompt and notify the user gently."
+  (cond
+   ((and cfwm-input--session-active (cfwm--live-frame-p cfwm-input--popup))
+    (cfwm-input--focus-popup))
+   ((window-live-p (active-minibuffer-window))
+    (let* ((mbw (active-minibuffer-window))
+           (frame (window-frame mbw)))
+      (when (cfwm--live-frame-p frame)
+        (select-frame-set-input-focus frame))
+      (select-window mbw))))
+  (if (window-live-p (active-minibuffer-window))
+      (minibuffer-message " [请先完成当前输入，或按 C-g 取消]")
+    (message "请先完成当前输入，或按 C-g 取消")))
+
+(defun cfwm-input--any-pane-frame-p ()
+  "Return non-nil when any live child-frame pane currently exists."
+  (cl-some (lambda (frame)
+             (and (cfwm--live-frame-p frame)
+                  (frame-parameter frame 'cfwm-window-id)))
+           (frame-list)))
+
+(defun cfwm-input-run-prompt (parent fn &rest args)
+  "Invoke interactive prompt FN with ARGS safely, using the popup over PARENT.
+Refuses to re-enter an active minibuffer when recursive minibuffers are
+disabled, catches `quit' and `user-error' so timer callers never report
+`Error running timer', and routes dock prompts into the centred popup when
+`childframe-wm-input-style' is `popup'."
+  (if (and (> (minibuffer-depth) 0) (not enable-recursive-minibuffers))
+      (progn
+        (cfwm-input--focus-active-minibuffer)
+        nil)
+    (let* ((top (and (cfwm--live-frame-p parent) (cfwm--top-frame parent)))
+           (already-enabled (memq #'cfwm-input--reveal minibuffer-setup-hook))
+           (use-popup (and (not noninteractive) top (cfwm-input--popup-supported-p)))
+           (cfwm-input--force-popup (when use-popup top)))
+      (when (and use-popup (not already-enabled))
+        (childframe-wm-input-enable))
+      (unwind-protect
+          (condition-case err
+              (apply fn args)
+            (quit
+             (message "已取消")
+             nil)
+            (user-error
+             (message "%s" (error-message-string err))
+             nil))
+        (when (and use-popup
+                   (not already-enabled)
+                   (<= (minibuffer-depth) 0)
+                   (not (cfwm-input--any-pane-frame-p)))
+          (cfwm-input--cleanup))))))
+
+(defun cfwm-input-schedule-prompt (parent fn &rest args)
+  "Run prompt FN with ARGS on the next event tick via `cfwm-input-run-prompt'.
+Replaces any previously scheduled pending prompt so rapid clicks never collide."
+  (if noninteractive
+      (apply #'cfwm-input-run-prompt parent fn args)
+    (when (timerp cfwm-input--pending-timer)
+      (cancel-timer cfwm-input--pending-timer))
+    (setq cfwm-input--pending-timer
+          (run-at-time
+           0 nil
+           (lambda (p f a)
+             (setq cfwm-input--pending-timer nil)
+             (apply #'cfwm-input-run-prompt p f a))
+           parent fn args))))
 
 (defun cfwm-input--cleanup ()
   "Tear down the input popup once all panes close and no prompt is active."

@@ -456,6 +456,21 @@
    "name": "childframe-wm-dock-overflow-folds-excess-panes",
    "file": "tests/childframe-wm-tests.el",
    "purpose": "Narrow frames fold overflowing panes into a clickable +N overflow pill preserving hidden pane IDs."
+  },
+  {
+   "name": "childframe-wm-dock-prompt-guards-active-minibuffer-and-errors",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Dock and overflow prompts refuse minibuffer re-entry cleanly and catch quit and user-error without leaking timer errors."
+  },
+  {
+   "name": "childframe-wm-balance-locks-master-preset-and-split-from-floating",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Balancing equalizes unlocked master presets, splitting from floating preserves split direction, and zero-pane nudge errors cleanly."
+  },
+  {
+   "name": "childframe-wm-mode-line-defers-to-dock-and-pane-menu-matches-float",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Mode-line hides duplicate layout text while dock is enabled and floated pane context menus offer maximize instead of solo."
   }
  ]
 }

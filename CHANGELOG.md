@@ -7,6 +7,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Centred dock & overflow prompts**: Prompts opened from the top bar (`+`,
+  workspace rename/delete, open buffer/file) and pane tab `+N` overflow now
+  also open in the centred popup frame when `childframe-wm-input-style` is
+  `popup`, keeping prompts directly in the user's line of sight.
+- **No duplicate mode-line indicator**: Automatically hides the redundant
+  mode-line layout label while `childframe-wm-dock-mode` already displays the
+  `平铺 ▾` / `浮动 ▾` split button in the top bar; reappears automatically when
+  the dock is turned off.
+
+### Fixed
+
+- **Minibuffer re-entry & timer error leak**: Guarded all dock and overflow
+  prompt launchers against re-entering an already-active minibuffer (fixing
+  `Error running timer ... Command attempted to use minibuffer while in
+  minibuffer`), deduplicated rapid click timers, and handled `C-g` (`quit`) and
+  `user-error` cleanly without printing timer errors.
+- **External `delete-frame` pruning**: `cfwm-surface--prune` now receives the
+  frame passed to `delete-frame-functions` and prunes externally deleted child
+  frames (and stops tracking when the last pane is deleted externally) instead
+  of missing them while `frame-live-p` is still `t`.
+- **`childframe-wm-balance` on unlocked `master` preset**: Locks the balanced
+  50/50 split tree so retiling no longer immediately overwrites it back to
+  `childframe-wm-master-size`.
+- **`childframe-wm-split` from `floating` layout**: Transitions to `tiled`
+  before capturing the base split tree so the requested split side is honored.
+- **Last-tab `kill-buffer` sync on visible GUI panes**: Schedules an immediate
+  title/buffer adoption pass when the sole buffer of a visible pane is killed
+  so its tab never stays pointing at a dead buffer.
+- **Context menu & zero-pane polish**: Floated pane right-click menus now offer
+  `最大化窗格` / `取消最大化` instead of `独显此窗格`; right-click restore
+  exits solo/home cleanly; workspace-menu cross-workspace restore switches
+  workspaces before showing frames; layout-menu undo reports empty-stack
+  messages; zero-pane `childframe-wm-nudge`, `childframe-wm-tab-new-buffer`,
+  `childframe-wm-move-focused-to-workspace`, and `childframe-wm-split-focused`
+  fail fast before prompting or installing transient maps.
+
 ## [0.2.0] - 2026-12-07
 
 ### Added

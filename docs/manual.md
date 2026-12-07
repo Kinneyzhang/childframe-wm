@@ -19,7 +19,7 @@ controller ── windows ── pane ── frame ── buffer
      └── workspaces, active workspace, layout, stacking order, focus history
 ```
 
-Four words are used throughout:
+Five terms are used throughout:
 
 | Word | Meaning |
 | --- | --- |
@@ -261,7 +261,7 @@ no pane is reopened.
 
 ## 7. Tabs
 
-A pane's title row *is* the tab strip (with no extra grip icon): one chip per tab aligned with the pane's inner padding.
+A pane's title row *is* the tab strip: one chip per tab aligned with the pane's inner padding.
 
 - the current tab is a bright chip; the others keep a subtle hue while enforcing
   WCAG AA (≥ 4.5:1) text contrast
@@ -287,10 +287,10 @@ or dragging a tab from another pane.
 Tabs and panes are different things: `C-x t 2` adds a tab (a second view of the
 same buffer), `C-x 3` adds a pane.
 
-Every tab is a full pane: after switching to a second tab, the grip, the edge
-drags and `C-x 2` work there exactly as they do in the first one. When one buffer
-is shown in two panes, its title row follows the pane that has the keyboard, so
-clicking a pane shows that pane's tabs.
+Every tab is a full pane: after switching to a second tab, title-bar dragging,
+edge drags and `C-x 2` work there exactly as they do in the first one. When one
+buffer is shown in two panes, its title row follows the pane that has the
+keyboard, so clicking a pane shows that pane's tabs.
 
 ## 8. Dragging
 
@@ -336,12 +336,12 @@ its promise rather than turning into loose rectangles.
 | `tiled` (tiled pane) | moves that split's ratio (including outer ancestor splits); neighbours trade space and stay tiled | nothing: an outer edge belongs to the whole arrangement |
 | `floating` or floated pane | resizes this pane alone | the same |
 
-`childframe-wm-nudge` (Shift+arrow) or `childframe-wm-resize-focused` is the keyboard equivalent. Measured in a real frame: in `tree`
-dragging the left pane's right edge by 120 pixels took it from 469 to 590 and the
-right pane from 947 to 826, still aligned; in `tile:master` a 90 pixel drag on the
-master seam took `master-size` from 0.6 to 0.661 and the column from 852 to 939;
-in `floating` a 60 pixel drag on the second pane's right edge took only that pane
-from 564 to 624.
+`childframe-wm-nudge` (Shift+arrow) or `childframe-wm-resize-focused` is the
+keyboard equivalent: in `tiled` layout it moves the shared interior seam while
+neighbours trade space; in `floating` layout (or on a floated pane) it resizes
+only that pane. Dragging a seam updates the active workspace's split tree
+directly without mutating `childframe-wm-master-size`; press `ESC` or `C-g`
+mid-drag to cancel and revert.
 
 ## 9. Workspaces
 
@@ -379,19 +379,24 @@ All left clicks trigger cleanly on `mouse-1` release (eliminating child-frame fo
 | --- | --- | --- | --- | --- |
 | **Workspaces** | soft accent pill for active, muted text for inactive | switch (or exit home on active) | delete (migrates panes) | rename, new, delete, jump to any pane in workspace |
 | **`+`** | muted `+` | prompt for name and create | — | same as left |
-| **Panes** | elevated card + underline for focused; italic `− ` for minimized; `◇ ` for floated; `·N` for multi-tab | focus/restore (exits solo/home cleanly); minimize if already focused | close pane | focus/minimize, float/tile, solo, swap master, move workspace, close |
+| **Panes** | elevated card + underline for focused; italic `− ` for minimized; `◇ ` for floated; `·N` for multi-tab | focus/restore (exits solo/home cleanly); minimize if already focused | close pane | focus/minimize, float/tile, solo (or maximize for floated panes), swap master, move workspace, close |
 | **Overflow `+N ▾`** | shown when panes overflow | dropdown menu of all folded panes | — | same as left |
 | **Layout** | `平铺 ▾` (tinted when global `floating`) | label toggles `tiled ⇄ floating`; `▾` opens layout & arrange menu | balance ratios | toggle layout, arrange (`master`/`grid`/`columns`), balance, float/tile focused, undo |
 | **`主窗` (Home)** | highlighted strictly while parked at home | park/restore active workspace panes | — | toggle home, open buffer/file in new pane |
+
+While `childframe-wm-dock-mode` is active, the bottom mode-line layout indicator yields automatically so the layout label is never duplicated; disabling the dock restores the clickable mode-line indicator.
 
 ## 11. The prompt
 
 Panes keep the parent frame's own minibuffer for ordinary echo messages
 (`message`, ElDoc, `Wrote ...`), so idle prompts never linger behind panes.
 When an interactive prompt (`M-x`, `C-x b`, `swiper`, `completing-read`) opens
-from inside a pane, a centred overlay frame appears for the duration of the
-prompt and hides (`make-frame-invisible`) as soon as it finishes or is
-cancelled with `C-g`.
+from inside a pane — or when a taskbar prompt (`+`, workspace rename/delete,
+open buffer/file) or `+N` tab overflow picker runs — a centred overlay frame
+appears for the duration of the prompt and hides (`make-frame-invisible`) as
+soon as it finishes or is cancelled with `C-g`. Repeated clicks while a
+minibuffer prompt is already active refocus the current prompt instead of
+re-entering the minibuffer.
 
 ```elisp
 (setq childframe-wm-input-style 'popup)     ; `popup' (default) or `parent'
@@ -419,7 +424,7 @@ cleanly:
 ```
 
 In `'floating` mode, popups appear centred above the layout without disturbing
-tiled/tree panes and are omitted from saved sessions; press `q` (`quit-window`
+tiled panes and are omitted from saved sessions; press `q` (`quit-window`
 remapped to `childframe-wm-quit-popup-window`) to dismiss the popup and return
 to the previous pane.
 
@@ -531,9 +536,9 @@ into one:
 (etaf-mount that-buffer (lambda () (etaf-view ...)))
 ```
 
-The pane never learns what kind of buffer it is showing, so the grip, tabs,
-splits, drops, workspaces and sessions behave the same over a rendered page as
-over plain text.
+The pane never learns what kind of buffer it is showing, so title dragging,
+tabs, splits, drops, workspaces and sessions behave the same over a rendered
+page as over plain text.
 
 ## 16. Batch and tests
 
@@ -545,7 +550,7 @@ touches a frame, which is how the test suite runs:
 (let* ((controller (childframe-wm-create :presenter 'null :workspaces '(main)))
        (one (childframe-wm-open controller :buffer (get-buffer "*scratch*") :title "one"))
        (two (childframe-wm-split controller one 'right)))
-  (childframe-wm-set-layout controller 'tree)
+  (childframe-wm-arrange 'grid controller)
   (mapcar (lambda (pane) (cons (plist-get pane :title) (plist-get pane :rect)))
           (childframe-wm-windows controller)))
 ```
@@ -570,8 +575,8 @@ touches a frame, which is how the test suite runs:
 | --- | --- | --- |
 | `Wrong type argument: cfwm--window, nil` | a command was given a pane id from another controller | pass the controller and the id together |
 | a pane shows the previous theme's colours | the theme was changed without the hooks running | `(puthash ... )` is not needed: enabling or disabling a theme repaints; otherwise reopen the pane |
-| two title rows in one pane | something bypassed the merge guard | it runs on `window-configuration-change-hook`; check that `cfwm-surface--pane-mode` is on |
-| `Wrong type argument: cfwm--window, nil` after a reload | the old panes' frames outlived the records a new controller made | fixed: a title row for a frame with no record draws nothing, and such a pane retires itself and its frame on its next command |
+| two title rows in one pane | a command split the child frame bypassing `[remap ...]` | the single-window merge guard runs automatically on `window-configuration-change-hook`; ensure a pane is open so runtime tracking is active |
+| stale pane frame after manual reload | an old pane frame has no backing record in the current controller | panes without a backing record draw no title row and retire themselves automatically; external `delete-frame` calls prune records automatically on `delete-frame-functions` |
 | the prompt appears in the parent frame | `childframe-wm-input-style` is set to `parent`, or an external package like `vertico-posframe` is active | set `childframe-wm-input-style` to `'popup` (takes effect immediately without reopening panes) |
 | seams show text from behind | the mat frame was deleted (a reload resets it) | any retile recreates it; `M-x childframe-wm-set-tile-gap` forces one |
 | `childframe-wm-set-tile-gap` refuses a value | gap must be a whole number of pixels | pass an integer |

@@ -71,9 +71,9 @@
 ;;;###autoload (autoload 'childframe-wm-window "childframe-wm" nil nil)
 ;; Return detached public state for window ID, or nil when it is unknown.  The
 ;; plist carries :id, :title, :workspace, :rect, :maximized, :visible, :state,
-;; :close, :dismiss, :dedicated, :keys, :fit, :buffer, :active-tab and :tabs;
-;; :visible is nil for a minimized window and for one in a workspace that is not
-;; active.  The caller may retain the result.
+;; :close, :dismiss, :dedicated, :keys, :fit, :floating, :popup, :buffer,
+;; :active-tab and :tabs; :visible is nil for a minimized window and for one in
+;; a workspace that is not active.  The caller may retain the result.
 ;;
 ;; Function: childframe-wm-windows (controller)
 ;;;###autoload (autoload 'childframe-wm-windows "childframe-wm" nil nil)
@@ -152,7 +152,7 @@
 ;; Function: childframe-wm-dock-labels ()
 ;;;###autoload (autoload 'childframe-wm-dock-labels "childframe-wm" nil nil)
 ;; The dock's button labels as one string, without text properties, in the order
-;; they are drawn.  Empty when no window is open.
+;; they are drawn.  Empty when no controller is active.
 ;;
 ;; Function: childframe-wm-dock-enabled-p ()
 ;; Return non-nil when the dock is currently installed in `tab-bar-format'.
@@ -283,16 +283,16 @@
 ;;
 ;; Function: childframe-wm-drag-report ()
 ;;;###autoload (autoload 'childframe-wm-drag-report "childframe-wm" t)
-;; Show what the last boundary drags did: the layout, the tiled weights, the
+;; Show what the last boundary drags did: the layout, preset, gap, split tree,
 ;; panes and their rects, and the pointer samples the drag loop received.  It
 ;; exists for reporting a drag that does nothing, where there is no error to
 ;; read.
 ;;
 ;; Function: childframe-wm-resize-edge (controller id edge pixels)
 ;; Move the boundary at EDGE of pane ID by PIXELS, following the layout: in a
-;; tree or tile arrangement the pane across the boundary takes the difference,
-;; so everything stays tiled; a floating pane just changes size.  EDGE is one of
-;; `left', `right', `top', `bottom'.  Returns the pane's new rect.
+;; tiled layout the pane across the boundary takes the difference, so everything
+;; stays tiled; a floating pane just changes size.  EDGE is one of `left',
+;; `right', `top', `bottom'.  Returns the pane's new rect.
 ;;
 ;; Function: childframe-wm-retile (controller)
 ;; Recompute the geometry under the current layout and return how many windows
@@ -302,7 +302,8 @@
 ;; Key map of the mode line's layout indicator; a left click cycles the layout.
 ;;
 ;; Function: cfwm-layout-indicator-on ()
-;; Show the current layout in the mode line.  `childframe-wm-mode' turns it on.
+;; Show the current layout in the mode line (`childframe-wm-mode' turns it on).
+;; Automatically yields to the taskbar while `childframe-wm-dock-mode' is on.
 ;;
 ;; Function: cfwm-layout-indicator-off ()
 ;; Stop showing it.
@@ -319,8 +320,8 @@
 ;; Interactive: toggle the active controller between `tiled' and `floating'.
 ;;
 ;; Function: childframe-wm-swap-master (controller id)
-;; Make window ID the first one the `master' style places, so the next retile
-;; brings it forward.  Returns ID.
+;; Promote window ID to the primary (master/first) slot and retile, swapping in
+;; place inside custom locked split trees as well.  Returns ID.
 ;;
 ;; Function: childframe-wm-swap-master-focused ()
 ;;;###autoload (autoload 'childframe-wm-swap-master-focused "childframe-wm" t)
@@ -536,7 +537,7 @@
 ;; Close every tab of the focused pane except the active one.
 ;;
 ;; Function: childframe-wm-balance (&optional controller)
-;; Rebalance split tree ratios or reset tiled boundary weights to equal shares.
+;; Rebalance the active workspace's tiled split tree ratios to equal shares.
 ;;
 ;; Function: childframe-wm-delete-workspace (controller workspace &optional target)
 ;; Delete WORKSPACE from CONTROLLER, moving any of its panes to TARGET.
@@ -611,17 +612,22 @@
            childframe-wm-default-controller)))
 
 (defun cfwm--layout-mode-line ()
-  "Return the mode-line indicator for the active controller's layout."
-  (if-let* ((controller (cfwm--layout-controller)))
-      (propertize
-       (format " %s " (cfwm-layout-label (cfwm--controller-layout controller)))
-       'face 'mode-line-emphasis
-       'mouse-face 'mode-line-highlight
-       'help-echo (if-let* ((keys (where-is-internal #'childframe-wm-toggle-layout nil t)))
-                      (format "当前布局，点一下切换（%s）" (key-description keys))
-                    "当前布局，点一下切换（M-x childframe-wm-toggle-layout）")
-       'local-map cfwm-layout-mode-line-map)
-    ""))
+  "Return the mode-line indicator for the active controller's layout.
+Suppressed while `childframe-wm-dock-mode' is active because the top bar
+already shows the layout split button."
+  (if (and (fboundp 'childframe-wm-dock-enabled-p)
+           (childframe-wm-dock-enabled-p))
+      ""
+    (if-let* ((controller (cfwm--layout-controller)))
+        (propertize
+         (format " %s " (cfwm-layout-label (cfwm--controller-layout controller)))
+         'face 'mode-line-emphasis
+         'mouse-face 'mode-line-highlight
+         'help-echo (if-let* ((keys (where-is-internal #'childframe-wm-toggle-layout nil t)))
+                        (format "当前布局，点一下切换（%s）" (key-description keys))
+                      "当前布局，点一下切换（M-x childframe-wm-toggle-layout）")
+         'local-map cfwm-layout-mode-line-map)
+      "")))
 
 (defconst cfwm--layout-mode-line-entry '(:eval (cfwm--layout-mode-line))
   "The `global-mode-string' entry displaying the active layout.")

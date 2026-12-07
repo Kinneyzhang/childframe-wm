@@ -27,6 +27,7 @@
 (require 'childframe-wm-core)
 (require 'childframe-wm-undo)
 (require 'childframe-wm-commands)
+(require 'childframe-wm-minibuffer)
 
 (declare-function cfwm-surface--theme-changed "childframe-wm-surface" (&rest _))
 
@@ -222,11 +223,11 @@
   (seq-filter (lambda (w) (eq (cfwm--window-workspace w) workspace))
               (cfwm--stable-windows controller)))
 
-(defun cfwm-dock--pane-prefix (window &optional tiled-only)
+(defun cfwm-dock--pane-prefix (window)
   "Return the compact status prefix (`− ', `◇ ', or empty) for WINDOW."
   (cond
    ((eq (cfwm--window-state window) 'minimized) "− ")
-   ((and (or (not tiled-only) t) (cfwm--window-float-flag-p window)) "◇ ")
+   ((cfwm--window-float-flag-p window) "◇ ")
    (t "")))
 
 (defun cfwm-dock--spacer (&optional key width)
@@ -575,39 +576,57 @@
       (setq n (1+ n) name (format "work%d" n)))
     name))
 
+(defun cfwm-dock--schedule-prompt (controller fn &rest args)
+  "Schedule interactive prompt FN with ARGS safely over CONTROLLER's parent."
+  (apply #'cfwm-input-schedule-prompt
+         (and controller (cfwm--controller-parent controller))
+         fn args))
+
 (defun cfwm-dock--prompt-new-workspace (controller)
   "Prompt for a workspace name (with default) and create it in CONTROLLER."
   (when controller
-    (let* ((default (cfwm-dock--fresh-workspace-name controller))
-           (raw (if noninteractive
-                    default
-                  (string-trim
-                   (read-string (format "新建工作区名称（回车默认 %s）: " default)
-                                nil nil default))))
-           (name (intern (if (string-empty-p raw) default raw))))
-      (childframe-wm-add-workspace controller name)
-      (message "已切换到新工作区 %s（可打开缓冲区或点击其他工作区返回）" name)
-      name)))
+    (cfwm-input-run-prompt
+     (cfwm--controller-parent controller)
+     (lambda ()
+       (let* ((default (cfwm-dock--fresh-workspace-name controller))
+              (raw (if noninteractive
+                       default
+                     (string-trim
+                      (read-string (format "新建工作区名称（回车默认 %s）: " default)
+                                   nil nil default))))
+              (name (intern (if (string-empty-p raw) default raw))))
+         (childframe-wm-add-workspace controller name)
+         (message "已切换到新工作区 %s（可打开缓冲区或点击其他工作区返回）" name)
+         name)))))
 
 (defun cfwm-dock--prompt-rename-workspace (controller workspace)
   "Prompt for a new name for WORKSPACE in CONTROLLER."
-  (let ((raw (string-trim
-              (read-string (format "重命名工作区 %s 为: " workspace)
-                           (symbol-name workspace)))))
-    (when (string-empty-p raw) (user-error "工作区名称不能为空"))
-    (childframe-wm-rename-workspace controller workspace (intern raw))))
+  (when controller
+    (cfwm-input-run-prompt
+     (cfwm--controller-parent controller)
+     (lambda ()
+       (let ((raw (string-trim
+                   (read-string (format "重命名工作区 %s 为: " workspace)
+                                (symbol-name workspace)))))
+         (when (string-empty-p raw) (user-error "工作区名称不能为空"))
+         (childframe-wm-rename-workspace controller workspace (intern raw)))))))
 
 (defun cfwm-dock--confirm-delete-workspace (controller workspace)
   "Delete WORKSPACE from CONTROLLER, confirming when it contains panes."
-  (let ((spaces (cfwm--controller-workspaces controller))
-        (count (length (cfwm-dock--workspace-windows controller workspace))))
-    (if (not (cdr spaces))
-        (message "只有一个工作区，无法删除")
-      (when (or (= count 0) noninteractive
-                (y-or-n-p (format "删除工作区 %s（%d 个窗格将移至相邻工作区）? "
-                                  workspace count)))
-        (let ((dest (childframe-wm-delete-workspace controller workspace)))
-          (message "已删除工作区 %s，当前工作区：%s" workspace dest))))))
+  (when controller
+    (let ((spaces (cfwm--controller-workspaces controller))
+          (count (length (cfwm-dock--workspace-windows controller workspace))))
+      (if (not (cdr spaces))
+          (message "只有一个工作区，无法删除")
+        (cfwm-input-run-prompt
+         (cfwm--controller-parent controller)
+         (lambda ()
+           (when (or (= count 0) noninteractive
+                     (y-or-n-p (format "删除工作区 %s（%d 个窗格将移至相邻工作区）? "
+                                       workspace count)))
+             (let ((dest (childframe-wm-delete-workspace controller workspace)))
+               (message "已删除工作区 %s，当前工作区：%s" workspace dest)
+               dest))))))))
 
 ;;;; Context menus
 
@@ -660,14 +679,20 @@
                          (lambda ()
                            (childframe-wm-set-floating controller cur-id (not cur-float)))))
                  (cons "撤销上次布局"
-                       (lambda () (ignore-errors (childframe-wm-undo controller))))))))
+                       (lambda ()
+                         (condition-case err
+                             (childframe-wm-undo controller)
+                           (user-error
+                            (message "%s" (error-message-string err))))))))))
     (cfwm-dock--run-menu event "布局与重排" items)))
 
 (defun cfwm-dock--pane-menu (event controller id)
   "Show the context menu for pane ID of CONTROLLER at EVENT."
   (when-let* ((window (cfwm--window-record controller id)))
     (let* ((minimized (eq (cfwm--window-state window) 'minimized))
-           (floating (cfwm--window-float-flag-p window))
+           (float-flag (cfwm--window-float-flag-p window))
+           (floating-now (cfwm--window-floating-p controller window))
+           (maximized (and floating-now (cfwm--window-saved window)))
            (solo (cfwm--solo-active-p controller))
            (others (remq (cfwm--window-workspace window)
                          (cfwm--controller-workspaces controller)))
@@ -677,16 +702,20 @@
               (cons (if minimized "恢复并聚焦" "最小化收起")
                     (lambda ()
                       (if minimized
-                          (childframe-wm-restore controller id)
+                          (cfwm-dock--activate-pane controller id)
                         (childframe-wm-minimize controller id))))
-              (cons (if floating "沉回平铺布局" "单独浮起窗格")
+              (cons (if float-flag "沉回平铺布局" "单独浮起窗格")
                     (lambda ()
-                      (childframe-wm-set-floating controller id (not floating))))
-              (cons (if solo "恢复全部窗格" "独显此窗格")
-                    (lambda ()
-                      (childframe-wm-focus controller id)
-                      (childframe-wm-toggle-maximize-focused)))
-              (when (and (eq (cfwm--controller-layout controller) 'tiled) (not floating))
+                      (childframe-wm-set-floating controller id (not float-flag))))
+              (if floating-now
+                  (cons (if maximized "取消最大化" "最大化窗格")
+                        (lambda () (childframe-wm-toggle-maximize controller id)))
+                (cons (if solo "恢复全部窗格" "独显此窗格")
+                      (lambda ()
+                        (let ((childframe-wm-default-controller controller))
+                          (childframe-wm-focus controller id)
+                          (childframe-wm-toggle-maximize-focused)))))
+              (when (and (eq (cfwm--controller-layout controller) 'tiled) (not float-flag))
                 (cons "设为主窗格" (lambda () (childframe-wm-swap-master controller id)))))
              (when others
                (cons :sep
@@ -712,15 +741,18 @@
                     (cons (format "切换到 %s" workspace)
                           (lambda () (childframe-wm-switch-workspace controller workspace))))
                   (cons "重命名工作区…"
-                        (lambda () (run-at-time 0 nil #'cfwm-dock--prompt-rename-workspace
-                                                controller workspace)))
+                        (lambda () (cfwm-dock--schedule-prompt
+                                    controller #'cfwm-dock--prompt-rename-workspace
+                                    controller workspace)))
                   (cons "新建工作区…"
-                        (lambda () (run-at-time 0 nil #'cfwm-dock--prompt-new-workspace
-                                                controller)))
+                        (lambda () (cfwm-dock--schedule-prompt
+                                    controller #'cfwm-dock--prompt-new-workspace
+                                    controller)))
                   (if can-delete
                       (cons "删除此工作区"
-                            (lambda () (run-at-time 0 nil #'cfwm-dock--confirm-delete-workspace
-                                                    controller workspace)))
+                            (lambda () (cfwm-dock--schedule-prompt
+                                        controller #'cfwm-dock--confirm-delete-workspace
+                                        controller workspace)))
                     (cons "删除此工作区（仅剩 1 个）" nil))))
            (when panes
              (cons :sep
@@ -729,7 +761,12 @@
                                (cons (format "%s%s"
                                              (cfwm-dock--pane-prefix w)
                                              (cfwm--window-title w))
-                                     (lambda () (childframe-wm-restore controller wid)))))
+                                     (lambda ()
+                                       (if (and (eq workspace (cfwm--controller-active controller))
+                                                (cfwm--solo-active-p controller)
+                                                (eq (cfwm--window-state w) 'minimized))
+                                           (cfwm--exit-solo controller wid)
+                                         (childframe-wm-restore controller wid))))))
                            panes))))))
     (cfwm-dock--run-menu event (format "工作区 %s" workspace) items)))
 
@@ -753,12 +790,24 @@
    (list (cons (if (cfwm--home-active-p controller)
                    "恢复当前工作区窗格"
                  "收起窗格回到主窗口")
-               #'childframe-wm-home)
+               (lambda ()
+                 (let ((childframe-wm-default-controller controller))
+                   (childframe-wm-home))))
          :sep
          (cons "在新窗格打开缓冲区…"
-               (lambda () (run-at-time 0 nil #'call-interactively #'childframe-wm-open-buffer)))
+               (lambda ()
+                 (cfwm-dock--schedule-prompt
+                  controller
+                  (lambda ()
+                    (let ((childframe-wm-default-controller controller))
+                      (call-interactively #'childframe-wm-open-buffer))))))
          (cons "在新窗格打开文件…"
-               (lambda () (run-at-time 0 nil #'call-interactively #'childframe-wm-open-file))))))
+               (lambda ()
+                 (cfwm-dock--schedule-prompt
+                  controller
+                  (lambda ()
+                    (let ((childframe-wm-default-controller controller))
+                      (call-interactively #'childframe-wm-open-file)))))))))
 
 ;;;; Mouse dispatch
 
@@ -770,9 +819,7 @@
       ('pane (cfwm-dock--activate-pane controller (plist-get info :id)))
       ('workspace (cfwm-dock--switch-workspace controller (plist-get info :workspace)))
       ('ws-add
-       (if noninteractive
-           (cfwm-dock--prompt-new-workspace controller)
-         (run-at-time 0 nil #'cfwm-dock--prompt-new-workspace controller)))
+       (cfwm-dock--schedule-prompt controller #'cfwm-dock--prompt-new-workspace controller))
       ('overflow (cfwm-dock--overflow-menu event controller (plist-get info :overflow-ids)))
       ('layout-toggle
        (when controller
@@ -780,7 +827,9 @@
            (childframe-wm-set-layout controller next)
            (message "布局：%s" (cfwm-layout-label next)))))
       ('layout-menu (when controller (cfwm-dock--layout-menu event controller)))
-      ('home (childframe-wm-home)))))
+      ('home
+       (let ((childframe-wm-default-controller (or controller childframe-wm-default-controller)))
+         (childframe-wm-home))))))
 
 (defun cfwm-dock--mouse-down-1 (event)
   "Record a press on a dock pill without stealing focus from child frames."
@@ -824,8 +873,10 @@
      ((and info (eq (plist-get info :kind) 'pane))
       (childframe-wm-close (plist-get info :controller) (plist-get info :id)))
      ((and info (eq (plist-get info :kind) 'workspace))
-      (cfwm-dock--confirm-delete-workspace
-       (plist-get info :controller) (plist-get info :workspace)))
+      (let ((controller (plist-get info :controller)))
+        (cfwm-dock--schedule-prompt
+         controller #'cfwm-dock--confirm-delete-workspace
+         controller (plist-get info :workspace))))
      ((and info (memq (plist-get info :kind) '(layout-toggle layout-menu)))
       (childframe-wm-balance (plist-get info :controller)))
      (info nil)
@@ -849,7 +900,8 @@
           ((or 'layout-toggle 'layout-menu) (cfwm-dock--layout-menu event controller))
           ('overflow (cfwm-dock--overflow-menu event controller (plist-get info :overflow-ids)))
           ('home (cfwm-dock--home-menu event controller))
-          ('ws-add (run-at-time 0 nil #'cfwm-dock--prompt-new-workspace controller))
+          ('ws-add (cfwm-dock--schedule-prompt
+                    controller #'cfwm-dock--prompt-new-workspace controller))
           (_ (cfwm-dock--layout-menu event controller)))))))
 
 (defun cfwm-dock--mouse-3-up (event)

@@ -142,11 +142,12 @@
   "Prompt for a buffer and open it as a new tab of the focused pane."
   (interactive)
   (let* ((controller (cfwm--active-controller))
-         (id (cfwm--current-pane controller))
-         (name (read-buffer "Buffer for the new tab: " nil t))
-         (buffer (and name (get-buffer name))))
-    (when (and id (buffer-live-p buffer))
-      (childframe-wm-tab-add controller id buffer))))
+         (id (cfwm--current-pane controller)))
+    (unless id (user-error "No pane to add a tab to"))
+    (let* ((name (read-buffer "Buffer for the new tab: " nil t))
+           (buffer (and name (get-buffer name))))
+      (when (buffer-live-p buffer)
+        (childframe-wm-tab-add controller id buffer)))))
 
 (defun childframe-wm-tab-next-focused (&optional n)
   "Move N tabs forward inside the focused pane."
@@ -276,11 +277,13 @@
 (defun childframe-wm-move-focused-to-workspace (workspace)
   "Move the focused pane to WORKSPACE."
   (interactive
-   (list (intern (completing-read "Workspace: "
-                                  (mapcar #'symbol-name
-                                          (cfwm--controller-workspaces
-                                           (cfwm--active-controller)))
-                                  nil t))))
+   (let* ((controller (cfwm--active-controller))
+          (id (cfwm--current-pane controller)))
+     (unless id (user-error "No pane is focused"))
+     (list (intern (completing-read "Workspace: "
+                                    (mapcar #'symbol-name
+                                            (cfwm--controller-workspaces controller))
+                                    nil t)))))
   (let* ((controller (cfwm--active-controller))
          (id (cfwm--current-pane controller)))
     (unless id (user-error "No pane is focused"))
@@ -291,7 +294,10 @@
 (defun childframe-wm-split-focused (side)
   "Split the focused pane along SIDE."
   (interactive
-   (list (intern (completing-read "Side: " '("left" "right" "top" "bottom") nil t))))
+   (let* ((controller (cfwm--active-controller))
+          (id (cfwm--current-pane controller)))
+     (unless id (user-error "No pane to split"))
+     (list (intern (completing-read "Side: " '("left" "right" "top" "bottom") nil t)))))
   (let* ((controller (cfwm--active-controller))
          (id (cfwm--current-pane controller)))
     (unless id (user-error "No pane to split"))
@@ -570,12 +576,14 @@ Returns `(overlap . SCORE)', `(cone . SCORE)', or nil when not in DIRECTION."
   "Move the focused window by an arrow key, or resize it with Shift held."
   (interactive)
   (let* ((controller (cfwm--active-controller))
+         (id (cfwm--current-pane controller))
          (key (event-basic-type last-command-event))
          (resize (and (memq 'shift (event-modifiers last-command-event)) t))
          (dx (pcase key ('left (- childframe-wm-nudge-step))
                   ('right childframe-wm-nudge-step) (_ 0)))
          (dy (pcase key ('up (- childframe-wm-nudge-step))
                   ('down childframe-wm-nudge-step) (_ 0))))
+    (unless id (user-error "No pane is focused"))
     (unless (eq last-command 'childframe-wm-nudge)
       (cfwm--push-undo controller))
     (if resize

@@ -16,6 +16,7 @@
 (require 'childframe-wm-tree)
 (require 'childframe-wm-theme)
 (require 'childframe-wm-title)
+(require 'childframe-wm-minibuffer)
 (require 'childframe-wm-present)
 (require 'childframe-wm-core)
 (require 'childframe-wm-undo)
@@ -454,14 +455,17 @@ When INCLUDE-MARGINS is non-nil, also bind left/right window margins."
          (frame (and record (cfwm--window-frame record)))
          (tabs (and record (cfwm--window-tabs record))))
     (when tabs
-      (when (cfwm--live-frame-p frame)
-        (select-frame-set-input-focus frame))
-      (let* ((choices (cl-loop for tab in tabs for idx from 1
-                               collect (cons (format "%d: %s" idx (cfwm--tab-title tab))
-                                             (cfwm--tab-id tab))))
-             (chosen (completing-read "Switch to tab: " (mapcar #'car choices) nil t))
-             (tab-id (cdr (assoc chosen choices))))
-        (when tab-id (childframe-wm-tab-select controller id tab-id))))))
+      (cfwm-input-run-prompt
+       (and controller (cfwm--controller-parent controller))
+       (lambda ()
+         (when (cfwm--live-frame-p frame)
+           (select-frame-set-input-focus frame))
+         (let* ((choices (cl-loop for tab in tabs for idx from 1
+                                  collect (cons (format "%d: %s" idx (cfwm--tab-title tab))
+                                                (cfwm--tab-id tab))))
+                (chosen (completing-read "Switch to tab: " (mapcar #'car choices) nil t))
+                (tab-id (cdr (assoc chosen choices))))
+           (when tab-id (childframe-wm-tab-select controller id tab-id))))))))
 
 (defun cfwm-drag--clamp-floating-rect (controller x y w h)
   "Return a floating `(rect X Y W H)' clamped inside CONTROLLER's usable area."
@@ -925,7 +929,9 @@ When INCLUDE-MARGINS is non-nil, also bind left/right window margins."
            (let ((t0 (float-time)))
              (while (and (< (- (float-time) t0) 0.5)
                          (not (cfwm-drag--wait-step 0.02)))))
-           (run-at-time 0 nil #'cfwm-drag--pick-overflow-tab controller id))
+           (cfwm-input-schedule-prompt
+            (and controller (cfwm--controller-parent controller))
+            #'cfwm-drag--pick-overflow-tab controller id))
           ('resize (cfwm-drag-resize event id sides))
           ('tab (if (eq button 'mouse-2)
                     (progn (setq cfwm-drag--consumed-mouse-2 t)

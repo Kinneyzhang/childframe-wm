@@ -16,14 +16,16 @@ completion, major modes, and your own key bindings continue to work natively. A
 controller tracks window records, stacking order, focus history, workspaces, and
 geometry; child frames are purely its presentation layer.
 
-```
-  ┌───────────────────────────────────────────────────────────┐
-  │  notes.org*  todo.org                                     │  ← native tab-line strip
-  ├───────────────────────────────────────────────────────────┤
-  │  * [X] unified tiled & floating layouts + per-pane float  │
-  │  * [X] per-pane tabs, workspaces, undo, and sessions      │
-  │  * [X] 3-zone top bar: workspaces · panes · layout menu   │
-  └───────────────────────────────────────────────────────────┘
+```text
+  main   docs   +          Makefile   *scratch*   ◇ CHANGELOG.md          平铺 ▾   主窗
+  ┌───────────────────────────────┐  ┌───────────────────────────────────────────────────┐
+  │  Makefile                     │  │  README.md   *scratch*                            │
+  ├───────────────────────────────┤  ├───────────────────────────────────────────────────┤
+  │  all: check                   │  │  ┌───────────────────────────────┐                │
+  │  check: structure-check ...   │  │  │ ◇ CHANGELOG.md                │ ← floated pane │
+  │                               │  │  ├───────────────────────────────┤                │
+  │  ← tiled split tree (8px gap) │  │  │ ## [0.2.0] - 2026-12-07       │                │
+  └───────────────────────────────┘  └──┴───────────────────────────────┴────────────────┘
 ```
 
 ## Features
@@ -32,8 +34,8 @@ geometry; child frames are purely its presentation layer.
 - **Two simple layouts, full power**: `tiled` (default — one unified binary split tree that starts cleanly from `master`/`grid`/`columns` presets and seamlessly honors manual splits, drops, and seam drags, with one-shot `childframe-wm-arrange` presets) and `floating` (free placement). Any individual pane can also float above the tiled grid (`childframe-wm-toggle-float`) and dock back on demand.
 - **Native per-pane tabs**: Rendered in `tab-line` with zero scroll overhead, modified `*` badges, floating `◇` badges, full-path tooltips, independent per-tab `point`/`window-start` memory, `+N` overflow picker, drag-to-reorder, and drag-out to split.
 - **Direct mouse manipulation**: Drag title bars to split/dock tiled panes or slide floating panes; drag borders, fringes, corners, or the 8 px gutter (including 4-way intersections) to resize; press `ESC` or `C-g` to cancel.
-- **Productized 3-zone top bar & workspaces**: Clean flat top bar (`[workspaces +]` left, optically centred `[active panes +N ▾]` middle, `[平铺 ▾  主窗]` right when standalone; automatically coexists on the right when native Emacs `tab-bar-mode` is active). All clicks fire reliably on `mouse-1` release, focused panes toggle-minimize on click, and every control provides a native right-click menu.
-- **Transient popups & centred prompt**: Centred minibuffer overlay (`childframe-wm-input-style`) and optional `childframe-wm-display-buffer-mode` to show `*Help*`, `*grep*`, `*compilation*`, and `*Completions*` without breaking tiled layouts.
+- **Productized 3-zone top bar & workspaces**: Clean flat top bar (`[workspaces +]` left, optically centred `[active panes +N ▾]` middle, `[平铺 ▾  主窗]` right when standalone; automatically coexists on the right when native Emacs `tab-bar-mode` is active). All clicks fire reliably on `mouse-1` release, focused panes toggle-minimize on click, the bottom mode-line layout label automatically yields while the top bar is on, and every control provides a native right-click menu.
+- **Transient popups & centred prompt**: Centred minibuffer overlay (`childframe-wm-input-style`) for prompts opened from both panes and taskbar/overflow controls (with built-in minibuffer re-entry protection), plus optional `childframe-wm-display-buffer-mode` to show `*Help*`, `*grep*`, `*compilation*`, and `*Completions*` without breaking tiled layouts.
 - **Emacs-friendly key design**: No global keyboard prefix is bound by default; every action is an interactive command for you to bind as you prefer. Inside a pane, standard Emacs window/tab commands (`split-window-below`, `other-window`, `delete-window`, etc.) are automatically remapped via `[remap ...]`.
 - **Sessions & undo**: Up to 20 undo steps across layouts/tabs, plus automatic session save/restore on exit.
 
@@ -75,6 +77,13 @@ geometry; child frames are purely its presentation layer.
   (childframe-wm-display-buffer-mode 1)) ; optional: route *Help*/*grep* popups into panes
 ```
 
+### `straight.el`
+
+```elisp
+(straight-use-package
+ '(childframe-wm :type git :host github :repo "Kinneyzhang/childframe-wm"))
+```
+
 ### Manual installation
 
 ```sh
@@ -89,6 +98,19 @@ git clone https://github.com/Kinneyzhang/childframe-wm.git ~/src/childframe-wm
 ```
 
 Adding only the repository root to `load-path` is sufficient (the entry file automatically locates `lisp/`, including under native compilation `.eln`).
+
+## Top Bar & Mouse Quick Reference
+
+| Target | Left click / Drag | Middle click | Right click |
+| --- | --- | --- | --- |
+| **Workspace pill** (top-left) | Switch workspace (or exit home if active) | Delete workspace (migrates panes) | Rename, new, delete, jump to workspace panes |
+| **`+` button** (top-left) | Create workspace via centred prompt | — | Same as left click |
+| **Pane pill** (top-centre) | Focus/restore (toggle-minimize if already focused) | Close pane | Focus/minimize, float/dock, solo or maximize, swap master, move workspace, close |
+| **Overflow `+N ▾`** (top-centre) | Open dropdown of folded panes | — | Same as left click |
+| **Layout `平铺 ▾`** (top-right) | Label toggles `tiled ⇄ floating`; `▾` opens layout & preset menu | Balance split ratios | Toggle layout, arrange (`master`/`grid`/`columns`), balance, float/dock focused, undo |
+| **`主窗` (Home)** (top-right) | Park/restore active workspace panes | — | Toggle home, open buffer/file in new pane |
+| **Pane title bar / tab chip** | Drag blank bar or solo chip to split/move; drag multi-tab chip to reorder/merge/split | Close tab | — |
+| **Pane border / fringe / 8 px gutter** | Drag edge, corner, or 4-way seam to resize (`ESC`/`C-g` cancels) | — | — |
 
 ## Interactive Commands
 
@@ -139,7 +161,7 @@ Inside any pane, Emacs's standard window and tab commands (`split-window-below`,
 
 ```sh
 make setup-hooks  # install repository pre-commit and commit-msg hooks
-make check        # structure check (policy 12), zero-warning byte-compile, 90 ERT tests, API check
+make check        # structure check (policy 12), zero-warning byte-compile, 93 ERT tests, API check
 make compile      # byte-compile with warnings as errors
 make test         # run ERT acceptance tests only (uses headless `null` presenter)
 ```

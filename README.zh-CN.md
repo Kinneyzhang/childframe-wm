@@ -11,14 +11,16 @@
 
 每个窗格都是真实的 child frame，里面显示普通 Emacs buffer，因此 `isearch`、补全、各 major mode 与你原有的键位都能原生工作。窗格记录、叠放顺序、焦点历史、工作区、标签与几何状态统一由 controller 维护，frame 只是呈现层。
 
-```
-  ┌───────────────────────────────────────────────────────────┐
-  │  notes.org*  todo.org                                     │  ← 原生 tab-line 标签条
-  ├───────────────────────────────────────────────────────────┤
-  │  * [X] 平铺 / 浮动两态布局 + 一键重排预设 + 单窗格浮起       │
-  │  * [X] 窗格多标签、多工作区、撤销历史与会话恢复              │
-  │  * [X] 三段式顶栏：工作区 · 当前窗格 · 布局菜单与主窗控制     │
-  └───────────────────────────────────────────────────────────┘
+```text
+  main   docs   +          Makefile   *scratch*   ◇ CHANGELOG.md          平铺 ▾   主窗
+  ┌───────────────────────────────┐  ┌───────────────────────────────────────────────────┐
+  │  Makefile                     │  │  README.md   *scratch*                            │
+  ├───────────────────────────────┤  ├───────────────────────────────────────────────────┤
+  │  all: check                   │  │  ┌───────────────────────────────┐                │
+  │  check: structure-check ...   │  │  │ ◇ CHANGELOG.md                │ ← 单窗格浮起    │
+  │                               │  │  ├───────────────────────────────┤                │
+  │  ← 平铺分割树（8 px 缝隙）     │  │  │ ## [0.2.0] - 2026-12-07       │                │
+  └───────────────────────────────┘  └──┴───────────────────────────────┴────────────────┘
 ```
 
 ## 核心特性
@@ -27,8 +29,8 @@
 - **两态极简布局，全能不缩水**：对外只有 `tiled`（默认平铺）与 `floating`（全局浮动）两种布局。平铺底层统一走二叉分割树，新开窗格默认按 `master` / `grid` / `columns` 预设自动排齐，手切分屏或拖缝直接生效不跳模式；随时用 `childframe-wm-arrange` 一键重排，并支持任意单个窗格浮起或沉回平铺（`childframe-wm-toggle-float`）。
 - **窗格原生多标签**：基于 `tab-line` 零滚动开销渲染，支持未保存 `*` 标记、单窗格浮动 `◇` 标记、完整路径 tooltip、每标签独立光标/滚动记忆、溢出 `+N` 选择器，并支持拖拽排序、跨窗格合并与拖出拆窗格。
 - **直接鼠标交互**：平铺窗格拖标题栏拆分重排，浮动窗格拖标题栏自由移动；拖四边、左右内边距、四角或窗格间 8 px 缝隙（含十字交叉点）调整尺寸；拖动中按 `ESC` / `C-g` 取消还原。
-- **产品化三段式顶部任务栏与多工作区**：未启用原生 `tab-bar-mode` 时自动接管为左（工作区与 `+`）、中（居中当前工作区窗格与 `+N ▾` 溢出下拉）、右（`平铺 ▾` Split Button 与 `主窗`）三段式清爽顶栏；已有原生 `tab-bar` 时自动兼容收于右侧。左键统一在松手触发防焦点回抢，点当前聚焦窗格可最小化收起，右键全部提供专属管理菜单。
-- **居中输入浮层与弹窗接管**：内置居中 minibuffer 浮层（`childframe-wm-input-style`），可选启用 `childframe-wm-display-buffer-mode` 将 `*Help*`、`*grep*`、`*compilation*`、`*Completions*` 等特殊缓冲区显示为临时浮窗而不打乱平铺，按 `q` 关闭。
+- **产品化三段式顶部任务栏与多工作区**：未启用原生 `tab-bar-mode` 时自动接管为左（工作区与 `+`）、中（居中当前工作区窗格与 `+N ▾` 溢出下拉）、右（`平铺 ▾` Split Button 与 `主窗`）三段式清爽顶栏；已有原生 `tab-bar` 时自动兼容收于右侧。左键统一在松手触发防焦点回抢，点当前聚焦窗格可最小化收起，底部 mode line 自动避让不重复显示布局名，右键全部提供专属管理菜单。
+- **居中输入浮层与弹窗接管**：内置居中 minibuffer 浮层（`childframe-wm-input-style`），窗格内交互命令与顶栏/溢出提示均自动居中弹出并带防重入保护；可选启用 `childframe-wm-display-buffer-mode` 将 `*Help*`、`*grep*`、`*compilation*`、`*Completions*` 等特殊缓冲区显示为临时浮窗而不打乱平铺，按 `q` 关闭。
 - **不写死全局按键**：默认不占用任何 `C-c <字母>` 等用户保留键位；全部功能均以交互命令（`childframe-wm-*`）暴露，由用户按个人习惯自由绑定（同时提供默认未绑定的可选前缀键图 `childframe-wm-command-map`）。在窗格内部通过 `[remap ...]` 自动适配 Emacs 标准窗口与标签命令。
 - **撤销与会话持久化**：支持最多 20 步布局/标签撤销，退出 Emacs 时自动保存并可完整恢复会话。
 
@@ -70,7 +72,14 @@
   (childframe-wm-display-buffer-mode 1)) ; 可选：接管 *Help*/*grep* 等弹窗缓冲区
 ```
 
-### 方式三：手动克隆安装
+### 方式三：`straight.el`
+
+```elisp
+(straight-use-package
+ '(childframe-wm :type git :host github :repo "Kinneyzhang/childframe-wm"))
+```
+
+### 方式四：手动克隆安装
 
 ```sh
 git clone https://github.com/Kinneyzhang/childframe-wm.git ~/src/childframe-wm
@@ -84,6 +93,19 @@ git clone https://github.com/Kinneyzhang/childframe-wm.git ~/src/childframe-wm
 ```
 
 只需将仓库根目录加入 `load-path` 即可（入口文件已内置兼容 `.eln` 原生编译的 `lisp/` 自动查找逻辑）。
+
+## 顶部任务栏与鼠标速查
+
+| 位置 | 左键 / 拖动 | 中键 | 右键菜单 |
+| --- | --- | --- | --- |
+| **工作区胶囊**（左上） | 切换工作区（主窗态点当前区直接恢复） | 删除工作区（窗格自动迁移） | 重命名、新建、删除、直达该区窗格 |
+| **新建 `+`**（左上） | 居中弹窗输入名称新建工作区 | — | 同左键 |
+| **窗格胶囊**（中） | 聚焦/恢复（已聚焦再点则最小化收起） | 关闭窗格 | 聚焦/最小化、浮起/沉回、独显或最大化、设为主位、移工作区、关闭 |
+| **溢出 `+N ▾`**（中） | 下拉选择折叠窗格 | — | 同左键 |
+| **布局 `平铺 ▾`**（右上） | 点文字切换平铺/浮动；点 `▾` 展开布局与重排菜单 | 均衡分割比例 | 切换布局、主副/网格/多列重排、均衡、浮起/沉回、撤销 |
+| **主窗**（右上） | 收起当前区全部窗格回主窗口（再点恢复） | — | 收放窗格、在新窗格打开 buffer/文件 |
+| **窗格标题栏 / 标签块** | 拖空白条或单标签块分屏/移动；拖多标签块排序/合并/拆出 | 关闭标签 | — |
+| **四边 / 左右内边距 / 8 px 缝隙** | 拖边沿、四角或十字交叉点缩放（`ESC`/`C-g` 取消还原） | — | — |
 
 ## 常用命令
 
@@ -134,7 +156,7 @@ git clone https://github.com/Kinneyzhang/childframe-wm.git ~/src/childframe-wm
 
 ```sh
 make setup-hooks  # 安装仓库 pre-commit 与 commit-msg 钩子
-make check        # 结构策略检查（policy 12）、零警告字节编译、90 个 ERT 用例、公开 API 核对
+make check        # 结构策略检查（policy 12）、零警告字节编译、93 个 ERT 用例、公开 API 核对
 make compile      # 字节编译（警告即错误）
 make test         # 仅运行 ERT 验收测试（走 headless null presenter）
 ```
@@ -151,7 +173,7 @@ make test         # 仅运行 ERT 验收测试（走 headless null presenter）
 
 1. 更新 [childframe-wm.el](childframe-wm.el) 中的 `;; Version:`，并在 [CHANGELOG.md](CHANGELOG.md) 中整理对应版本发布说明。
 2. 本地执行 `make check` 确认零错误零警告。
-3. 提交版本更新并推送 `main`，再打上与 `Version` 一致的标签（如 `v0.1.0`）并推送。
+3. 提交版本更新并推送 `main`，再打上与 `Version` 一致的标签（如 `vX.Y.Z`）并推送。
 4. [Release 工作流](.github/workflows/release.yml) 会自动校验标签与 `Version` 一致性、运行 `make check`、打包发布归档与 `SHA256SUMS.txt` 并生成 GitHub Release。
 
 ## 许可
