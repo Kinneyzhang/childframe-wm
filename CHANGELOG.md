@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-08
+
 ### Changed
 
 - **Distinct top-bar visual grammar & hierarchical coexist switcher**:
@@ -195,7 +197,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fix directional focus alignment, forward same-pane tab moves, dead-buffer
   session restore pruning, and `tree-drop` undo from `tile` layout.
 
-[Unreleased]: https://github.com/Kinneyzhang/childframe-wm/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/Kinneyzhang/childframe-wm/compare/v0.2.2...HEAD
+[0.2.2]: https://github.com/Kinneyzhang/childframe-wm/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/Kinneyzhang/childframe-wm/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/Kinneyzhang/childframe-wm/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/Kinneyzhang/childframe-wm/releases/tag/v0.1.0
