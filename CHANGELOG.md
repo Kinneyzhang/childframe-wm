@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-12
+
 ### Fixed
 
 - **On-demand top bar (no empty `tab-bar` row with zero panes)**: Enabling
@@ -208,7 +210,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fix directional focus alignment, forward same-pane tab moves, dead-buffer
   session restore pruning, and `tree-drop` undo from `tile` layout.
 
-[Unreleased]: https://github.com/Kinneyzhang/childframe-wm/compare/v0.2.2...HEAD
+[Unreleased]: https://github.com/Kinneyzhang/childframe-wm/compare/v0.2.3...HEAD
+[0.2.3]: https://github.com/Kinneyzhang/childframe-wm/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/Kinneyzhang/childframe-wm/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/Kinneyzhang/childframe-wm/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/Kinneyzhang/childframe-wm/compare/v0.1.0...v0.2.0
