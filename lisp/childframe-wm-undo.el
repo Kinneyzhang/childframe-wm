@@ -207,6 +207,7 @@
                      (cfwm--window-frame window))
             (cfwm-present-move presenter (cfwm--window-frame window)
                                (cfwm--window-rect window))))
+        (cfwm-present-refresh-dock)
         (childframe-wm-retile controller)
         (cfwm-undo--select-focus controller snapshot)
         (cfwm-present-refresh-dock)

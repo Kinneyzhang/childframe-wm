@@ -298,14 +298,28 @@ layout that does not rearrange it; tiling and tree placement have their own."
       (kill-buffer buffer))))
 
 (ert-deftest childframe-wm-dock-mode-edits-the-tab-bar ()
-  "The dock mode adds its formatter to the tab bar and takes it away again."
-  (unwind-protect
-      (progn
-        (childframe-wm-dock-mode 1)
-        (should (childframe-wm-dock-enabled-p))
-        (childframe-wm-dock-mode -1)
-        (should-not (childframe-wm-dock-enabled-p)))
-    (childframe-wm-dock-mode -1)))
+  "The dock mode mounts into the tab bar on demand when panes exist and removes itself cleanly."
+  (let* ((saved-mode (bound-and-true-p tab-bar-mode))
+         (saved-fmt (copy-sequence tab-bar-format))
+         (childframe-wm-default-controller
+          (childframe-wm-create :presenter 'null :workspaces '(main) :layout 'tiled))
+         (c childframe-wm-default-controller)
+         (buf (cfwm-tests--buffer "*dock-mode-edit*")))
+    (unwind-protect
+        (progn
+          (when (bound-and-true-p tab-bar-mode) (tab-bar-mode -1))
+          (childframe-wm-dock-mode 1)
+          (should-not (childframe-wm-dock-enabled-p))
+          (should-not (bound-and-true-p tab-bar-mode))
+          (let ((w1 (childframe-wm-open c :buffer buf :title "d-edit")))
+            (should (childframe-wm-dock-enabled-p))
+            (childframe-wm-dock-mode -1)
+            (should-not (childframe-wm-dock-enabled-p))
+            (childframe-wm-close c w1)))
+      (childframe-wm-dock-mode -1)
+      (setq tab-bar-format saved-fmt)
+      (tab-bar-mode (if saved-mode 1 -1))
+      (kill-buffer buf))))
 
 (ert-deftest childframe-wm-nudge-moves-and-resizes ()
   "One arrow key moves the focused window, Shift plus an arrow resizes it."
@@ -1555,16 +1569,33 @@ to the frame's own commands."
 
 (ert-deftest childframe-wm-dock-preserves-existing-align-right ()
   "Disabling the dock preserves a pre-existing `tab-bar-format-align-right'."
-  (let ((tab-bar-format '(tab-bar-format-tabs
-                          tab-bar-format-align-right
-                          tab-bar-format-global)))
-    (childframe-wm-dock-mode 1)
-    (childframe-wm-dock-mode -1)
-    (should (memq 'tab-bar-format-align-right tab-bar-format)))
-  (let ((tab-bar-format '(tab-bar-format-tabs)))
-    (childframe-wm-dock-mode 1)
-    (childframe-wm-dock-mode -1)
-    (should-not (memq 'tab-bar-format-align-right tab-bar-format))))
+  (let* ((saved-mode (bound-and-true-p tab-bar-mode))
+         (saved-fmt (copy-sequence tab-bar-format))
+         (childframe-wm-default-controller
+          (childframe-wm-create :presenter 'null :workspaces '(main) :layout 'tiled))
+         (c childframe-wm-default-controller)
+         (buf (cfwm-tests--buffer "*dock-align*"))
+         (w1 (childframe-wm-open c :buffer buf :title "align")))
+    (unwind-protect
+        (progn
+          (tab-bar-mode 1)
+          (let ((tab-bar-format '(tab-bar-format-tabs
+                                  tab-bar-format-align-right
+                                  tab-bar-format-global)))
+            (childframe-wm-dock-mode 1)
+            (should (childframe-wm-dock-enabled-p))
+            (childframe-wm-dock-mode -1)
+            (should (memq 'tab-bar-format-align-right tab-bar-format)))
+          (let ((tab-bar-format '(tab-bar-format-tabs)))
+            (childframe-wm-dock-mode 1)
+            (should (childframe-wm-dock-enabled-p))
+            (childframe-wm-dock-mode -1)
+            (should-not (memq 'tab-bar-format-align-right tab-bar-format))))
+      (childframe-wm-dock-mode -1)
+      (when (childframe-wm-window c w1) (childframe-wm-close c w1))
+      (setq tab-bar-format saved-fmt)
+      (tab-bar-mode (if saved-mode 1 -1))
+      (kill-buffer buf))))
 
 (ert-deftest childframe-wm-display-buffer-routes-popups-and-quits ()
   "Routing special buffers keeps tiles intact and `quit-popup-window' closes it."
@@ -1859,8 +1890,13 @@ to the frame's own commands."
 
 (ert-deftest childframe-wm-dock-standalone-and-coexist-modes ()
   "Standalone mode owns the 3-zone bar and restores original format; coexist preserves user tabs."
-  (let ((saved-mode (bound-and-true-p tab-bar-mode))
-        (saved-fmt (copy-sequence tab-bar-format)))
+  (let* ((saved-mode (bound-and-true-p tab-bar-mode))
+         (saved-fmt (copy-sequence tab-bar-format))
+         (childframe-wm-default-controller
+          (childframe-wm-create :presenter 'null :workspaces '(main) :layout 'tiled))
+         (c childframe-wm-default-controller)
+         (buf (cfwm-tests--buffer "*dock-sc*"))
+         (w1 (childframe-wm-open c :buffer buf :title "sc")))
     (unwind-protect
         (progn
           ;; Standalone: tab-bar-mode initially off
@@ -1884,8 +1920,10 @@ to the frame's own commands."
           (should-not (childframe-wm-dock-enabled-p))
           (should (equal '(tab-bar-format-tabs tab-bar-format-add-tab) tab-bar-format)))
       (childframe-wm-dock-mode -1)
+      (when (childframe-wm-window c w1) (childframe-wm-close c w1))
       (setq tab-bar-format saved-fmt)
-      (tab-bar-mode (if saved-mode 1 -1)))))
+      (tab-bar-mode (if saved-mode 1 -1))
+      (kill-buffer buf))))
 
 (ert-deftest childframe-wm-dock-overflow-folds-excess-panes ()
   "Narrow frames fold overflowing panes into a clickable `+N ▾' pill with hidden ids."
@@ -2248,6 +2286,63 @@ to the frame's own commands."
         (when (childframe-wm-window c w2) (childframe-wm-close c w2))
         (kill-buffer b1)
         (kill-buffer b2)))))
+
+(ert-deftest childframe-wm-dock-hides-tab-bar-when-no-panes-open ()
+  "Enabling dock mode never opens an empty tab bar before panes exist and hides it when the last pane closes."
+  (let* ((saved-mode (bound-and-true-p tab-bar-mode))
+         (saved-fmt (copy-sequence tab-bar-format))
+         (saved-style childframe-wm-dock-style)
+         (childframe-wm-default-controller
+          (childframe-wm-create :presenter 'null :workspaces '(main docs) :layout 'tiled))
+         (c childframe-wm-default-controller)
+         (b1 (cfwm-tests--buffer "*od-1*")))
+    (unwind-protect
+        (progn
+          ;; Standalone: tab-bar stays off at zero panes, turns on on open, stays on at Home/minimized, turns off on last close
+          (when (bound-and-true-p tab-bar-mode) (tab-bar-mode -1))
+          (setq childframe-wm-dock-style 'auto
+                tab-bar-format '(tab-bar-format-tabs tab-bar-format-add-tab))
+          (childframe-wm-dock-mode 1)
+          (should-not (bound-and-true-p tab-bar-mode))
+          (should-not (childframe-wm-dock-enabled-p))
+          (should (equal '(tab-bar-format-tabs tab-bar-format-add-tab) tab-bar-format))
+          (let ((w1 (childframe-wm-open c :buffer b1 :title "Alpha")))
+            (should (bound-and-true-p tab-bar-mode))
+            (should (childframe-wm-dock-enabled-p))
+            ;; Minimizing or parking at Home keeps the dock visible so user can restore
+            (childframe-wm-minimize c w1)
+            (should (childframe-wm-dock-enabled-p))
+            (childframe-wm-restore c w1)
+            (childframe-wm-home)
+            (should (childframe-wm-dock-enabled-p))
+            (childframe-wm-home)
+            ;; Closing last pane hides the dock and turns off tab-bar-mode we owned
+            (childframe-wm-close c w1)
+            (should-not (childframe-wm-dock-enabled-p))
+            (should-not (bound-and-true-p tab-bar-mode))
+            (should (equal '(tab-bar-format-tabs tab-bar-format-add-tab) tab-bar-format))
+            ;; Undoing last close reopens pane and remounts the dock automatically
+            (childframe-wm-undo c)
+            (should (childframe-wm-dock-enabled-p))
+            (should (bound-and-true-p tab-bar-mode))
+            (childframe-wm-close c w1)
+            (should-not (childframe-wm-dock-enabled-p))
+            (should-not (bound-and-true-p tab-bar-mode)))
+          ;; User-owned tab-bar-mode: closing last pane unmounts dock but keeps user's tab-bar-mode ON
+          (tab-bar-mode 1)
+          (setq tab-bar-format '(tab-bar-format-tabs tab-bar-format-add-tab))
+          (let ((w2 (childframe-wm-open c :buffer b1 :title "Beta")))
+            (should (childframe-wm-dock-enabled-p))
+            (should (memq 'childframe-wm-dock-tabs tab-bar-format))
+            (childframe-wm-close c w2)
+            (should-not (childframe-wm-dock-enabled-p))
+            (should (bound-and-true-p tab-bar-mode))
+            (should (equal '(tab-bar-format-tabs tab-bar-format-add-tab) tab-bar-format))))
+      (childframe-wm-dock-mode -1)
+      (setq childframe-wm-dock-style saved-style
+            tab-bar-format saved-fmt)
+      (tab-bar-mode (if saved-mode 1 -1))
+      (kill-buffer b1))))
 
 (provide 'childframe-wm-tests)
 ;;; childframe-wm-tests.el ends here

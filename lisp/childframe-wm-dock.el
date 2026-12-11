@@ -43,7 +43,7 @@
   "The currently focused pane pill in the active workspace."
   :group 'childframe-wm)
 
-(defface cfwm-dock-entry-minimized '((t :inherit (tab-bar shadow) :slant italic))
+(defface cfwm-dock-entry-minimized '((t :inherit (tab-bar shadow) :slant italic :underline nil))
   "A minimized pane pill in the active workspace."
   :group 'childframe-wm)
 
@@ -97,13 +97,8 @@ on the right."
                  (const :tag "Always coexist on right" coexist))
   :set (lambda (sym val)
          (set-default sym val)
-         (when (and (fboundp 'childframe-wm-dock-enabled-p)
-                    (childframe-wm-dock-enabled-p))
-           (let ((owned cfwm-dock--owns-tab-bar))
-             (setq cfwm-dock--owns-tab-bar nil)
-             (childframe-wm-dock-disable)
-             (setq cfwm-dock--owns-tab-bar owned)
-             (childframe-wm-dock-enable))))
+         (when (fboundp 'cfwm-dock-sync)
+           (cfwm-dock-sync 'remount)))
   :group 'childframe-wm)
 
 (defcustom childframe-wm-home-label "Home"
@@ -254,6 +249,25 @@ Three semantic roles stay visually distinct in every theme:
              (let ((owner (cfwm--controller-parent childframe-wm-default-controller)))
                (or (null owner) (not (cfwm--live-frame-p owner)) (eq owner frame)))
              childframe-wm-default-controller))))
+
+(defun cfwm-dock--active-controllers ()
+  "Return live controllers bound to any top-level frame or default controller."
+  (let ((found nil))
+    (dolist (frame (frame-list))
+      (when (and (cfwm--live-frame-p frame) (not (frame-parent frame)))
+        (when-let* ((ctrl (cfwm-dock--controller frame)))
+          (when (cfwm--controller-p ctrl)
+            (cl-pushnew ctrl found :test #'eq)))))
+    (when (and (boundp 'childframe-wm-default-controller)
+               (cfwm--controller-p childframe-wm-default-controller))
+      (cl-pushnew childframe-wm-default-controller found :test #'eq))
+    found))
+
+(defun cfwm-dock--has-panes-p ()
+  "Return non-nil when any active controller currently manages at least one pane."
+  (cl-some (lambda (controller)
+             (> (hash-table-count (cfwm--controller-windows controller)) 0))
+           (cfwm-dock--active-controllers)))
 
 (defun cfwm-dock--has-custom-tab-bar-p (items)
   "Return non-nil when `tab-bar-format' ITEMS contains custom user widgets."
@@ -578,9 +592,10 @@ Three semantic roles stay visually distinct in every theme:
   (let* ((frame (cfwm-dock--frame))
          (controller (cfwm-dock--controller frame)))
     (cond
-     ((cfwm-dock--yield-to-native-p frame)
+     ((or (null controller)
+          (= (hash-table-count (cfwm--controller-windows controller)) 0)
+          (cfwm-dock--yield-to-native-p frame))
       (cfwm-dock--eval-format-items (car (cfwm-dock--split-saved-format))))
-     ((null controller) nil)
      (t
       (let* ((frame-px (frame-pixel-width frame))
              (gap (cfwm-dock--zone-gap frame))
@@ -603,11 +618,17 @@ Three semantic roles stay visually distinct in every theme:
 (defun cfwm-dock-format-right ()
   "Standalone `tab-bar-format' entry for the right control zone."
   (let* ((frame (cfwm-dock--frame))
-         (controller (cfwm-dock--controller frame)))
-    (if (cfwm-dock--yield-to-native-p frame)
-        (append (cfwm-dock--eval-format-items (cdr (cfwm-dock--split-saved-format)))
-                (when controller (cfwm-dock--coexist-entries controller frame)))
-      (when controller (cfwm-dock--control-items controller)))))
+         (controller (cfwm-dock--controller frame))
+         (has-panes (and controller
+                         (> (hash-table-count (cfwm--controller-windows controller)) 0))))
+    (cond
+     ((not has-panes)
+      (cfwm-dock--eval-format-items (cdr (cfwm-dock--split-saved-format))))
+     ((cfwm-dock--yield-to-native-p frame)
+      (append (cfwm-dock--eval-format-items (cdr (cfwm-dock--split-saved-format)))
+              (cfwm-dock--coexist-entries controller frame)))
+     (t
+      (cfwm-dock--control-items controller)))))
 
 (defun cfwm-dock--coexist-entries (controller frame)
   "Return right-aligned hierarchical dock entries for coexist mode on FRAME.
@@ -635,7 +656,8 @@ Layout order follows container-to-content hierarchy:
   "Return all visible dock `tab-bar-format' entries for the selected frame."
   (let* ((frame (cfwm-dock--frame))
          (controller (cfwm-dock--controller frame)))
-    (when controller
+    (when (and controller
+               (> (hash-table-count (cfwm--controller-windows controller)) 0))
       (if (cfwm-dock--standalone-p frame)
           (append (cfwm-dock-format-left) (cfwm-dock-format-right))
         (cfwm-dock--coexist-entries controller frame)))))
@@ -1119,73 +1141,108 @@ Layout order follows container-to-content hierarchy:
                (not (eql (frame-parameter frame 'tab-bar-lines) 0)))
       (set-frame-parameter frame 'tab-bar-lines 0))))
 
+(defun cfwm-dock--mount (&optional force)
+  "Install the adaptive dock into `tab-bar-format' and redraw.
+Does nothing when already installed unless FORCE is non-nil."
+  (if (and (childframe-wm-dock-enabled-p) (not force))
+      (cfwm-dock--strip-child-tab-bars)
+    (unless (bound-and-true-p tab-bar-mode)
+      (setq cfwm-dock--owns-tab-bar t)
+      (tab-bar-mode 1))
+    (cfwm-dock--strip-child-tab-bars)
+    (cfwm-dock--restyle)
+    (when (fboundp 'cfwm-surface--theme-changed)
+      (add-hook 'enable-theme-functions #'cfwm-surface--theme-changed)
+      (add-hook 'disable-theme-functions #'cfwm-surface--theme-changed))
+    (let* ((base (if cfwm-dock--standalone-active
+                     (or cfwm-dock--saved-tab-bar-format
+                         (default-value 'tab-bar-format))
+                   tab-bar-format))
+           (cleaned (seq-remove
+                     (lambda (item)
+                       (memq item '(childframe-wm-dock-tabs
+                                    cfwm-dock-format-left
+                                    cfwm-dock-format-right)))
+                     base)))
+      (if (pcase childframe-wm-dock-style
+            ('coexist nil)
+            ('standalone t)
+            (_ (and cfwm-dock--owns-tab-bar
+                    (<= (length (ignore-errors (tab-bar-tabs))) 1)
+                    (not (cfwm-dock--has-custom-tab-bar-p cleaned)))))
+          (progn
+            (unless cfwm-dock--standalone-active
+              (setq cfwm-dock--saved-tab-bar-format (copy-sequence cleaned)))
+            (setq cfwm-dock--standalone-active t
+                  cfwm-dock--added-align-right nil
+                  tab-bar-format '(cfwm-dock-format-left
+                                   tab-bar-format-align-right
+                                   cfwm-dock-format-right)))
+        (setq cfwm-dock--standalone-active nil
+              cfwm-dock--saved-tab-bar-format nil)
+        (if (memq 'tab-bar-format-align-right cleaned)
+            (setq cfwm-dock--added-align-right nil
+                  tab-bar-format (append cleaned '(childframe-wm-dock-tabs)))
+          (setq cfwm-dock--added-align-right t
+                tab-bar-format (append cleaned
+                                       '(tab-bar-format-align-right
+                                         childframe-wm-dock-tabs))))))
+    (force-mode-line-update t)))
+
+(defun cfwm-dock--unmount ()
+  "Remove the dock from `tab-bar-format' and restore the prior tab-bar setup."
+  (when (childframe-wm-dock-enabled-p)
+    (if cfwm-dock--standalone-active
+        (setq tab-bar-format (or cfwm-dock--saved-tab-bar-format
+                                 (default-value 'tab-bar-format))
+              cfwm-dock--standalone-active nil
+              cfwm-dock--saved-tab-bar-format nil)
+      (setq tab-bar-format (seq-remove
+                            (lambda (item)
+                              (memq item '(childframe-wm-dock-tabs
+                                           cfwm-dock-format-left
+                                           cfwm-dock-format-right)))
+                            tab-bar-format))
+      (when cfwm-dock--added-align-right
+        (setq cfwm-dock--added-align-right nil
+              tab-bar-format (remove 'tab-bar-format-align-right tab-bar-format))))
+    (when cfwm-dock--owns-tab-bar
+      (setq cfwm-dock--owns-tab-bar nil)
+      (when (<= (length (ignore-errors (tab-bar-tabs))) 1)
+        (tab-bar-mode -1)))
+    (when (and (fboundp 'cfwm-surface--theme-changed)
+               (not (and (fboundp 'cfwm-surface--frames)
+                         (cfwm-surface--frames))))
+      (remove-hook 'enable-theme-functions #'cfwm-surface--theme-changed)
+      (remove-hook 'disable-theme-functions #'cfwm-surface--theme-changed))
+    (force-mode-line-update t))
+  (setq cfwm-dock--pressed nil
+        cfwm-dock--consumed-mouse-3 nil))
+
+(defun cfwm-dock-sync (&optional remount)
+  "Mount or unmount the dock on demand according to mode and active panes.
+When REMOUNT is non-nil and the dock is already mounted, reinstall it to
+apply style or format changes without losing tab-bar ownership."
+  (if (and (bound-and-true-p childframe-wm-dock-mode)
+           (cfwm-dock--has-panes-p))
+      (cond
+       ((not (childframe-wm-dock-enabled-p))
+        (cfwm-dock--mount))
+       (remount
+        (let ((owned cfwm-dock--owns-tab-bar))
+          (setq cfwm-dock--owns-tab-bar nil)
+          (cfwm-dock--unmount)
+          (setq cfwm-dock--owns-tab-bar owned)
+          (cfwm-dock--mount t))))
+    (cfwm-dock--unmount)))
+
 (defun childframe-wm-dock-enable ()
-  "Install the adaptive dock in `tab-bar-format' and redraw."
-  (unless (bound-and-true-p tab-bar-mode)
-    (setq cfwm-dock--owns-tab-bar t)
-    (tab-bar-mode 1))
-  (cfwm-dock--strip-child-tab-bars)
-  (cfwm-dock--restyle)
-  (when (fboundp 'cfwm-surface--theme-changed)
-    (add-hook 'enable-theme-functions #'cfwm-surface--theme-changed)
-    (add-hook 'disable-theme-functions #'cfwm-surface--theme-changed))
-  (let* ((base (if cfwm-dock--standalone-active
-                   (or cfwm-dock--saved-tab-bar-format
-                       (default-value 'tab-bar-format))
-                 tab-bar-format))
-         (cleaned (seq-remove
-                   (lambda (item)
-                     (memq item '(childframe-wm-dock-tabs
-                                  cfwm-dock-format-left
-                                  cfwm-dock-format-right)))
-                   base)))
-    (if (pcase childframe-wm-dock-style
-          ('coexist nil)
-          ('standalone t)
-          (_ (and cfwm-dock--owns-tab-bar
-                  (<= (length (ignore-errors (tab-bar-tabs))) 1)
-                  (not (cfwm-dock--has-custom-tab-bar-p cleaned)))))
-        (progn
-          (unless cfwm-dock--standalone-active
-            (setq cfwm-dock--saved-tab-bar-format (copy-sequence cleaned)))
-          (setq cfwm-dock--standalone-active t
-                cfwm-dock--added-align-right nil
-                tab-bar-format '(cfwm-dock-format-left
-                                 tab-bar-format-align-right
-                                 cfwm-dock-format-right)))
-      (setq cfwm-dock--standalone-active nil
-            cfwm-dock--saved-tab-bar-format nil)
-      (if (memq 'tab-bar-format-align-right cleaned)
-          (setq cfwm-dock--added-align-right nil
-                tab-bar-format (append cleaned '(childframe-wm-dock-tabs)))
-        (setq cfwm-dock--added-align-right t
-              tab-bar-format (append cleaned
-                                     '(tab-bar-format-align-right
-                                       childframe-wm-dock-tabs))))))
-  (force-mode-line-update t))
+  "Arm the on-demand taskbar and mount immediately if panes are already open."
+  (cfwm-dock-sync 'remount))
 
 (defun childframe-wm-dock-disable ()
-  "Remove the dock from `tab-bar-format' and restore the prior tab-bar setup."
-  (if cfwm-dock--standalone-active
-      (setq tab-bar-format (or cfwm-dock--saved-tab-bar-format
-                               (default-value 'tab-bar-format))
-            cfwm-dock--standalone-active nil
-            cfwm-dock--saved-tab-bar-format nil)
-    (setq tab-bar-format (seq-remove
-                          (lambda (item)
-                            (memq item '(childframe-wm-dock-tabs
-                                         cfwm-dock-format-left
-                                         cfwm-dock-format-right)))
-                          tab-bar-format))
-    (when cfwm-dock--added-align-right
-      (setq cfwm-dock--added-align-right nil
-            tab-bar-format (remove 'tab-bar-format-align-right tab-bar-format))))
-  (when cfwm-dock--owns-tab-bar
-    (setq cfwm-dock--owns-tab-bar nil)
-    (tab-bar-mode -1))
-  (setq cfwm-dock--pressed nil
-        cfwm-dock--consumed-mouse-3 nil)
-  (force-mode-line-update t))
+  "Disarm and unmount the taskbar, restoring the prior tab-bar setup."
+  (cfwm-dock--unmount))
 
 (provide 'childframe-wm-dock)
 ;;; childframe-wm-dock.el ends here

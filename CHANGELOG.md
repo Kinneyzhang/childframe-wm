@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **On-demand top bar (no empty `tab-bar` row with zero panes)**: Enabling
+  `childframe-wm-dock-mode` in user init no longer turns on `tab-bar-mode` or
+  shows a blank grey `tab-bar` strip when zero panes exist. The dock mounts
+  automatically before the first pane is placed, stays visible while panes are
+  minimized or parked at `Home`, and unmounts cleanly once the last pane closes
+  (turning `tab-bar-mode` back off only when the dock itself enabled it and no
+  extra native tabs were created). Also hides the mode-line layout indicator
+  when zero panes are open.
+
 ## [0.2.2] - 2026-12-08
 
 ### Changed

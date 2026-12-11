@@ -29,7 +29,7 @@
 - **两态极简布局，全能不缩水**：对外只有 `tiled`（默认平铺）与 `floating`（全局浮动）两种布局。平铺底层统一走二叉分割树，新开窗格默认按 `master` / `grid` / `columns` 预设自动排齐，手切分屏或拖缝直接生效不跳模式；随时用 `childframe-wm-arrange` 一键重排，并支持任意单个窗格浮起或沉回平铺（`childframe-wm-toggle-float`）。
 - **窗格原生多标签**：基于 `tab-line` 零滚动开销渲染，支持未保存 `*` 标记、单窗格浮动 `◇` 标记、完整路径 tooltip、每标签独立光标/滚动记忆、溢出 `+N` 选择器，并支持拖拽排序、跨窗格合并与拖出拆窗格。
 - **直接鼠标交互**：平铺窗格拖标题栏拆分重排，浮动窗格拖标题栏自由移动；拖四边、左右内边距、四角或窗格间 8 px 缝隙（含十字交叉点）调整尺寸；拖动中按 `ESC` / `C-g` 取消还原。
-- **产品化三段式顶部任务栏与多工作区**：三类元素采用严格隔离的视觉语法，左区为编号实心强调色工作区徽章（`1:main`）与 `+`，中区为唯一带中性卡片底与强调底线的聚焦窗格（打开态正体细底线，最小化暗色斜体无底线，窄窗自动收成 `+N ▾`），右区为透明底 1 px 细描边布局 Split Button（`⊞ Tiled ▾` / `◇ Floating ▾`）与幽灵 `Home`。已有原生 `tab-bar` 或自定义顶栏组件时自动退居右侧共存为 `1:main ▾ › 窗格 │ ⊞ Tiled ▾ Home`（亦可通过 `childframe-wm-dock-style` 显式指定）。默认界面统一英文，支持通过 `childframe-wm-layout-labels` 与 `childframe-wm-home-label` 定制；底部父 frame mode line 直接实时代理聚焦窗格，回显区保持干净。
+- **按需显隐的三段式顶部任务栏与多工作区**：平时未打开任何窗格时完全隐身（不强开 `tab-bar-mode`、不留顶部空行），打开第一个窗格自动亮出，关闭最后一个窗格自动收起并还原原本 `tab-bar` 状态。三类元素采用严格隔离的视觉语法，左区为编号实心强调色工作区徽章（`1:main`）与 `+`，中区为唯一带中性卡片底与强调底线的聚焦窗格（打开态正体细底线，最小化暗色斜体无底线，窄窗自动收成 `+N ▾`），右区为透明底 1 px 细描边布局 Split Button（`⊞ Tiled ▾` / `◇ Floating ▾`）与幽灵 `Home`。已有原生 `tab-bar` 或自定义顶栏组件时自动退居右侧共存为 `1:main ▾ › 窗格 │ ⊞ Tiled ▾ Home`（亦可通过 `childframe-wm-dock-style` 显式指定）。默认界面统一英文，支持通过 `childframe-wm-layout-labels` 与 `childframe-wm-home-label` 定制；底部父 frame mode line 直接实时代理聚焦窗格，回显区保持干净。
 - **居中输入浮层与弹窗接管**：内置居中 minibuffer 浮层（`childframe-wm-input-style`），窗格内交互命令与顶栏/溢出提示均自动居中弹出并带防重入保护；可选启用 `childframe-wm-display-buffer-mode` 将 `*Help*`、`*grep*`、`*compilation*`、`*Completions*` 等特殊缓冲区显示为临时浮窗而不打乱平铺，按 `q` 关闭。
 - **不写死全局按键**：默认不占用任何 `C-c <字母>` 等用户保留键位；全部功能均以交互命令（`childframe-wm-*`）暴露，由用户按个人习惯自由绑定（同时提供默认未绑定的可选前缀键图 `childframe-wm-command-map`）。在窗格内部通过 `[remap ...]` 自动适配 Emacs 标准窗口与标签命令。
 - **撤销与会话持久化**：支持最多 20 步布局/标签撤销，退出 Emacs 时自动保存并可完整恢复会话。
@@ -160,7 +160,7 @@ git clone https://github.com/Kinneyzhang/childframe-wm.git ~/src/childframe-wm
 
 ```sh
 make setup-hooks  # 安装仓库 pre-commit 与 commit-msg 钩子
-make check        # 结构策略检查（policy 12）、零警告字节编译、96 个 ERT 用例、公开 API 核对
+make check        # 结构策略检查（policy 12）、零警告字节编译、97 个 ERT 用例、公开 API 核对
 make compile      # 字节编译（警告即错误）
 make test         # 仅运行 ERT 验收测试（走 headless null presenter）
 ```

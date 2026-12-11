@@ -363,7 +363,7 @@ and `C-x 1` solo state.
 
 ## 10. The taskbar
 
-`childframe-wm-dock-mode` renders a clean, flat top-bar taskbar:
+`childframe-wm-dock-mode` renders a clean, flat top-bar taskbar **on demand** — enabling it in your init file leaves `tab-bar-mode` completely untouched (no blank bar) while zero panes are open; it mounts automatically when you open your first pane, stays visible while panes are minimized or parked at `Home`, and unmounts cleanly (turning `tab-bar-mode` back off if the dock enabled it itself) once the last pane closes:
 
 - **Standalone 3-zone bar (`auto` default when `tab-bar-mode` was off and no custom `tab-bar-format` widgets are present)**: hides the redundant single native tab and spans three balanced zones:
 

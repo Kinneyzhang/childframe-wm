@@ -486,6 +486,11 @@
    "name": "childframe-wm-dock-visual-roles-and-coexist-switcher",
    "file": "tests/childframe-wm-tests.el",
    "purpose": "Workspaces, focused panes, and layout controls use distinct visual treatments and coexist mode collapses workspaces into a clickable switcher."
+  },
+  {
+   "name": "childframe-wm-dock-hides-tab-bar-when-no-panes-open",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Enabling dock mode stays invisible with zero panes, mounts on first pane open, persists while minimized or at home, and cleanly unmounts when the last pane closes."
   }
  ]
 }

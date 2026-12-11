@@ -27,6 +27,7 @@
 (declare-function cfwm-surface--pane-buffer-setup "childframe-wm-surface" (buffer controller id))
 (declare-function cfwm-surface--release-buffer "childframe-wm-surface" (buffer))
 (declare-function childframe-wm-dock-enabled-p "childframe-wm-dock" ())
+(declare-function cfwm-dock-sync "childframe-wm-dock" (&optional remount))
 
 (defun cfwm-present-resolve (presenter)
   "Return the presenter implementation for PRESENTER.
@@ -120,7 +121,9 @@ PRESENTER is `frames', `null', or a null presenter object.  Signals
     (cfwm-surface--release-buffer buffer)))
 
 (defun cfwm-present-refresh-dock ()
-  "Repaint the parent frame's tab bar and proxied mode line."
+  "Sync on-demand taskbar mount state and repaint tab bar and proxied mode line."
+  (when (fboundp 'cfwm-dock-sync)
+    (cfwm-dock-sync))
   (when (or (not noninteractive)
             (and (fboundp 'childframe-wm-dock-enabled-p)
                  (childframe-wm-dock-enabled-p)))

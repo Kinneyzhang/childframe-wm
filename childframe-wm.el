@@ -138,10 +138,13 @@
 ;; Function: childframe-wm-dock-mode (&optional arg)
 ;;;###autoload (autoload 'childframe-wm-dock-mode "childframe-wm" nil t)
 ;; Global minor mode showing an adaptive three-zone top-bar taskbar in Emacs's
-;; `tab-bar': workspaces left, active panes optically centred with a clickable
-;; `+N ▾' overflow menu, and a layout split button plus home toggle on the
-;; right.  Automatically switches to compact right-aligned coexist mode when
-;; native `tab-bar-mode' or multiple native tabs are already in use.
+;; `tab-bar' on demand whenever at least one pane is open: numbered accent
+;; workspaces left, active panes optically centred with a clickable `+N ▾'
+;; overflow menu, and outlined layout/home controls on the right.  Automatically
+;; switches to compact right-aligned coexist mode (`1:main ▾ › panes │ controls')
+;; when native `tab-bar-mode', custom `tab-bar-format' widgets, or multiple
+;; native tabs are in use, and stays completely hidden (never opening an empty
+;; `tab-bar') while zero panes exist.
 ;;
 ;; Function: childframe-wm-dock-tabs ()
 ;;;###autoload (autoload 'childframe-wm-dock-tabs "childframe-wm" nil nil)
@@ -623,12 +626,14 @@
 
 (defun cfwm--layout-mode-line ()
   "Return the mode-line indicator for the active controller's layout.
-Suppressed while `childframe-wm-dock-mode' is active because the top bar
-already shows the layout split button."
-  (if (and (fboundp 'childframe-wm-dock-enabled-p)
-           (childframe-wm-dock-enabled-p))
+Suppressed when no panes are open or while `childframe-wm-dock-mode' is active
+because the top bar already shows the layout split button."
+  (if (or (bound-and-true-p childframe-wm-dock-mode)
+          (and (fboundp 'childframe-wm-dock-enabled-p)
+               (childframe-wm-dock-enabled-p)))
       ""
-    (if-let* ((controller (cfwm--layout-controller)))
+    (if-let* ((controller (cfwm--layout-controller))
+              ((> (hash-table-count (cfwm--controller-windows controller)) 0)))
         (propertize
          (format " %s " (cfwm-layout-label (cfwm--controller-layout controller)))
          'face 'mode-line-emphasis

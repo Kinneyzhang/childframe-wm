@@ -414,7 +414,8 @@ the focused pane directly."
         (cfwm--controller-history controller)
         (delq id (cfwm--controller-history controller)))
   (unless (eq (cfwm--controller-active controller) previous-active)
-    (cfwm--activate-workspace controller previous-active)))
+    (cfwm--activate-workspace controller previous-active))
+  (cfwm-present-refresh-dock))
 
 (defun cfwm--reveal-opened-window (controller window)
   "Show and raise WINDOW after initial tiling places it at its final rect."
@@ -455,6 +456,7 @@ the focused pane directly."
           (cons id (cfwm--controller-stack controller))
           (cfwm--controller-history controller)
           (cons id (cfwm--controller-history controller)))
+    (cfwm-present-refresh-dock)
     (condition-case err
         (setf (cfwm--window-frame window)
               (cfwm-present-open (cfwm--controller-presenter controller)
