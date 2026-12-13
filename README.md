@@ -16,17 +16,13 @@ completion, major modes, and your own key bindings continue to work natively. A
 controller tracks window records, stacking order, focus history, workspaces, and
 geometry; child frames are purely its presentation layer.
 
-```text
-  1:main   2:docs   +        Makefile   *scratch*   ◇ CHANGELOG.md        ⊞ Tiled ▾   Home
-  ┌───────────────────────────────┐  ┌───────────────────────────────────────────────────┐
-  │  Makefile                     │  │  README.md   *scratch*                            │
-  ├───────────────────────────────┤  ├───────────────────────────────────────────────────┤
-  │  all: check                   │  │  ┌───────────────────────────────┐                │
-  │  check: structure-check ...   │  │  │ ◇ CHANGELOG.md                │ ← floated pane │
-  │                               │  │  ├───────────────────────────────┤                │
-  │  ← tiled split tree (8px gap) │  │  │ ## [0.3.0] - 2026-12-13       │                │
-  └───────────────────────────────┘  └──┴───────────────────────────────┴────────────────┘
-```
+![childframe-wm in dark theme: tiled master layout, multi-tab focused pane with accent highlight, 3-zone top bar, and unified live mode line](design/screenshot-dark.png)
+
+*Dark theme — tiled `master` layout, multi-tab focused pane (`childframe-wm-core.el` + `README.md`) with 1 px accent focus border, calm monochrome unfocused panes, 3-zone top bar, and unified live bottom mode line.*
+
+![childframe-wm in light theme: per-pane floating over tiled panes in modus-operandi](design/screenshot-light.png)
+
+*Light theme (`modus-operandi`) — per-pane floating (`◇ CHANGELOG.md`) above tiled panes with automatic WCAG contrast adaptation.*
 
 ## Features
 

@@ -11,17 +11,13 @@
 
 每个窗格都是真实的 child frame，里面显示普通 Emacs buffer，因此 `isearch`、补全、各 major mode 与你原有的键位都能原生工作。窗格记录、叠放顺序、焦点历史、工作区、标签与几何状态统一由 controller 维护，frame 只是呈现层。
 
-```text
-  1:main   2:docs   +        Makefile   *scratch*   ◇ CHANGELOG.md        ⊞ Tiled ▾   Home
-  ┌───────────────────────────────┐  ┌───────────────────────────────────────────────────┐
-  │  Makefile                     │  │  README.md   *scratch*                            │
-  ├───────────────────────────────┤  ├───────────────────────────────────────────────────┤
-  │  all: check                   │  │  ┌───────────────────────────────┐                │
-  │  check: structure-check ...   │  │  │ ◇ CHANGELOG.md                │ ← 单窗格浮起    │
-  │                               │  │  ├───────────────────────────────┤                │
-  │  ← 平铺分割树（8 px 缝隙）     │  │  │ ## [0.3.0] - 2026-12-13       │                │
-  └───────────────────────────────┘  └──┴───────────────────────────────┴────────────────┘
-```
+![childframe-wm 暗色主题：平铺主副布局、多标签聚焦窗格与 1 px 强调色边框、三段式顶栏与统一底部 mode line](design/screenshot-dark.png)
+
+*暗色主题：平铺 `master` 布局、左侧聚焦窗格多标签（`childframe-wm-core.el` + `README.md`）配 1 px 强调色边框、其余未聚焦窗格保持中性素色、三段式顶栏与统一实时底部 mode line。*
+
+![childframe-wm 亮色主题：modus-operandi 下的单窗格浮动](design/screenshot-light.png)
+
+*亮色主题（`modus-operandi`）：平铺窗格之上的单窗格浮动（`◇ CHANGELOG.md`），亮暗主题自动保证 WCAG 对比度。*
 
 ## 核心特性
 
