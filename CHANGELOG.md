@@ -7,6 +7,67 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-13
+
+### Added
+
+- **Layout redo (`childframe-wm-redo`)**: Paired per-controller redo stack with
+  `childframe-wm-undo` (cleared on new mutations), bound to `U` in
+  `childframe-wm-command-map` and exposed in the top-bar layout context menu.
+- **Directional & explicit pane swapping**: Added `childframe-wm-swap`,
+  `childframe-wm-swap-direction`, and `childframe-wm-swap-left` / `right` /
+  `up` / `down` (works seamlessly in both unlocked presets and locked split
+  trees, bound to `p` in `childframe-wm-command-map`).
+- **Everyday workflow commands**: Added `childframe-wm-open-current-buffer`
+  (zero-prompt open current buffer as new pane, `.`),
+  `childframe-wm-tab-open-file` (open a file directly as a new tab in the
+  focused pane, `e`), `childframe-wm-workspace-goto` (1-based workspace jump
+  matching `1:main` numbering, `W`), and made `childframe-wm-save-session` an
+  interactive command with optional arguments.
+- **Pane title-bar right-click context menu**: Right-clicking any pane's
+  `tab-line` title strip (or top-bar pane pill) now opens a native menu with
+  tab actions (`Open File in New Tab...`, `Open Buffer in New Tab...`,
+  `Close Tab`, `Close Other Tabs`), splits (`Split Right`, `Split Below`), and
+  pane/workspace actions.
+
+### Changed
+
+- **Single global entry mode (`childframe-wm-mode`)**: Consolidated
+  `childframe-wm-mode`, `childframe-wm-dock-mode`, and
+  `childframe-wm-display-buffer-mode` into one global `childframe-wm-mode`.
+  Disable the top bar via `childframe-wm-dock-style` `nil` and special-buffer
+  routing via `childframe-wm-display-buffer-action` `nil`.
+- **Calm focus hierarchy on pane title bars & borders**: Replaced per-filename
+  rainbow hash tab chips with a crisp focus hierarchy: the focused pane's
+  active tab uses the theme's solid `:accent` chip with inverted bold ink and a
+  1 px accent border, while unfocused panes stay calm neutral monochrome with
+  subtle `:line` borders.
+- **Lean, clean Public API & customization surface**:
+  - Replaced `childframe-wm-title-style` with boolean
+    `childframe-wm-show-title-bar` (default `t`, refreshes open panes live via
+    Customize `:set`).
+  - Converted `childframe-wm-nudge-step` to a `defcustom` and added an
+    immediate `:set` retile handler to `childframe-wm-tile-gap`.
+  - Consolidated minibuffer `defcustom`s to `childframe-wm-input-style` and
+    `childframe-wm-input-lines` (demoting width-share/min/max to internal
+    constants).
+  - Removed duplicate and obsolete commands/variables
+    (`childframe-wm-layout-cycle`, `childframe-wm-set-tile-style`,
+    `childframe-wm-tab-select-focused`, `childframe-wm-focus-main-frame`,
+    `childframe-wm-status-line`) and internalized low-level helpers (`cfwm-*`,
+    palette internals, and presenter/input internals) so every Public API
+    symbol is cleanly `childframe-wm-*` (110 verified declarations).
+
+### Fixed
+
+- **Session auto-save lifecycle**: `kill-emacs-hook` is now registered only
+  while `childframe-wm-mode` is enabled; setting `childframe-wm-session-file`
+  to `nil` disables exit saving; exiting with zero panes deletes any stale
+  session file instead of restoring outdated windows on the next launch.
+- **Multi-frame `Home` state isolation**: Moved `Home` parking state from a
+  single global variable into each `cfwm--controller` struct so multiple
+  top-level Emacs frames (`C-x 5 2`) never overwrite each other's parked panes.
+
 ## [0.2.3] - 2026-12-12
 
 ### Fixed
@@ -210,7 +271,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fix directional focus alignment, forward same-pane tab moves, dead-buffer
   session restore pruning, and `tree-drop` undo from `tile` layout.
 
-[Unreleased]: https://github.com/Kinneyzhang/childframe-wm/compare/v0.2.3...HEAD
+[Unreleased]: https://github.com/Kinneyzhang/childframe-wm/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/Kinneyzhang/childframe-wm/compare/v0.2.3...v0.3.0
 [0.2.3]: https://github.com/Kinneyzhang/childframe-wm/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/Kinneyzhang/childframe-wm/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/Kinneyzhang/childframe-wm/compare/v0.2.0...v0.2.1

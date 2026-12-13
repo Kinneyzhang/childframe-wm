@@ -15,14 +15,15 @@
 (require 'childframe-wm-record)
 (require 'childframe-wm-theme)
 
-(defcustom childframe-wm-title-style 'auto
-  "Controls whether panes render their native `tab-line' title strip.
-`auto' enables the strip on graphical displays; `ns' and `w32' force it;
-nil (or `tty') hides the title bar."
-  :type '(choice (const :tag "Automatic" auto)
-                 (const :tag "Enabled (ns)" ns)
-                 (const :tag "Enabled (w32)" w32)
-                 (const :tag "Disabled" nil))
+(declare-function cfwm-surface--refresh-titles "childframe-wm-surface" ())
+
+(defcustom childframe-wm-show-title-bar t
+  "When non-nil, render each pane's native `tab-line' title and tab strip."
+  :type 'boolean
+  :set (lambda (sym val)
+         (set-default sym val)
+         (when (fboundp 'cfwm-surface--refresh-titles)
+           (cfwm-surface--refresh-titles)))
   :group 'childframe-wm)
 
 (defconst cfwm-title--lead " "
@@ -37,19 +38,10 @@ nil (or `tty') hides the title bar."
 (defvar cfwm-title--pending nil
   "Where a dragged tab would be inserted, as (FRAME . INDEX), or nil.")
 
-(defun cfwm-title-system (&optional style)
-  "Resolve STYLE to `ns', `w32' or `tty' (`tty' disables the title strip)."
-  (let ((value (cond (style style)
-                     ((boundp 'childframe-wm-title-style) childframe-wm-title-style)
-                     (t 'auto))))
-    (cond
-     ((memq value '(ns w32 tty)) value)
-     ((null value) 'tty)
-     (t (pcase (window-system)
-          ('ns 'ns)
-          ('w32 'w32)
-          ((pred identity) 'ns)
-          (_ (if (eq system-type 'windows-nt) 'w32 'tty)))))))
+(defun cfwm-title-enabled-p (&optional frame)
+  "Return non-nil when FRAME should draw its native `tab-line' title strip."
+  (and childframe-wm-show-title-bar
+       (display-graphic-p (or frame (selected-frame)))))
 
 (defun cfwm-title--pane-frame (pane &optional frame)
   "Return the display frame for PANE, preferring explicit FRAME."
@@ -60,13 +52,6 @@ nil (or `tty') hides the title bar."
 (defun cfwm-title--bar (frame)
   "Return the title-bar background colour of FRAME's cached palette."
   (plist-get (cfwm-theme-cached-palette frame) :bar))
-
-(defun cfwm-title--block (title frame)
-  "Return (COLOUR . INK) for a tab named TITLE on FRAME."
-  (let* ((palette (cfwm-theme-cached-palette frame))
-         (count (length (plist-get palette :chips))))
-    (childframe-wm-palette-chip
-     palette (childframe-wm-palette-chip-index title count))))
 
 (defun cfwm-title--mix-bar (colour weight &optional frame)
   "Blend WEIGHT of COLOUR over (1 - WEIGHT) of FRAME's title-bar background."
@@ -98,7 +83,7 @@ nil (or `tty') hides the title bar."
           (truncate-string-to-width name cells nil nil "\u2026")))))))
 
 (defun cfwm-title--tab-label (tab &optional frame cells index)
-  "Build the focused chip string for TAB on FRAME within CELLS columns."
+  "Build the focused-pane active chip string for TAB on FRAME within CELLS."
   (let* ((buf (cfwm--tab-buffer tab))
          (live (and (bufferp buf) (buffer-live-p buf)))
          (file (and live (buffer-file-name buf)))
@@ -108,28 +93,34 @@ nil (or `tty') hides the title bar."
          (badge (if modified "*" ""))
          (name (cfwm-title--fit-name (cfwm--tab-title tab)
                                      (max 1 (- limit (string-width badge)))))
-         (block (cfwm-title--block (cfwm--tab-title tab) frame))
+         (palette (cfwm-theme-cached-palette frame))
+         (dark (plist-get palette :dark))
+         (bar (or (plist-get palette :bar) "#202020"))
+         (accent (or (plist-get palette :accent) "#5f91c2"))
+         (bg (cfwm-theme--mix-hex accent bar (if dark 0.86 0.92) accent))
+         (fg (cfwm-theme--contrast-ink bg 5.5))
          (detail (concat (or file (cfwm--tab-title tab))
                          (when modified " [modified]")
                          (when read-only " [read-only]"))))
     (propertize (format " %s%s " name badge)
                 'face (list :inherit 'tab-line
-                            :background (car block)
-                            :foreground (cdr block)
+                            :background bg
+                            :foreground fg
                             :weight 'bold)
                 'pointer 'hand
                 'cfwm-hit 'tab
                 'cfwm-tab-id (cfwm--tab-id tab)
                 'cfwm-tab-index index
-                'help-echo (format "%s — Click: switch, drag: reorder/split, middle-click: close" detail))))
+                'help-echo (format "%s — Click: switch, drag: reorder/split, middle-click: close, right-click: menu"
+                                   detail))))
 
-(defun cfwm-title--restyle-chip (label bg fg)
-  "Return a non-bold copy of chip LABEL painted with BG and FG."
+(defun cfwm-title--restyle-chip (label bg fg &optional weight)
+  "Return a copy of chip LABEL painted with BG, FG and optional WEIGHT."
   (propertize (substring-no-properties label)
               'face (list :inherit 'tab-line
                           :background bg
                           :foreground fg
-                          :weight 'normal)
+                          :weight (or weight 'normal))
               'pointer 'hand
               'cfwm-hit 'tab
               'cfwm-tab-id (get-text-property 0 'cfwm-tab-id label)
@@ -137,20 +128,23 @@ nil (or `tty') hides the title bar."
               'help-echo (get-text-property 0 'help-echo label)))
 
 (defun cfwm-title--soft (label frame)
-  "Return active LABEL softly dimmed for an unfocused pane on FRAME."
-  (let* ((colour (plist-get (get-text-property 0 'face label) :background))
-         (soft-bg (cfwm-title--mix-bar colour 0.72 frame))
-         (fg (cdr (childframe-wm-palette-chip (list :chips (list soft-bg)) 0))))
-    (cfwm-title--restyle-chip label soft-bg fg)))
-
-(defun cfwm-title--idle (label frame)
-  "Return LABEL dimmed as an inactive tab while keeping WCAG AA contrast."
-  (let* ((colour (plist-get (get-text-property 0 'face label) :background))
-         (palette (cfwm-theme-cached-palette frame))
-         (dim-bg (cfwm-title--mix-bar colour 0.24 frame))
+  "Return calm neutral active-tab LABEL for an unfocused pane on FRAME."
+  (let* ((palette (cfwm-theme-cached-palette frame))
+         (surface (or (plist-get palette :surface) "#282c34"))
+         (soft-bg (cfwm-title--mix-bar surface 0.78 frame))
          (fg (cfwm-theme--readable (plist-get palette :ink-muted)
-                                   dim-bg cfwm-theme--contrast-small)))
-    (cfwm-title--restyle-chip label dim-bg fg)))
+                                   soft-bg cfwm-theme--contrast-small)))
+    (cfwm-title--restyle-chip label soft-bg fg 'normal)))
+
+(defun cfwm-title--idle (label frame &optional focus)
+  "Return subdued inactive-tab LABEL on FRAME (slightly clearer when FOCUS)."
+  (let* ((palette (cfwm-theme-cached-palette frame))
+         (bar (or (plist-get palette :bar) "#202020"))
+         (surface (or (plist-get palette :surface) bar))
+         (dim-bg (if focus (cfwm-title--mix-bar surface 0.35 frame) bar))
+         (fg (cfwm-theme--readable (plist-get palette :ink-muted)
+                                   dim-bg (if focus cfwm-theme--contrast-small 3.4))))
+    (cfwm-title--restyle-chip label dim-bg fg 'normal)))
 
 (defun cfwm-title--select-visible (items active budget)
   "Select a subset of ITEMS fitting BUDGET columns, keeping ACTIVE first."
@@ -236,7 +230,7 @@ nil (or `tty') hides the title bar."
         (cond
          ((and (eq id active) focus) label)
          ((eq id active) (cfwm-title--soft label frame))
-         (t (cfwm-title--idle label frame))))))
+         (t (cfwm-title--idle label frame focus))))))
    cells ""))
 
 (defun cfwm-title-string (window columns &optional focus frame)

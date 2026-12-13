@@ -43,14 +43,15 @@ discovers `lisp/`, including under native compilation):
 (add-to-list 'load-path "~/src/childframe-wm")
 (require 'childframe-wm)
 
-(childframe-wm-mode 1)                 ; pane chrome mouse handling + layout indicator (no forced keys)
-(childframe-wm-dock-mode 1)            ; taskbar in the tab bar
-(childframe-wm-display-buffer-mode 1)  ; optional: route *Help*/*grep* popups into panes
+(childframe-wm-mode 1)
 ```
 
-`childframe-wm-dock-mode` turns the tab bar on, because that row is the place
-Emacs reserves for a taskbar, and turns it off again when the dock was the one
-that turned it on.
+Enabling `childframe-wm-mode` activates the whole window manager: pane chrome
+mouse handling, the on-demand top taskbar (`childframe-wm-dock-style`), special
+`display-buffer` popup routing (`childframe-wm-display-buffer-action`), the
+fallback mode-line layout indicator, and exit session auto-save
+(`childframe-wm-session-file`). Set any of those options to `nil` if you want
+to turn off that subsystem individually.
 
 Then open something:
 
@@ -99,7 +100,7 @@ pill) to switch between `tiled` and `floating`.
 | add a tab | `C-x t 2` (remapped) | a second tab in the same pane, showing the same buffer |
 | close the pane | `C-x 0` (remapped) | the pane goes away, its buffer stays |
 | go home | `C-x 5 o` or `M-x childframe-wm-home` | the panes hide and the keyboard returns to the frame; invoke again to bring them back |
-| undo | `M-x childframe-wm-undo` | the last layout or tab change is reversed |
+| undo / redo | `M-x childframe-wm-undo` / `redo` | reverse or replay the last layout or tab change |
 
 ## 4. Keys inside a pane
 
@@ -151,19 +152,22 @@ unbound `childframe-wm-command-map`:
 | --- | --- | --- |
 | `childframe-wm-open-file` | `f` | open a file in a new pane |
 | `childframe-wm-open-buffer` | `b` | open a buffer in a new pane |
+| `childframe-wm-open-current-buffer` | `.` | open the current buffer directly in a new pane without prompting |
 | `childframe-wm-close-focused` | `c` | close the focused pane |
 | `childframe-wm-minimize-focused` | `m` | hide it, keeping its record |
 | `childframe-wm-restore-window` | `r` | bring a minimized pane back |
 | `childframe-wm-toggle-maximize-focused` | `M` | give it the whole area, or give the others back |
 
-### Moving the keyboard
+### Moving the keyboard & swapping
 
 | Command | Optional map key | Does |
 | --- | --- | --- |
 | `childframe-wm-cycle` | `n` | next pane, wrapping |
-| `childframe-wm-focus-left` / `down` / `up` / `right` | `h` `j` `k` `l` | the nearest pane that way |
+| `childframe-wm-focus-left` / `down` / `up` / `right` | `h` `j` `k` `l` | focus the nearest pane in that direction |
+| `childframe-wm-swap-direction` / `swap-left` / `down` / `up` / `right` | `p` | swap the focused tiled pane with its neighbour |
 | `childframe-wm-home` | `o` | hide the panes and go to the parent frame; again to come back |
 | `childframe-wm-switch-workspace-interactively` | `w` | pick a workspace by name |
+| `childframe-wm-workspace-goto` | `W` | switch directly to the Nth workspace (1-based) |
 
 ### Splitting and geometry
 
@@ -180,7 +184,7 @@ unbound `childframe-wm-command-map`:
 | --- | --- | --- |
 | `childframe-wm-toggle-layout` | `L` | toggle between `tiled` and `floating` |
 | `childframe-wm-toggle-float` | `F` | float the focused pane above tiled panes, or dock it back |
-| `childframe-wm-arrange` / `childframe-wm-set-tile-style` | `a` / `y` | rearrange tiled panes into `master`, `grid`, or `columns` |
+| `childframe-wm-arrange` | `a` | rearrange tiled panes into `master`, `grid`, or `columns` |
 | `childframe-wm-balance` | `=` | rebalance split-tree ratios to equal shares |
 | `childframe-wm-set-tile-gap` | `g` | ask for a new gap in pixels and apply it at once |
 
@@ -189,6 +193,7 @@ unbound `childframe-wm-command-map`:
 | Command | Optional map key | Does |
 | --- | --- | --- |
 | `childframe-wm-tab-new-buffer` | `t` | add a tab and ask for a buffer |
+| `childframe-wm-tab-open-file` | `e` | visit a file directly as a new tab of the focused pane |
 | `childframe-wm-tab-close-focused` | `T` | close the current tab (the pane closes if it was the last one) |
 | `childframe-wm-tab-next-focused` | `]` | next tab |
 | `childframe-wm-tab-previous-focused` | `[` | previous tab |
@@ -203,11 +208,13 @@ unbound `childframe-wm-command-map`:
 | `childframe-wm-delete-current-workspace` | `D` | delete the active workspace and migrate its panes |
 | `childframe-wm-move-focused-to-workspace` | `V` | move the focused pane to another workspace |
 
-### History
+### History & Session
 
 | Command | Optional map key | Does |
 | --- | --- | --- |
 | `childframe-wm-undo` | `u` | reverse the last layout or tab change |
+| `childframe-wm-redo` | `U` | replay the last undone layout or tab change |
+| `childframe-wm-save-session` / `restore-session` | — | save or restore the active controller session |
 
 ## 6. Layouts
 
@@ -263,19 +270,17 @@ no pane is reopened.
 
 A pane's title row *is* the tab strip: one chip per tab aligned with the pane's inner padding.
 
-- the current tab is a bright chip; the others keep a subtle hue while enforcing
-  WCAG AA (≥ 4.5:1) text contrast
-- modified file buffers carry a `*` badge; tooltips show the full file path and
-  modified/read-only state
+- the focused pane's active tab renders as a solid theme-accent chip with inverted bold ink (paired with a 1 px accent frame border), while unfocused panes stay calm neutral monochrome with subtle borders so focus is unmistakable at a glance
+- modified file buffers carry a `*` badge; tooltips show the full file path and modified/read-only state
 - each tab remembers its own `point` and `window-start` across switches
-- a click on a chip shows that tab; a middle click closes it; killing a buffer
-  automatically removes its dead tab (or closes the pane if it was the last tab)
+- left-click switches to a tab; middle-click closes it; right-clicking anywhere on a pane's title bar opens its native context menu (open file/buffer in new tab, close tab/others, split right/below, minimize, float/dock, solo/maximize, swap master, move workspace, close pane); killing a buffer automatically removes its dead tab (or closes the pane if it was the last tab)
 
 `C-x b` and `C-x C-f` *replace* what the current tab shows rather than adding a
 tab: pressing `C-x b` means "show another file in this cell", not "open another
 cell". The tab's name, its button in the dock and the title row all follow. A new
-tab appears via `childframe-wm-tab-new-buffer` (pick a buffer), `C-x t 2` (duplicate the current tab),
-or dragging a tab from another pane.
+tab appears via `childframe-wm-tab-open-file` (visit a file as a tab),
+`childframe-wm-tab-new-buffer` (pick a buffer), `C-x t 2` (duplicate the current
+tab), right-clicking the title bar, or dragging a tab from another pane.
 
 - a chip takes at most 20 columns and never more than a third of the row, so two
   long names cannot crowd out every other tab; the rest fold into `+N`
@@ -336,8 +341,8 @@ its promise rather than turning into loose rectangles.
 | `tiled` (tiled pane) | moves that split's ratio (including outer ancestor splits); neighbours trade space and stay tiled | nothing: an outer edge belongs to the whole arrangement |
 | `floating` or floated pane | resizes this pane alone | the same |
 
-`childframe-wm-nudge` (Shift+arrow) or `childframe-wm-resize-focused` is the
-keyboard equivalent: in `tiled` layout it moves the shared interior seam while
+`childframe-wm-nudge` (Shift+arrow) or `childframe-wm-resize-edge` is the
+keyboard/Lisp equivalent: in `tiled` layout it moves the shared interior seam while
 neighbours trade space; in `floating` layout (or on a floated pane) it resizes
 only that pane. Dragging a seam updates the active workspace's split tree
 directly without mutating `childframe-wm-master-size`; press `ESC` or `C-g`
@@ -363,7 +368,7 @@ and `C-x 1` solo state.
 
 ## 10. The taskbar
 
-`childframe-wm-dock-mode` renders a clean, flat top-bar taskbar **on demand** — enabling it in your init file leaves `tab-bar-mode` completely untouched (no blank bar) while zero panes are open; it mounts automatically when you open your first pane, stays visible while panes are minimized or parked at `Home`, and unmounts cleanly (turning `tab-bar-mode` back off if the dock enabled it itself) once the last pane closes:
+While `childframe-wm-mode` is active and `childframe-wm-dock-style` is non-nil (default `'auto`), `childframe-wm` renders a clean, flat top-bar taskbar **on demand** — enabling `childframe-wm-mode` in your init file leaves `tab-bar-mode` completely untouched (no blank bar) while zero panes are open; it mounts automatically when you open your first pane, stays visible while panes are minimized or parked at `Home`, and unmounts cleanly (turning `tab-bar-mode` back off if `childframe-wm` enabled it itself) once the last pane closes. Set `childframe-wm-dock-style` to `nil` to disable the top bar completely and show the clickable layout indicator in the mode line instead:
 
 - **Standalone 3-zone bar (`auto` default when `tab-bar-mode` was off and no custom `tab-bar-format` widgets are present)**: hides the redundant single native tab and spans three balanced zones:
 
@@ -382,12 +387,12 @@ All left clicks trigger cleanly on `mouse-1` release (eliminating child-frame fo
 | **Workspaces (standalone)** | numbered solid accent badge (`1:main`) for active, muted text for inactive | switch (or exit home on active) | delete (migrates panes) | rename, new, delete, jump to any pane in workspace |
 | **Workspace switcher (coexist)** | compact solid accent dropdown (`1:main ▾`) followed by `›` | open workspace menu (switch, new, rename, delete, restore pane) | cycle to next workspace | same as left |
 | **`+` (standalone)** | muted `+` | prompt for name and create | — | same as left |
-| **Panes** | neutral elevated card + accent underline for focused; crisp upright + subtle underline for open; dimmed italic (no underline) for minimized; `◇ ` for floated; `·N` for multi-tab | focus/restore (exits solo/home cleanly); minimize if already focused | close pane | focus/minimize, float/tile, solo (or maximize for floated panes), swap master, move workspace, close |
+| **Panes** | neutral elevated card + accent underline for focused; crisp upright + subtle underline for open; dimmed italic (no underline) for minimized; `◇ ` for floated; `·N` for multi-tab | focus/restore (exits solo/home cleanly); minimize if already focused | close pane | new tab (file/buffer), close tab/others, split right/below, focus/minimize, float/tile, solo (or maximize for floated panes), swap master, move workspace, close |
 | **Overflow `+N ▾`** | outlined dropdown when panes overflow | dropdown menu of all folded panes | — | same as left |
-| **Layout** | transparent 1 px outlined split button `⊞ Tiled ▾` (accent outline for `◇ Floating ▾`) | label toggles `tiled ⇄ floating`; `▾` opens layout & arrange menu | balance ratios | toggle layout, arrange (`master`/`grid`/`columns`), balance, float/tile focused, undo |
+| **Layout** | transparent 1 px outlined split button `⊞ Tiled ▾` (accent outline for `◇ Floating ▾`) | label toggles `tiled ⇄ floating`; `▾` opens layout & arrange menu | balance ratios | toggle layout, arrange (`master`/`grid`/`columns`), balance, float/tile focused, undo, redo |
 | **`Home`** | ghost text (accent outline strictly while parked at home) | park/restore active workspace panes | — | toggle home, open buffer/file in new pane |
 
-While `childframe-wm-dock-mode` is active, the bottom mode-line layout indicator yields automatically so the layout label is never duplicated; disabling the dock restores the clickable mode-line indicator. While panes are open, the parent frame's bottom mode line automatically tracks the focused pane's live `mode-line-format` (and restores the parent window's own mode line at `Home` or once the last pane closes), keeping the echo area clean.
+While the top taskbar is enabled (`childframe-wm-dock-style` non-nil), the bottom mode-line layout indicator yields automatically so the layout label is never duplicated; setting `childframe-wm-dock-style` to `nil` reveals the clickable mode-line indicator. While panes are open, the parent frame's bottom mode line automatically tracks the focused pane's live `mode-line-format` (and restores the parent window's own mode line at `Home` or once the last pane closes), keeping the echo area clean.
 
 To localize the top-bar labels (or replace them with icons):
 
@@ -409,43 +414,42 @@ minibuffer prompt is already active refocus the current prompt instead of
 re-entering the minibuffer.
 
 ```elisp
-(setq childframe-wm-input-style 'popup)     ; `popup' (default) or `parent'
-(setq childframe-wm-input-width-share 0.5)  ; fraction of the parent's width
-(setq childframe-wm-input-min-width 400)    ; pixels
-(setq childframe-wm-input-max-width 900)    ; pixels
-(setq childframe-wm-input-lines 10)         ; candidate rows
+(setq childframe-wm-input-style 'popup)  ; `popup' (default) or `parent'
+(setq childframe-wm-input-lines 10)      ; minimum candidate rows
 ```
 
 Set `childframe-wm-input-style` to `parent` if you prefer using the parent
 frame's bottom minibuffer (or another package such as `vertico-posframe` or
 `ivy-posframe`).
 
-### Special `display-buffer` popups (`childframe-wm-display-buffer-mode`)
+### Special `display-buffer` popups (`childframe-wm-display-buffer-action`)
 
 When a command inside a pane opens `*Help*`, `*Completions*`, `*grep*`,
 `*compilation*`, or `*Warnings*`, Emacs's default `display-buffer` would either
 display it on the parent frame behind the tiled mat or split a single-window
-pane. Enable `childframe-wm-display-buffer-mode` to route matching buffers
-cleanly:
+pane. `childframe-wm-mode` automatically routes matching buffers according to
+`childframe-wm-display-buffer-action`:
 
 ```elisp
-(childframe-wm-display-buffer-mode 1)
-(setq childframe-wm-display-buffer-action 'floating) ; 'floating (default), 'tab, 'split or nil
+(setq childframe-wm-display-buffer-action 'floating) ; 'floating (default), 'tab, 'split, or nil
 ```
 
 In `'floating` mode, popups appear centred above the layout without disturbing
 tiled panes and are omitted from saved sessions; press `q` (`quit-window`
 remapped to `childframe-wm-quit-popup-window`) to dismiss the popup and return
-to the previous pane.
+to the previous pane. Set `childframe-wm-display-buffer-action` to `nil` to
+disable routing completely.
 
 ## 12. Sessions
 
-The default controller is written to `childframe-wm-session-file` on exit and can
-be reopened later:
+While `childframe-wm-mode` is active and `childframe-wm-session-file` is non-nil,
+the default controller saves automatically on Emacs exit (and removes any stale
+session file if you exit with zero panes). Set `childframe-wm-session-file` to
+`nil` to disable exit saving, or run `M-x childframe-wm-save-session` manually:
 
 ```elisp
 (childframe-wm-restore-session)            ; the default file, the default controller
-(childframe-wm-save-session controller)    ; write now
+(childframe-wm-save-session)               ; write default controller now (interactive)
 (childframe-wm-restore-session file other) ; a specific file and controller
 ```
 
@@ -469,31 +473,26 @@ layout restored from one is a statement of sizes only.
 | Variable | Default | Effect |
 | --- | --- | --- |
 | `childframe-wm-default-layout` | `tiled` | default layout for new controllers: `tiled` or `floating` |
-| `childframe-wm-layout-labels` | `((tiled . "Tiled") (floating . "Floating"))` | display labels shown in the taskbar and mode line |
-| `childframe-wm-home-label` | `"Home"` | display label shown on the taskbar's home toggle button |
-| `childframe-wm-dock-style` | `auto` | taskbar integration mode: `auto`, `standalone`, or `coexist` |
-| `childframe-wm-display-buffer-action` | `floating` | how `childframe-wm-display-buffer-mode` opens special buffers: `floating`, `tab`, `split`, or `nil` |
-| `childframe-wm-display-buffer-regexp` | regexp matching `*Help*`, `*grep*`, etc. | buffer names handled by `childframe-wm-display-buffer-mode` |
-| `childframe-wm-tile-gap` | 8 | visible pixels between two panes and at the frame edge |
-| `childframe-wm-pane-padding` | 10 | inner left and right fringe padding in pixels (independent of `window-margins`) |
 | `childframe-wm-tile-style` | `master` | default preset for `tiled` layout and `childframe-wm-arrange`: `master`, `grid`, or `columns` |
 | `childframe-wm-master-count` | 1 | panes in the master column |
 | `childframe-wm-master-size` | 0.6 | width share of the master column |
+| `childframe-wm-tile-gap` | 8 | visible pixels between two panes and at the frame edge (Customize retiles immediately) |
+| `childframe-wm-pane-padding` | 10 | inner left and right fringe padding in pixels (independent of `window-margins`) |
 | `childframe-wm-nudge-step` | 10 | pixels per arrow-key nudge |
-| `childframe-wm-status-line` | `nil` | when non-nil, also echo the focused pane's mode line in the echo area on focus change (without logging to `*Messages*`); off by default because the parent frame's bottom mode line tracks the focused pane directly |
-| `childframe-wm-title-style` | `auto` | `auto`, `ns`, `w32`, or `nil` for no title row |
-| `childframe-wm-session-file` | `~/.emacs.d/childframe-wm-session.el` | where the default controller is saved |
+| `childframe-wm-show-title-bar` | `t` | whether panes draw their `tab-line` title strip (set `nil` to hide) |
+| `childframe-wm-dock-style` | `auto` | top taskbar mode: `auto`, `standalone`, `coexist`, or `nil` (disable taskbar) |
+| `childframe-wm-layout-labels` | `((tiled . "Tiled") (floating . "Floating"))` | display labels shown in the taskbar and mode line |
+| `childframe-wm-home-label` | `"Home"` | display label shown on the taskbar's home toggle button |
 | `childframe-wm-input-style` | `popup` | prompt presentation from panes: `popup` (centred overlay) or `parent` |
-| `childframe-wm-input-width-share` | 0.5 | prompt frame width as a fraction of the parent |
-| `childframe-wm-input-min-width` | 400 | smallest prompt width in pixels |
-| `childframe-wm-input-max-width` | 900 | largest prompt width in pixels |
-| `childframe-wm-input-lines` | 10 | candidate rows in the prompt |
-| `childframe-wm-default-controller` | nil | the controller the prefix commands use when no pane has the keyboard |
+| `childframe-wm-input-lines` | 10 | minimum candidate rows in the prompt |
+| `childframe-wm-display-buffer-action` | `floating` | how `childframe-wm-mode` routes special buffers from a pane: `floating`, `tab`, `split`, or `nil` |
+| `childframe-wm-display-buffer-regexp` | regexp matching `*Help*`, `*grep*`, etc. | buffer names handled by special `display-buffer` routing |
+| `childframe-wm-session-file` | `~/.emacs.d/childframe-wm-session.el` | exit session file while `childframe-wm-mode` is active, or `nil` to disable auto-save |
+| `childframe-wm-default-controller` | nil | the controller interactive commands use when no pane has the keyboard |
 | `childframe-wm-command-map` | unbound by default | optional prefix map users may bind to any prefix key |
-| `childframe-wm-mode-map` | — | keymap installed by `childframe-wm-mode` (chrome mouse handlers and home-return remap only; no global keyboard shortcuts) |
+| `childframe-wm-mode-map` | — | keymap installed by `childframe-wm-mode` (chrome/tab-bar mouse handlers and home-return remap; no global keyboard shortcuts) |
 
-`childframe-wm-title-style` affects whether the pane tab strip is drawn; when
-enabled, a pane's top row is always its native `tab-line` strip.
+`childframe-wm-show-title-bar` controls whether panes render their native `tab-line` title strip; setting it via Customize refreshes open panes immediately.
 
 To bind the optional prefix map to a prefix of your choice (for example `C-c w`):
 
@@ -515,26 +514,23 @@ own theme, so a light theme and a dark theme both get surfaces that read.
 | `:bar` | the title strip, between the two |
 | `:line` | the one pixel outline |
 | `:ink-muted` | a label that is not the current one, still at 4.5:1 on the strip |
-| `:chips` | the tab colours, one hue per tab, tuned per palette |
+| `:chips` | theme-tuned accent swatch list available for custom callers and fallback accents |
 | `:accent` | the focus colour, the theme's link colour when it reads |
 
 Contrast invariants are enforced by construction and checked by tests: body text
 (`:ink`) on a pane (`:surface`) reaches at least WCAG AA (4.5:1), the outline
-(`:line`) stays visually distinct (≥ 1.10:1) from `:surface`, and every tab chip
-(active, unfocused-soft, and idle) enforces ≥ 4.5:1 text contrast in both dark
-and light palettes. Active chips pick pure black or white ink, whichever reads
-better, so a pastel chip never carries low-contrast grey text.
+(`:line`) stays visually distinct (≥ 1.10:1) from `:surface`, and the focused
+pane's `:accent` chip picks high-contrast black or white ink while unfocused
+tabs stay calm neutral monochrome at ≥ 4.5:1.
 
 ```elisp
 (let ((palette (childframe-wm-palette)))
-  (plist-get palette :accent)                     ; "#3548cf"
-  (childframe-wm-palette-contrast "#ffffff" "#2b70b6"))  ; 5.13
+  (plist-get palette :accent))  ; "#3548cf"
 ```
 
 `childframe-wm-palette` reads the selected frame's theme; pass a frame to read
-that one. `childframe-wm-palette-for` builds a palette from an explicit
-background and foreground, for painting a surface of your own in the same
-language. A theme change repaints every pane, its row and the desk.
+that one. A theme change repaints every pane, its title bar, borders, taskbar,
+and desk automatically.
 
 ## 15. Drawing a page in a pane
 
@@ -604,15 +600,15 @@ The package is organized as a four-layer acyclic dependency graph:
 | Layer 0 (Data & Math) | `lisp/childframe-wm-theme.el` | WCAG-checked theme palette derivation, hex blending, per-frame palette cache |
 | Layer 1 (Domain Core) | `lisp/childframe-wm-present.el` | presenter inversion boundary (`frames` vs `null` recorder) and chrome hooks |
 | Layer 1 (Domain Core) | `lisp/childframe-wm-core.el` | controller, workspace, window, tab, tiled/floating layout, and boundary resize engine |
-| Layer 1 (Domain Core) | `lisp/childframe-wm-undo.el` | per-controller layout snapshot capture and undo restoration |
+| Layer 1 (Domain Core) | `lisp/childframe-wm-undo.el` | per-controller layout snapshot capture, undo, and redo restoration |
 | Layer 1 (Domain Core) | `lisp/childframe-wm-session.el` | session serialization, file persistence, and legacy layout migration |
-| Layer 1 (Domain Core) | `lisp/childframe-wm-commands.el` | interactive user commands, directional focus, home parking, solo maximize, nudge |
-| Layer 2 (UI & Chrome) | `lisp/childframe-wm-title.el` | native `tab-line` title/tab strip layout, truncation, and hit-testing |
+| Layer 1 (Domain Core) | `lisp/childframe-wm-commands.el` | interactive user commands, directional focus/swap, home parking, solo maximize, nudge |
+| Layer 2 (UI & Chrome) | `lisp/childframe-wm-title.el` | native `tab-line` title/tab strip layout, focus styling, truncation, and hit-testing |
 | Layer 2 (UI & Chrome) | `lisp/childframe-wm-minibuffer.el` | shared centred `minibuffer-only` popup frame lifecycle |
-| Layer 2 (UI & Chrome) | `lisp/childframe-wm-drag.el` | pointer drag/drop splitting, tab transfer/detach, border and gutter resizing |
+| Layer 2 (UI & Chrome) | `lisp/childframe-wm-drag.el` | pointer drag/drop splitting, tab transfer/detach, title-bar context menu, border/gutter resizing |
 | Layer 2 (UI & Chrome) | `lisp/childframe-wm-surface.el` | native child-frame presenter, background mat, pane minor mode, lifecycle hooks |
-| Layer 2 (UI & Chrome) | `lisp/childframe-wm-dock.el` | adaptive three-zone top-bar taskbar and native context menus |
-| Layer 3 (Entry Facade) | `childframe-wm.el` | public API inventory, `lisp/` path setup, `display-buffer` routing, mode-line indicator, global minor modes, `childframe-wm-command-map` |
+| Layer 2 (UI & Chrome) | `lisp/childframe-wm-dock.el` | on-demand adaptive three-zone top-bar taskbar and native context menus |
+| Layer 3 (Entry Facade) | `childframe-wm.el` | public API inventory, `lisp/` path setup, `display-buffer` routing, mode-line indicator, single global `childframe-wm-mode`, `childframe-wm-command-map` |
 
 `docs/architecture.zh-CN.md` explains why the design is what it is, including the
 measurements behind it.

@@ -21,8 +21,10 @@
 (defconst childframe-wm--cascade-step 24
   "Pixel offset between cascaded windows opened interactively in floating mode.")
 
-(defconst childframe-wm-nudge-step 10
-  "Pixels one arrow key moves or resizes a window.")
+(defcustom childframe-wm-nudge-step 10
+  "Pixels one arrow key moves or resizes a window."
+  :type 'integer
+  :group 'childframe-wm)
 
 ;;;; Opening, closing, cycling, minimizing
 
@@ -56,6 +58,11 @@
   "Visit FILE and show it in a new window of the active controller."
   (interactive "fFile: ")
   (childframe-wm-open-buffer (find-file-noselect file)))
+
+(defun childframe-wm-open-current-buffer ()
+  "Open the current buffer directly in a new pane without prompting."
+  (interactive)
+  (childframe-wm-open-buffer (current-buffer)))
 
 (defun childframe-wm-cycle (&optional n)
   "Focus the next visible focusable pane of the active workspace, N steps."
@@ -149,6 +156,18 @@
       (when (buffer-live-p buffer)
         (childframe-wm-tab-add controller id buffer)))))
 
+(defun childframe-wm-tab-open-file (file)
+  "Visit FILE and open it as a new tab of the focused pane."
+  (interactive
+   (let* ((controller (cfwm--active-controller))
+          (id (cfwm--current-pane controller)))
+     (unless id (user-error "No pane to add a tab to"))
+     (list (read-file-name "File for new tab: "))))
+  (let* ((controller (cfwm--active-controller))
+         (id (cfwm--current-pane controller)))
+    (unless id (user-error "No pane to add a tab to"))
+    (childframe-wm-tab-add controller id (find-file-noselect file))))
+
 (defun childframe-wm-tab-next-focused (&optional n)
   "Move N tabs forward inside the focused pane."
   (interactive "p")
@@ -188,13 +207,6 @@
         (cfwm-present-title (cfwm--window-frame window))
         (cfwm-present-refresh-dock)))))
 
-(defun childframe-wm-tab-select-focused (number)
-  "Show the NUMBERth tab of the focused pane."
-  (interactive "nTab number: ")
-  (let* ((controller (cfwm--active-controller))
-         (id (cfwm--current-pane controller)))
-    (when id (childframe-wm-tab-by-number controller id number))))
-
 (defun childframe-wm-tab-goto (number)
   "Show the NUMBERth tab of the focused pane, reading digit keys directly."
   (interactive
@@ -218,6 +230,21 @@
                                 nil t nil nil
                                 (symbol-name (cfwm--controller-active controller)))))
     (childframe-wm-switch-workspace controller (intern name))))
+
+(defun childframe-wm-workspace-goto (number)
+  "Switch to the 1-based NUMBERth workspace of the active controller."
+  (interactive
+   (list (if (and (characterp last-command-event)
+                  (<= ?1 last-command-event ?9))
+             (- last-command-event ?0)
+           (read-number "Workspace number: "))))
+  (let* ((controller (cfwm--active-controller))
+         (spaces (cfwm--controller-workspaces controller))
+         (target (and (integerp number) (> number 0)
+                      (nth (1- number) spaces))))
+    (unless target
+      (user-error "No workspace #%s (have %d)" number (length spaces)))
+    (childframe-wm-switch-workspace controller target)))
 
 (defun childframe-wm-new-workspace (name)
   "Add workspace NAME to the active controller and switch to it."
@@ -346,18 +373,19 @@ Returns `(overlap . SCORE)', `(cone . SCORE)', or nil when not in DIRECTION."
      ((and (> along 0) (> along across))
       (cons 'cone (+ along (* 2 across)))))))
 
-(defun childframe-wm-focus-direction (direction &optional controller)
-  "Focus the nearest pane in DIRECTION (`left'/`right'/`up'/`down')."
-  (interactive
-   (list (intern (completing-read "Direction: " '("left" "right" "up" "down") nil t))))
-  (let* ((controller (or controller (cfwm--active-controller)))
-         (current (cfwm--current-pane controller))
+(defun cfwm--neighbor-in-direction (controller direction &optional tiled-only)
+  "Return the nearest pane id in DIRECTION from current pane of CONTROLLER.
+When TILED-ONLY is non-nil, consider only tiled panes in the active workspace."
+  (let* ((current (cfwm--current-pane controller))
          (record (and current (cfwm--window-record controller current)))
          (rect (and record (cfwm--window-rect record))))
     (unless rect (user-error "No pane is focused"))
     (let ((best-ov nil) (best-ov-d most-positive-fixnum)
-          (best-cn nil) (best-cn-d most-positive-fixnum))
-      (dolist (window (cfwm--visible-windows controller))
+          (best-cn nil) (best-cn-d most-positive-fixnum)
+          (pool (if tiled-only
+                    (cfwm--layout-windows controller)
+                  (cfwm--visible-windows controller))))
+      (dolist (window pool)
         (when (and (cfwm--window-keys window)
                    (not (eq (cfwm--window-id window) current)))
           (pcase (cfwm--direction-candidate rect (cfwm--window-rect window) direction)
@@ -367,9 +395,17 @@ Returns `(overlap . SCORE)', `(cone . SCORE)', or nil when not in DIRECTION."
             (`(cone . ,score)
              (when (< score best-cn-d)
                (setq best-cn-d score best-cn (cfwm--window-id window)))))))
-      (if-let* ((best (or best-ov best-cn)))
-          (childframe-wm-focus controller best)
-        (user-error "No pane to the %s" direction)))))
+      (or best-ov best-cn))))
+
+(defun childframe-wm-focus-direction (direction &optional controller)
+  "Focus the nearest pane in DIRECTION (`left'/`right'/`up'/`down')."
+  (interactive
+   (list (intern (completing-read "Direction: " '("left" "right" "up" "down") nil t))))
+  (let* ((controller (or controller (cfwm--active-controller)))
+         (best (cfwm--neighbor-in-direction controller direction)))
+    (if best
+        (childframe-wm-focus controller best)
+      (user-error "No pane to the %s" direction))))
 
 (defun childframe-wm-focus-left (&optional controller)
   "Focus the pane to the left of the current one."
@@ -391,20 +427,48 @@ Returns `(overlap . SCORE)', `(cone . SCORE)', or nil when not in DIRECTION."
   (interactive)
   (childframe-wm-focus-direction 'down controller))
 
-(defun childframe-wm-focus-main-frame ()
-  "Give keyboard focus back to the parent frame without hiding panes."
+(defun childframe-wm-swap-direction (direction &optional controller)
+  "Swap the focused tiled pane with its neighbor in DIRECTION."
+  (interactive
+   (list (intern (completing-read "Swap direction: " '("left" "right" "up" "down") nil t))))
+  (let* ((controller (or controller (cfwm--active-controller)))
+         (current (cfwm--current-pane controller))
+         (record (and current (cfwm--window-record controller current))))
+    (unless record (user-error "No pane is focused"))
+    (when (cfwm--window-floating-p controller record)
+      (user-error "Cannot swap a floating pane in a tiled grid"))
+    (let ((target (cfwm--neighbor-in-direction controller direction t)))
+      (if target
+          (childframe-wm-swap controller current target)
+        (user-error "No tiled pane to the %s" direction)))))
+
+(defun childframe-wm-swap-left (&optional controller)
+  "Swap the focused tiled pane with the pane to its left."
   (interactive)
-  (let ((main (cfwm--top-frame (selected-frame))))
-    (when (cfwm--live-frame-p main)
-      (select-frame-set-input-focus main))))
+  (childframe-wm-swap-direction 'left controller))
+
+(defun childframe-wm-swap-right (&optional controller)
+  "Swap the focused tiled pane with the pane to its right."
+  (interactive)
+  (childframe-wm-swap-direction 'right controller))
+
+(defun childframe-wm-swap-up (&optional controller)
+  "Swap the focused tiled pane with the pane above it."
+  (interactive)
+  (childframe-wm-swap-direction 'up controller))
+
+(defun childframe-wm-swap-down (&optional controller)
+  "Swap the focused tiled pane with the pane below it."
+  (interactive)
+  (childframe-wm-swap-direction 'down controller))
 
 ;;;; Home parking, solo maximize, layout and floating toggles
 
 (defun cfwm--home-restore (controller)
   "Restore panes parked by `childframe-wm-home' on CONTROLLER."
   (pcase-let ((`(,main ,_ctrl ,ids ,saved-tree ,saved-locked ,prev-focused ,saved-ws)
-               cfwm-home-state))
-    (setq cfwm-home-state nil)
+               (cfwm--controller-home-state controller)))
+    (setf (cfwm--controller-home-state controller) nil)
     (let* ((live-id (cfwm--restore-parked-panes
                      controller ids saved-tree saved-locked saved-ws))
            (prev-win (and prev-focused (cfwm--window-record controller prev-focused)))
@@ -427,7 +491,7 @@ Returns `(overlap . SCORE)', `(cone . SCORE)', or nil when not in DIRECTION."
          (saved-tree (copy-tree (cfwm--controller-tree controller)))
          (saved-locked (cfwm--controller-tree-locked controller))
          (ids (mapcar #'cfwm--window-id (cfwm--visible-windows controller))))
-    (setq cfwm-home-state nil)
+    (setf (cfwm--controller-home-state controller) nil)
     (if ids
         (progn
           (dolist (id ids)
@@ -435,7 +499,7 @@ Returns `(overlap . SCORE)', `(cone . SCORE)', or nil when not in DIRECTION."
               (setf (cfwm--window-state window) 'minimized)
               (when-let* ((wframe (cfwm--window-frame window)))
                 (cfwm-present-hide presenter wframe))))
-          (setq cfwm-home-state
+          (setf (cfwm--controller-home-state controller)
                 (list main controller ids saved-tree saved-locked focused active-ws))
           (cfwm--present-mat controller)
           (cfwm-present-refresh-dock))
@@ -450,10 +514,11 @@ Returns `(overlap . SCORE)', `(cone . SCORE)', or nil when not in DIRECTION."
   (interactive)
   (let* ((frame (selected-frame))
          (controller (cfwm--active-controller))
+         (home (cfwm--controller-home-state controller))
          (cfwm--suppress-undo t))
     (if (and (cfwm--home-active-p controller)
-             (or (eq frame (nth 0 cfwm-home-state))
-                 (eq (cfwm--top-frame frame) (nth 0 cfwm-home-state))))
+             (or (eq frame (nth 0 home))
+                 (eq (cfwm--top-frame frame) (nth 0 home))))
         (cfwm--home-restore controller)
       (cfwm--home-park frame controller (called-interactively-p 'any)))))
 
@@ -506,21 +571,16 @@ Returns `(overlap . SCORE)', `(cone . SCORE)', or nil when not in DIRECTION."
         (message (if result "Pane floated" "Pane docked into tiling")))
       result)))
 
-(defun childframe-wm-layout-cycle ()
+(defun childframe-wm-toggle-layout ()
   "Toggle the active controller between `tiled' and `floating' layouts."
   (interactive)
   (let* ((controller (cfwm--active-controller))
-         (current (cfwm--controller-layout controller))
-         (index (or (cl-position current cfwm-layout-cycle) 0))
-         (next (nth (mod (1+ index) (length cfwm-layout-cycle)) cfwm-layout-cycle)))
+         (next (if (eq (cfwm--controller-layout controller) 'tiled)
+                   'floating
+                 'tiled)))
     (childframe-wm-set-layout controller next)
-    (message "Layout: %s" (cfwm-layout-label next))
+    (message "Layout: %s" (cfwm--layout-label next))
     next))
-
-(defun childframe-wm-toggle-layout ()
-  "Toggle the active controller between `tiled' and `floating'."
-  (interactive)
-  (childframe-wm-layout-cycle))
 
 (defun childframe-wm-swap-master-focused ()
   "Bring the focused window of the active controller to the master slot."
@@ -529,21 +589,15 @@ Returns `(overlap . SCORE)', `(cone . SCORE)', or nil when not in DIRECTION."
          (id (cfwm--current-pane controller)))
     (and id (childframe-wm-swap-master controller id))))
 
-(defun childframe-wm-set-tile-style (style)
-  "Rearrange the active controller into preset STYLE (`master'/`grid'/`columns')."
-  (interactive
-   (list (intern (completing-read "Arrange preset: " '("master" "grid" "columns") nil t))))
-  (childframe-wm-arrange style))
-
 ;;;; Focused move, resize, nudge and popup quit
 
-(defun childframe-wm-move-focused (dx dy)
+(defun cfwm--move-focused (dx dy)
   "Move the focused window of the active controller by DX and DY pixels."
   (let* ((controller (cfwm--active-controller))
          (id (cfwm--current-pane controller)))
     (and id (childframe-wm-move controller id dx dy))))
 
-(defun childframe-wm-resize-focused (dw dh)
+(defun cfwm--resize-focused (dw dh)
   "Change the focused pane's size by DW and DH pixels."
   (let* ((controller (cfwm--active-controller))
          (id (cfwm--current-pane controller))
@@ -587,8 +641,8 @@ Returns `(overlap . SCORE)', `(cone . SCORE)', or nil when not in DIRECTION."
     (unless (eq last-command 'childframe-wm-nudge)
       (cfwm--push-undo controller))
     (if resize
-        (childframe-wm-resize-focused dx dy)
-      (childframe-wm-move-focused dx dy))
+        (cfwm--resize-focused dx dy)
+      (cfwm--move-focused dx dy))
     (set-transient-map cfwm--nudge-map)))
 
 (defun childframe-wm-quit-popup-window ()

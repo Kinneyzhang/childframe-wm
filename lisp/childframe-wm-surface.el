@@ -64,7 +64,7 @@
 
 ;;;; Display capability and helpers
 
-(defun childframe-wm-surface-supported-p ()
+(defun cfwm-surface-supported-p ()
   "Return non-nil where Emacs can display child frames."
   (or (display-graphic-p) (featurep 'tty-child-frames)))
 
@@ -156,9 +156,9 @@
       (let ((frame (cdr (assq parent cfwm-surface--mats))))
         (setq cfwm-surface--mats (assq-delete-all parent cfwm-surface--mats))
         (when (cfwm--live-frame-p frame) (ignore-errors (delete-frame frame t))))
-    (childframe-wm-surface-move (cfwm-surface--mat-frame parent)
-                                (list (nth 0 area) (nth 1 area)
-                                      (nth 2 area) (nth 3 area)))))
+    (cfwm-surface-move (cfwm-surface--mat-frame parent)
+                       (list (nth 0 area) (nth 1 area)
+                             (nth 2 area) (nth 3 area)))))
 
 (defun cfwm-surface--mat-repaint (parent)
   "Repaint PARENT's background mat from its updated palette."
@@ -200,11 +200,11 @@
                    (title . ,(cfwm--window-title window)))))
     (if (cfwm--window-keys window) params (cons '(no-accept-focus . t) params))))
 
-(defun childframe-wm-surface-open (window controller)
+(defun cfwm-surface-open (window controller)
   "Create and style the child frame for WINDOW of CONTROLLER."
-  (unless (childframe-wm-surface-supported-p)
+  (unless (cfwm-surface-supported-p)
     (signal 'childframe-wm-error (list "this display cannot show child frames")))
-  (childframe-wm-input-enable)
+  (cfwm-input-enable)
   (let* ((frame-resize-pixelwise t)
          (parent (or (cfwm--controller-parent controller) (selected-frame)))
          (rect (cfwm--window-rect window))
@@ -237,11 +237,12 @@
           (select-frame-set-input-focus frame)
         (select-frame frame)))
     (cfwm-surface--title-bar frame)
+    (cfwm-surface--sync-focus-chrome)
     (cfwm-surface--start-tracking)
     (cfwm-surface--sync-parent-mode-line)
     frame))
 
-(defun childframe-wm-surface-close (frame)
+(defun cfwm-surface-close (frame)
   "Delete pane FRAME if still live and stop tracking when no panes remain."
   (when (cfwm--live-frame-p frame)
     (set-frame-parameter frame 'cfwm-closing t)
@@ -252,7 +253,7 @@
       (select-frame (frame-parent frame)))
     (delete-frame frame)))
 
-(defun childframe-wm-surface-move (frame rect)
+(defun cfwm-surface-move (frame rect)
   "Move and size FRAME pixelwise to RECT while suppressing feedback hooks."
   (when (cfwm--live-frame-p frame)
     (set-frame-parameter frame 'cfwm-syncing t)
@@ -260,16 +261,16 @@
         (cfwm--apply-frame-rect frame rect)
       (set-frame-parameter frame 'cfwm-syncing nil))))
 
-(defun childframe-wm-surface-resize (frame rect)
+(defun cfwm-surface-resize (frame rect)
   "Resize FRAME pixelwise to RECT."
-  (childframe-wm-surface-move frame rect))
+  (cfwm-surface-move frame rect))
 
-(defun childframe-wm-surface-hide (frame)
+(defun cfwm-surface-hide (frame)
   "Hide FRAME without deleting it."
   (when (cfwm--live-frame-p frame)
     (make-frame-invisible frame)))
 
-(defun childframe-wm-surface-show (frame)
+(defun cfwm-surface-show (frame)
   "Make hidden FRAME visible at its record's current geometry."
   (when (cfwm--live-frame-p frame)
     (let* ((frame-resize-pixelwise t)
@@ -277,18 +278,22 @@
            (id (frame-parameter frame 'cfwm-window-id))
            (window (and controller id (cfwm--window-record controller id)))
            (rect (and window (cfwm--window-rect window))))
-      (when rect (childframe-wm-surface-move frame rect))
+      (when rect (cfwm-surface-move frame rect))
       (make-frame-visible frame)
       (when (and rect (not (equal (cfwm-surface--frame-rect frame) rect)))
-        (childframe-wm-surface-move frame rect))
+        (cfwm-surface-move frame rect))
       (raise-frame frame))))
 
-(defun childframe-wm-surface-raise (frame)
+(defun cfwm-surface-raise (frame)
   "Raise FRAME and focus it unless it has `no-accept-focus'."
   (when (cfwm--live-frame-p frame)
     (raise-frame frame)
     (unless (frame-parameter frame 'no-accept-focus)
-      (select-frame-set-input-focus frame))))
+      (select-frame frame)
+      (select-frame-set-input-focus frame))
+    (setq cfwm-surface--painted-selection (selected-frame))
+    (cfwm-surface--sync-focus-chrome)
+    (cfwm-surface--refresh-parent-mode-line)))
 
 ;;;; Title bar and buffer adoption
 
@@ -467,11 +472,11 @@
             cfwm--pane-id id)
       (cfwm-surface--pane-mode 1))))
 
-(defun cfwm-surface--show-title (frame root title style focus)
+(defun cfwm-surface--show-title (frame root title enabled focus)
   "Paint TITLE/tabs into ROOT's native `tab-line' parameter on FRAME."
   (let* ((record (cfwm--window-record (frame-parameter frame 'cfwm-controller)
                                       (frame-parameter frame 'cfwm-window-id)))
-         (text (cond ((eq style 'tty) nil)
+         (text (cond ((not enabled) nil)
                      (record (cfwm-title-string record (window-total-width root)
                                                 focus frame))
                      (t (format " %s " title)))))
@@ -500,9 +505,7 @@
         (setf (cfwm--tab-buffer tab) buffer
               (cfwm--tab-title tab) (buffer-name buffer)
               (cfwm--window-title window) (buffer-name buffer))
-        (cfwm-present-refresh-dock)
-        (when (eq (cfwm--window-frame window) (selected-frame))
-          (cfwm--announce-focus controller))))))
+        (cfwm-present-refresh-dock)))))
 
 (defun cfwm-surface--adopt-buffer (frame)
   "Keep FRAME's displayed buffer synchronized with its pane tab and minor mode."
@@ -546,11 +549,27 @@
            (cfwm-surface--drawing t))
       (when (and (cfwm--live-frame-p frame) (window-live-p root))
         (cfwm-surface--adopt-buffer frame)
-        (let ((title (or (frame-parameter frame 'cfwm-window) cfwm--default-title))
-              (style (cfwm-title-system childframe-wm-title-style))
-              (focus (cfwm-surface--focused-p frame)))
+        (let* ((title (or (frame-parameter frame 'cfwm-window) cfwm--default-title))
+               (controller (frame-parameter frame 'cfwm-controller))
+               (id (frame-parameter frame 'cfwm-window-id))
+               (record (and controller id (cfwm--window-record controller id)))
+               (enabled (cfwm-title-enabled-p frame))
+               (focus (cfwm-surface--focused-p frame))
+               (palette (cfwm-theme-cached-palette frame))
+               (accent (plist-get palette :accent))
+               (line (plist-get palette :line))
+               (floated (and record (cfwm--controller-p controller)
+                             (eq (cfwm--controller-layout controller) 'tiled)
+                             (cfwm--window-float-flag-p record)))
+               (border (cond
+                        (focus (or accent line))
+                        (floated (cfwm-theme--mix-hex accent line 0.55 accent))
+                        (t line))))
+          (when (stringp border)
+            (set-face-background 'internal-border border frame)
+            (set-face-background 'child-frame-border border frame))
           (set-frame-parameter frame 'cfwm-drawn-focus focus)
-          (cfwm-surface--show-title frame root title style focus))))))
+          (cfwm-surface--show-title frame root title enabled focus))))))
 
 ;;;; Theme restyling
 
@@ -626,7 +645,7 @@
           (setq sides (cons side sides) ty edge-y))))
     (when sides
       (cfwm--push-undo controller)
-      (childframe-wm-resize-to controller id sides (cons tx ty)))))
+      (cfwm--resize-to controller id sides (cons tx ty)))))
 
 (defun cfwm-surface--snap-tiled ()
   "Reconcile externally resized tiled panes with their split tree."
@@ -703,6 +722,14 @@
     (unless (timerp cfwm-surface--title-timer)
       (setq cfwm-surface--title-timer
             (run-with-idle-timer 0.05 nil #'cfwm-surface--refresh-titles)))))
+
+(defun cfwm-surface--sync-focus-chrome ()
+  "Repaint any live pane whose drawn focus state differs from current focus."
+  (dolist (frame (cfwm-surface--frames))
+    (let ((focused (cfwm-surface--focused-p frame))
+          (was-focused (frame-parameter frame 'cfwm-drawn-focus)))
+      (unless (eq was-focused focused)
+        (cfwm-surface--title-bar frame)))))
 
 (defun cfwm-surface--on-focus-change (&rest _)
   "Update focus-styled title bars and auto-dismiss `:dismiss t' panes."

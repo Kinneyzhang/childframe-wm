@@ -19,8 +19,10 @@
 
 (defcustom childframe-wm-session-file
   (expand-file-name "childframe-wm-session.el" user-emacs-directory)
-  "Where `childframe-wm-save-session' writes the open windows."
-  :type 'file
+  "Where `childframe-wm-save-session' writes the open windows.
+Set to nil to disable automatic session saving when Emacs exits."
+  :type '(choice (file :tag "Session file")
+                 (const :tag "Disable auto-save" nil))
   :group 'childframe-wm)
 
 ;;;; Serialization
@@ -49,16 +51,16 @@
         :active-tab (cfwm--window-active-tab window)
         :tabs (mapcar #'cfwm-session--serialize-tab (cfwm--window-tabs window))))
 
-(defun cfwm-session--workspace-trees (controller stable-ids parked-ids)
+(defun cfwm-session--workspace-trees (controller stable-ids home)
   "Return an alist of (WORKSPACE . INDEXED-TREE) for CONTROLLER."
   (let ((active (cfwm--controller-active controller)))
     (delq nil
           (mapcar (lambda (ws)
                     (let* ((pair (if (eq ws active)
-                                     (cons (or (and parked-ids (nth 3 cfwm-home-state))
+                                     (cons (or (and home (nth 3 home))
                                                (cfwm--controller-tree controller))
-                                           (if parked-ids
-                                               (nth 4 cfwm-home-state)
+                                           (if home
+                                               (nth 4 home)
                                              (cfwm--controller-tree-locked controller)))
                                    (gethash ws (cfwm--controller-workspace-trees controller))))
                            (tr (car-safe pair)))
@@ -70,37 +72,42 @@
   "Return a serializable form describing CONTROLLER's windows and layouts."
   (let* ((stable (seq-remove #'cfwm--window-popup (cfwm--stable-windows controller)))
          (stable-ids (mapcar #'cfwm--window-id stable))
-         (parked-ids (and (consp cfwm-home-state)
-                          (eq (nth 1 cfwm-home-state) controller)
-                          (nth 2 cfwm-home-state)))
-         (focused-id (or (and parked-ids (nth 5 cfwm-home-state))
+         (home (cfwm--controller-home-state controller))
+         (parked-ids (and (consp home) (nth 2 home)))
+         (focused-id (or (and home (nth 5 home))
                          (cfwm--focused controller)))
-         (active-tree (or (and parked-ids (nth 3 cfwm-home-state))
+         (active-tree (or (and home (nth 3 home))
                           (cfwm--controller-tree controller))))
     (list :version 2
           :active (cfwm--controller-active controller)
           :workspaces (copy-sequence (cfwm--controller-workspaces controller))
           :layout (cfwm--controller-layout controller)
           :tile-style childframe-wm-tile-style
-          :tree-locked (if parked-ids
-                           (nth 4 cfwm-home-state)
+          :tree-locked (if home
+                           (nth 4 home)
                          (cfwm--controller-tree-locked controller))
           :focused (and focused-id (cl-position focused-id stable-ids))
           :order stable-ids
           :tree (and active-tree (cfwm-tree--to-index active-tree stable-ids))
-          :workspace-trees (cfwm-session--workspace-trees controller stable-ids parked-ids)
+          :workspace-trees (cfwm-session--workspace-trees controller stable-ids home)
           :windows (mapcar (lambda (w) (cfwm-session--serialize-window w parked-ids))
                            stable))))
 
-(defun childframe-wm-save-session (controller &optional file)
+(defun childframe-wm-save-session (&optional controller file)
   "Write CONTROLLER's session to FILE (default `childframe-wm-session-file')."
-  (let ((file (or file childframe-wm-session-file)))
+  (interactive)
+  (let ((controller (or controller (cfwm--active-controller)))
+        (file (or file childframe-wm-session-file)))
+    (unless (and (stringp file) (not (string-empty-p file)))
+      (user-error "No session file configured (`childframe-wm-session-file' is nil)"))
     (make-directory (file-name-directory file) t)
     (with-temp-file file
       (insert ";;; -*- lexical-binding: t; -*-\n")
       (insert ";; Written by childframe-wm-save-session.\n")
       (let ((print-length nil) (print-level nil))
         (pp (childframe-wm-session controller) (current-buffer))))
+    (when (called-interactively-p 'any)
+      (message "Session saved to %s" file))
     file))
 
 ;;;; Restoration
@@ -239,14 +246,19 @@
         count))))
 
 (defun cfwm--save-default-session ()
-  "Save the default controller's windows when Emacs exits."
-  (when (and (boundp 'childframe-wm-default-controller)
-             childframe-wm-default-controller
-             (cfwm--controller-window-list childframe-wm-default-controller))
-    (ignore-errors
-      (childframe-wm-save-session childframe-wm-default-controller))))
-
-(add-hook 'kill-emacs-hook #'cfwm--save-default-session)
+  "Save the default controller's windows on exit, or clear stale session file."
+  (when (and (stringp childframe-wm-session-file)
+             (not (string-empty-p childframe-wm-session-file))
+             (boundp 'childframe-wm-default-controller)
+             childframe-wm-default-controller)
+    (let ((panes (seq-remove #'cfwm--window-popup
+                             (cfwm--controller-window-list
+                              childframe-wm-default-controller))))
+      (ignore-errors
+        (if panes
+            (childframe-wm-save-session childframe-wm-default-controller)
+          (when (file-exists-p childframe-wm-session-file)
+            (delete-file childframe-wm-session-file)))))))
 
 (provide 'childframe-wm-session)
 ;;; childframe-wm-session.el ends here

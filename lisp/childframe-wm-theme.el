@@ -98,11 +98,18 @@ Returns FALLBACK (or COLOUR-A) when either colour cannot be parsed."
         (b (cfwm-theme--luminance other)))
     (/ (+ (max a b) 0.05) (+ (min a b) 0.05))))
 
-(defun childframe-wm-palette-contrast (one other)
-  "Return the contrast ratio between colours ONE and OTHER, from 1 to 21."
+(defun cfwm-theme--contrast (one other)
+  "Return the WCAG contrast ratio between colours ONE and OTHER, from 1 to 21."
   (let ((a (cfwm-theme--rgb one))
         (b (cfwm-theme--rgb other)))
     (if (and a b) (cfwm-theme--ratio a b) 1.0)))
+
+(defun cfwm-theme--contrast-ink (background &optional target)
+  "Return high-contrast black or white ink readable on BACKGROUND."
+  (let* ((black (cfwm-theme--contrast "#000000" background))
+         (white (cfwm-theme--contrast "#ffffff" background))
+         (seed (if (>= black white) "#000000" "#ffffff")))
+    (cfwm-theme--readable seed background (or target cfwm-theme--contrast-body))))
 
 (defun cfwm-theme--readable (ink background wanted)
   "Move INK toward black or white until its contrast on BACKGROUND meets WANTED."
@@ -141,7 +148,7 @@ Returns FALLBACK (or COLOUR-A) when either colour cannot be parsed."
                            (float (nth 1 rgb))
                            (float (nth 2 rgb))))))
 
-(defun childframe-wm-palette-for (background foreground &optional accent)
+(defun cfwm-theme--palette-for (background foreground &optional accent)
   "Return the palette for BACKGROUND and FOREGROUND, using ACCENT when readable."
   (let* ((bg (or (cfwm-theme--rgb background) '(1.0 1.0 1.0)))
          (fg (or (cfwm-theme--rgb foreground) '(0.0 0.0 0.0)))
@@ -150,7 +157,7 @@ Returns FALLBACK (or COLOUR-A) when either colour cannot be parsed."
          (canvas (cfwm-theme--lightness surface (if dark -0.055 -0.09)))
          (bar (cfwm-theme--lightness surface (if dark -0.03 -0.04)))
          (line (let ((candidate (cfwm-theme--lightness surface (if dark 0.06 -0.055))))
-                 (if (>= (childframe-wm-palette-contrast candidate surface)
+                 (if (>= (cfwm-theme--contrast candidate surface)
                          cfwm-theme--contrast-line)
                      candidate
                    (cfwm-theme--readable candidate surface cfwm-theme--contrast-line))))
@@ -167,7 +174,7 @@ Returns FALLBACK (or COLOUR-A) when either colour cannot be parsed."
                           (let ((readable (cfwm-theme--readable
                                            accent-hex surface
                                            cfwm-theme--contrast-small)))
-                            (when (>= (childframe-wm-palette-contrast readable surface)
+                            (when (>= (cfwm-theme--contrast readable surface)
                                       cfwm-theme--contrast-small)
                               readable)))
                      (nth 1 chips))))
@@ -195,8 +202,8 @@ Returns FALLBACK (or COLOUR-A) when either colour cannot be parsed."
                          (and (stringp fg-param) fg-param)
                          "#000000"))
          (accent (ignore-errors (face-attribute 'link :foreground source t))))
-    (childframe-wm-palette-for background foreground
-                               (and (stringp accent) accent))))
+    (cfwm-theme--palette-for background foreground
+                             (and (stringp accent) accent))))
 
 (defun cfwm-theme-cached-palette (&optional frame)
   "Return the cached palette for FRAME's top-level frame, computing if needed."
@@ -204,18 +211,13 @@ Returns FALLBACK (or COLOUR-A) when either colour cannot be parsed."
     (or (gethash source cfwm-theme--palettes)
         (puthash source (childframe-wm-palette source) cfwm-theme--palettes))))
 
-(defun childframe-wm-palette-chip (palette index)
+(defun cfwm-theme--chip-pair (palette index)
   "Return (COLOUR . INK) for chip INDEX of PALETTE."
   (let* ((chips (plist-get palette :chips))
-         (colour (nth (mod index (length chips)) chips))
-         (black (childframe-wm-palette-contrast "#000000" colour))
-         (white (childframe-wm-palette-contrast "#ffffff" colour))
-         (ink (if (>= black white)
-                  (cfwm-theme--readable "#000000" colour cfwm-theme--contrast-body)
-                (cfwm-theme--readable "#ffffff" colour cfwm-theme--contrast-body))))
-    (cons colour ink)))
+         (colour (nth (mod index (length chips)) chips)))
+    (cons colour (cfwm-theme--contrast-ink colour))))
 
-(defun childframe-wm-palette-chip-index (name count)
+(defun cfwm-theme--chip-index (name count)
   "Return a stable chip index for NAME among COUNT chips."
   (if (or (null name) (zerop count))
       0

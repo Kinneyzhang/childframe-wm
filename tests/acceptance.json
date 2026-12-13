@@ -478,9 +478,9 @@
    "purpose": "Dock style (auto, coexist, standalone) preserves custom tab-bar-format widgets and renders minimized panes without minus prefixes."
   },
   {
-   "name": "childframe-wm-status-line-quiet-by-default-and-deduplicated",
+   "name": "childframe-wm-focus-stays-quiet-in-echo-area",
    "file": "tests/childframe-wm-tests.el",
-   "purpose": "Echo-area status line defaults to nil, never logs to *Messages*, and avoids duplicating the pane title when opt-in enabled."
+   "purpose": "Focusing panes never spams the echo area because the parent mode-line reflects active pane status directly."
   },
   {
    "name": "childframe-wm-dock-visual-roles-and-coexist-switcher",
@@ -490,7 +490,27 @@
   {
    "name": "childframe-wm-dock-hides-tab-bar-when-no-panes-open",
    "file": "tests/childframe-wm-tests.el",
-   "purpose": "Enabling dock mode stays invisible with zero panes, mounts on first pane open, persists while minimized or at home, and cleanly unmounts when the last pane closes."
+   "purpose": "Enabling childframe-wm-mode stays invisible with zero panes, mounts on first pane open, persists while minimized or at home, and cleanly unmounts when the last pane closes."
+  },
+  {
+   "name": "childframe-wm-single-mode-controls-dock-display-buffer-and-exit-save",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Single childframe-wm-mode controls taskbar style, special display-buffer routing, and kill-emacs-hook auto-save including nil opt-out and stale-file cleanup."
+  },
+  {
+   "name": "childframe-wm-redo-and-directional-swap",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Undo and redo round-trip layout mutations cleanly and directional/explicit pane swaps work across unlocked presets and locked split trees."
+  },
+  {
+   "name": "childframe-wm-everyday-commands-session-and-independent-home",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Everyday commands (open-current-buffer, tab-open-file, workspace-goto, interactive save-session) and per-controller Home isolation work cleanly."
+  },
+  {
+   "name": "childframe-wm-title-bar-option-and-context-menus",
+   "file": "tests/childframe-wm-tests.el",
+   "purpose": "Boolean childframe-wm-show-title-bar toggles cleanly and pane/layout context menus expose tab, split, and redo operations."
   }
  ]
 }

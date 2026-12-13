@@ -48,18 +48,15 @@
 (defcustom childframe-wm-tile-gap 8
   "Visible gutter width in pixels between tiled panes and frame edges."
   :type 'integer
+  :set (lambda (sym val)
+         (set-default sym val)
+         (when (fboundp 'cfwm--retile-all-tiled)
+           (cfwm--retile-all-tiled)))
   :group 'childframe-wm)
 
 (defcustom childframe-wm-pane-padding 10
   "Inner left and right pixel padding (via fringes) inside every pane frame."
   :type 'integer
-  :group 'childframe-wm)
-
-(defcustom childframe-wm-status-line nil
-  "When non-nil, also echo the focused pane's mode line in the echo area.
-Off by default because the parent frame's bottom mode line already tracks
-the focused pane directly."
-  :type 'boolean
   :group 'childframe-wm)
 
 (defcustom childframe-wm-layout-labels
@@ -140,11 +137,11 @@ the focused pane directly."
 (defun cfwm--active-controller ()
   "Return the controller associated with the selected frame, buffer, or default."
   (or (cfwm--frame-controller (selected-frame))
+      (cfwm--top-frame-controller (selected-frame))
       (and (boundp 'cfwm--pane-controller) cfwm--pane-controller
            (cfwm--controller-p cfwm--pane-controller)
            (> (hash-table-count (cfwm--controller-windows cfwm--pane-controller)) 0)
            cfwm--pane-controller)
-      (cfwm--top-frame-controller (selected-frame))
       (childframe-wm-controller)))
 
 (defun cfwm--current-pane (controller)
@@ -192,9 +189,8 @@ the focused pane directly."
 
 (defun cfwm--clear-home-state (controller)
   "Forget any parked home state belonging to CONTROLLER."
-  (when (and (consp cfwm-home-state)
-             (eq (nth 1 cfwm-home-state) controller))
-    (setq cfwm-home-state nil)))
+  (when (cfwm--controller-p controller)
+    (setf (cfwm--controller-home-state controller) nil)))
 
 (defun cfwm--fresh-id (controller)
   "Return an unused window id symbol for CONTROLLER."
@@ -470,7 +466,6 @@ the focused pane directly."
     (childframe-wm-retile controller)
     (cfwm--reveal-opened-window controller window)
     (cfwm--arm-dismiss controller window)
-    (cfwm--announce-focus controller)
     (cfwm-present-refresh-dock)
     id))
 
@@ -514,7 +509,6 @@ the focused pane directly."
           (when-let* ((next (cfwm--next-live-window controller)))
             (childframe-wm-focus controller next))))
       (childframe-wm-retile controller)
-      (cfwm--announce-focus controller)
       (cfwm-present-refresh-dock)
       id)))
 
@@ -558,7 +552,6 @@ the focused pane directly."
         (cfwm-present-raise (cfwm--controller-presenter controller) frame)
         (unless (cfwm--window-floating-p controller window)
           (cfwm--raise-floating-layer controller)))
-      (cfwm--announce-focus controller)
       (cfwm-present-refresh-dock)
       id)))
 
@@ -689,8 +682,7 @@ Returns the first restored pane id, or nil."
       (unless (eq (cfwm--window-active-tab window) tab-id)
         (cfwm--save-tab-view window))
       (when (cfwm--tab-select window tab-id)
-        (prog1 (cfwm--tab-show window controller)
-          (cfwm--announce-focus controller))))))
+        (cfwm--tab-show window controller)))))
 
 (defun childframe-wm-tab-next (controller id &optional n)
   "Cycle N tabs forward (or backward when negative) inside pane ID."
@@ -1237,7 +1229,7 @@ Returns the first restored pane id, or nil."
                   (cfwm--boundary-position (cfwm--window-rect window) edge)))
       (cfwm--boundary-position (cfwm--window-rect window) edge))))
 
-(defun childframe-wm-resize-to (controller id sides position)
+(defun cfwm--resize-to (controller id sides position)
   "Place boundaries at SIDES of pane ID under parent pixel POSITION."
   (let* ((window (cfwm--window-record controller id))
          (sides (if (listp sides) sides (list sides))))
@@ -1274,10 +1266,18 @@ Returns the first restored pane id, or nil."
       (signal 'childframe-wm-error (list "unknown window" id)))
     (let ((current (cfwm--painted-position controller id edge))
           (axis (cfwm--axis-of edge)))
-      (childframe-wm-resize-to
+      (cfwm--resize-to
        controller id (list edge)
        (cons (if (eq axis 'x) (+ current pixels) (nth 0 rect))
              (if (eq axis 'y) (+ current pixels) (nth 1 rect)))))))
+
+(defun cfwm--retile-all-tiled ()
+  "Retile every live tiled controller after a global gap change."
+  (dolist (controller cfwm--controllers)
+    (when (and (cfwm--controller-p controller)
+               (not (eq (cfwm--controller-layout controller) 'floating))
+               (> (hash-table-count (cfwm--controller-windows controller)) 0))
+      (childframe-wm-retile controller))))
 
 (defun childframe-wm-set-tile-gap (gap)
   "Set the gutter between tiled panes to GAP pixels and retile all controllers."
@@ -1285,13 +1285,12 @@ Returns the first restored pane id, or nil."
   (unless (and (integerp gap) (>= gap 0))
     (signal 'childframe-wm-error (list "gap must be a whole number of pixels" gap)))
   (setq childframe-wm-tile-gap gap)
-  (dolist (controller cfwm--controllers)
-    (unless (eq (cfwm--controller-layout controller) 'floating)
-      (childframe-wm-retile controller)))
-  (message "Pane gap set to %d px" gap)
+  (cfwm--retile-all-tiled)
+  (when (called-interactively-p 'any)
+    (message "Pane gap set to %d px" gap))
   gap)
 
-(defun cfwm-layout-label (layout)
+(defun cfwm--layout-label (layout)
   "Return the display label for LAYOUT from `childframe-wm-layout-labels'."
   (or (cdr (assq layout childframe-wm-layout-labels))
       (format "%s" layout)))
@@ -1387,6 +1386,31 @@ STYLE is `master', `grid' or `columns'."
       (message "Pane ratios balanced"))
     layout))
 
+(defun childframe-wm-swap (controller id-a id-b)
+  "Swap tiled positions of panes ID-A and ID-B in CONTROLLER."
+  (let ((wa (cfwm--window-record controller id-a))
+        (wb (cfwm--window-record controller id-b)))
+    (unless wa (signal 'childframe-wm-error (list "unknown window" id-a)))
+    (unless wb (signal 'childframe-wm-error (list "unknown window" id-b)))
+    (unless (eq id-a id-b)
+      (cfwm--push-undo controller)
+      (let ((oa (cfwm--window-order wa))
+            (ob (cfwm--window-order wb)))
+        (setf (cfwm--window-order wa) ob
+              (cfwm--window-order wb) oa))
+      (when (and (cfwm--controller-tree-locked controller)
+                 (cfwm--controller-tree controller)
+                 (not (cfwm--window-floating-p controller wa))
+                 (not (cfwm--window-floating-p controller wb)))
+        (let ((tree (cfwm--controller-tree controller)))
+          (when (and (cfwm-tree--contains-p tree id-a)
+                     (cfwm-tree--contains-p tree id-b))
+            (setf (cfwm--controller-tree controller)
+                  (cfwm-tree--swap tree id-a id-b)))))
+      (childframe-wm-retile controller)
+      (cfwm-present-refresh-dock))
+    id-a))
+
 (defun childframe-wm-swap-master (controller id)
   "Promote window ID to the primary (master/first) slot of CONTROLLER."
   (let ((window (cfwm--window-record controller id)))
@@ -1455,38 +1479,6 @@ STYLE is `master', `grid' or `columns'."
                 (cfwm--controller-tree-locked controller) t))
         (childframe-wm-retile controller)
         new-id))))
-
-;;;; Echo-area status announcement
-
-(defun cfwm--announce-focus (controller)
-  "Echo the focused pane's mode line when `childframe-wm-status-line' is non-nil."
-  (when childframe-wm-status-line
-    (let* ((id (cfwm--focused controller))
-           (window (and id (cfwm--window-record controller id)))
-           (frame (and window (cfwm--window-frame window)))
-           (win (and (cfwm--live-frame-p frame) (cfwm--live-window frame)))
-           (buffer (and window (cfwm--window-buffer window))))
-      (when (buffer-live-p buffer)
-        (let* ((line (with-current-buffer buffer
-                       (string-trim
-                        (format-mode-line
-                         (or mode-line-format (default-value 'mode-line-format))
-                         nil
-                         (and (window-live-p win) (eq (window-buffer win) buffer) win)
-                         buffer))))
-               (line (replace-regexp-in-string "[\r\n]+" " " line))
-               (title (cfwm--window-title window))
-               (text (cond
-                      ((string-empty-p line) title)
-                      ((string-search title line) line)
-                      (t (concat title "  " line))))
-               (parent (cfwm--parent-frame controller))
-               (max-w (max 10 (- (frame-width (if (cfwm--live-frame-p parent)
-                                                  parent
-                                                (selected-frame)))
-                                 2)))
-               (message-log-max nil))
-          (message "%s" (truncate-string-to-width text max-w nil nil "…")))))))
 
 (provide 'childframe-wm-core)
 ;;; childframe-wm-core.el ends here

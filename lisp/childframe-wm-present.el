@@ -15,13 +15,13 @@
 (require 'cl-lib)
 (require 'childframe-wm-record)
 
-(declare-function childframe-wm-surface-open "childframe-wm-surface" (window controller))
-(declare-function childframe-wm-surface-hide "childframe-wm-surface" (frame))
-(declare-function childframe-wm-surface-show "childframe-wm-surface" (frame))
-(declare-function childframe-wm-surface-raise "childframe-wm-surface" (frame))
-(declare-function childframe-wm-surface-move "childframe-wm-surface" (frame rect))
-(declare-function childframe-wm-surface-resize "childframe-wm-surface" (frame rect))
-(declare-function childframe-wm-surface-close "childframe-wm-surface" (frame))
+(declare-function cfwm-surface-open "childframe-wm-surface" (window controller))
+(declare-function cfwm-surface-hide "childframe-wm-surface" (frame))
+(declare-function cfwm-surface-show "childframe-wm-surface" (frame))
+(declare-function cfwm-surface-raise "childframe-wm-surface" (frame))
+(declare-function cfwm-surface-move "childframe-wm-surface" (frame rect))
+(declare-function cfwm-surface-resize "childframe-wm-surface" (frame rect))
+(declare-function cfwm-surface-close "childframe-wm-surface" (frame))
 (declare-function cfwm-surface--mat-fit "childframe-wm-surface" (parent area))
 (declare-function cfwm-surface--title-bar "childframe-wm-surface" (&optional frame))
 (declare-function cfwm-surface--pane-buffer-setup "childframe-wm-surface" (buffer controller id))
@@ -57,7 +57,7 @@ PRESENTER is `frames', `null', or a null presenter object.  Signals
 (defun cfwm-present-open (presenter window controller)
   "Open WINDOW for CONTROLLER through PRESENTER and return its handle."
   (if (eq presenter 'frames)
-      (childframe-wm-surface-open window controller)
+      (cfwm-surface-open window controller)
     (let ((id (cfwm--window-id window)))
       (cfwm--null-record presenter 'open id)
       (list :handle id))))
@@ -65,37 +65,37 @@ PRESENTER is `frames', `null', or a null presenter object.  Signals
 (defun cfwm-present-close (presenter handle)
   "Close HANDLE through PRESENTER."
   (if (eq presenter 'frames)
-      (childframe-wm-surface-close handle)
+      (cfwm-surface-close handle)
     (cfwm--null-record presenter 'close (plist-get handle :handle))))
 
 (defun cfwm-present-raise (presenter handle)
   "Raise HANDLE through PRESENTER."
   (if (eq presenter 'frames)
-      (childframe-wm-surface-raise handle)
+      (cfwm-surface-raise handle)
     (cfwm--null-record presenter 'raise (plist-get handle :handle))))
 
 (defun cfwm-present-hide (presenter handle)
   "Hide HANDLE through PRESENTER."
   (if (eq presenter 'frames)
-      (childframe-wm-surface-hide handle)
+      (cfwm-surface-hide handle)
     (cfwm--null-record presenter 'hide (plist-get handle :handle))))
 
 (defun cfwm-present-show (presenter handle)
   "Show HANDLE again through PRESENTER."
   (if (eq presenter 'frames)
-      (childframe-wm-surface-show handle)
+      (cfwm-surface-show handle)
     (cfwm--null-record presenter 'show (plist-get handle :handle))))
 
 (defun cfwm-present-move (presenter handle rect)
   "Move HANDLE to RECT through PRESENTER."
   (if (eq presenter 'frames)
-      (childframe-wm-surface-move handle rect)
+      (cfwm-surface-move handle rect)
     (cfwm--null-record presenter 'move (plist-get handle :handle))))
 
 (defun cfwm-present-resize (presenter handle rect)
   "Resize HANDLE to RECT through PRESENTER."
   (if (eq presenter 'frames)
-      (childframe-wm-surface-resize handle rect)
+      (cfwm-surface-resize handle rect)
     (cfwm--null-record presenter 'resize (plist-get handle :handle))))
 
 ;;;; Chrome notification hooks

@@ -84,21 +84,25 @@
 (defvar cfwm-dock--owns-tab-bar)
 
 (defcustom childframe-wm-dock-style 'auto
-  "How `childframe-wm-dock-mode' integrates with Emacs's `tab-bar'.
-`auto' (default) uses the three-zone standalone bar when the dock itself
-enabled `tab-bar-mode', only one native tab exists, and `tab-bar-format'
+  "How `childframe-wm-mode' integrates the on-demand taskbar with `tab-bar'.
+`auto' (default) uses the three-zone standalone bar when `childframe-wm'
+enabled `tab-bar-mode' itself, only one native tab exists, and `tab-bar-format'
 contains no extra custom items; otherwise it coexists on the right.
 `standalone' uses the three-zone bar whenever at most one native tab exists
 (yielding automatically when multiple native tabs are open).
-`coexist' always preserves the user's `tab-bar-format' and aligns the dock
-on the right."
+`coexist' always preserves the user's `tab-bar-format' and aligns the taskbar
+on the right.
+nil disables the top taskbar completely (falling back to the mode-line layout
+indicator)."
   :type '(choice (const :tag "Automatic" auto)
                  (const :tag "Standalone 3-zone bar" standalone)
-                 (const :tag "Always coexist on right" coexist))
+                 (const :tag "Always coexist on right" coexist)
+                 (const :tag "Disabled" nil))
   :set (lambda (sym val)
          (set-default sym val)
          (when (fboundp 'cfwm-dock-sync)
-           (cfwm-dock-sync 'remount)))
+           (cfwm-dock-sync 'remount))
+         (force-mode-line-update t))
   :group 'childframe-wm)
 
 (defcustom childframe-wm-home-label "Home"
@@ -163,13 +167,6 @@ on the right."
                       :underline underline
                       :box box))
 
-(defun cfwm-dock--contrast-ink (background)
-  "Return high-contrast black or white ink readable on BACKGROUND."
-  (let* ((black (childframe-wm-palette-contrast "#000000" background))
-         (white (childframe-wm-palette-contrast "#ffffff" background))
-         (seed (if (>= black white) "#000000" "#ffffff")))
-    (cfwm-theme--readable seed background 5.5)))
-
 (defun cfwm-dock--restyle (&optional frame)
   "Align all dock faces with FRAME's current theme palette.
 Three semantic roles stay visually distinct in every theme:
@@ -187,12 +184,12 @@ Three semantic roles stay visually distinct in every theme:
          (accent (plist-get palette :accent))
          ;; Role 1 (Workspace): vivid solid accent badge, unmistakable hue vs neutral card
          (ws-bg (cfwm-theme--mix-hex accent bar-bg (if dark 0.86 0.92) accent))
-         (ws-fg (cfwm-dock--contrast-ink ws-bg))
+         (ws-fg (cfwm-theme--contrast-ink ws-bg 5.5))
          ;; Role 2 (Pane): only neutral raised card + bottom underline in the bar
          (pill-bg (if (and (cfwm-theme--rgb surface) (cfwm-theme--rgb bar-bg))
                       (let ((lifted (cfwm-theme--lightness bar-bg (if dark 0.08 -0.07))))
-                        (if (> (childframe-wm-palette-contrast surface bar-bg)
-                               (childframe-wm-palette-contrast lifted bar-bg))
+                        (if (> (cfwm-theme--contrast surface bar-bg)
+                               (cfwm-theme--contrast lifted bar-bg))
                             surface lifted))
                     surface))
          (pill-fg (cfwm-theme--readable ink pill-bg 4.5))
@@ -517,7 +514,7 @@ Three semantic roles stay visually distinct in every theme:
 (defun cfwm-dock--control-items (controller)
   "Return the right-zone controls: outlined layout split button and ghost home."
   (let* ((layout (cfwm--controller-layout controller))
-         (name (cfwm-layout-label layout))
+         (name (cfwm--layout-label layout))
          (glyph (if (eq layout 'floating) "◇ " "⊞ "))
          (label (if (string-match-p "\\`[[:alnum:]]" name)
                     (concat glyph name)
@@ -839,21 +836,69 @@ Layout order follows container-to-content hierarchy:
                          (condition-case err
                              (childframe-wm-undo controller)
                            (user-error
+                            (message "%s" (error-message-string err))))))
+                 (cons "Redo Layout Change"
+                       (lambda ()
+                         (condition-case err
+                             (childframe-wm-redo controller)
+                           (user-error
                             (message "%s" (error-message-string err))))))))))
     (cfwm-dock--run-menu event "Layout & Arrange" items)))
 
-(defun cfwm-dock--pane-menu (event controller id)
-  "Show the context menu for pane ID of CONTROLLER at EVENT."
+(defun cfwm-dock--pane-menu (event controller id &optional tab-id)
+  "Show the context menu for pane ID (optionally TAB-ID) of CONTROLLER at EVENT."
   (when-let* ((window (cfwm--window-record controller id)))
     (let* ((minimized (eq (cfwm--window-state window) 'minimized))
            (float-flag (cfwm--window-float-flag-p window))
            (floating-now (cfwm--window-floating-p controller window))
            (maximized (and floating-now (cfwm--window-saved window)))
            (solo (cfwm--solo-active-p controller))
+           (multi-tab (> (length (cfwm--window-tabs window)) 1))
            (others (remq (cfwm--window-workspace window)
                          (cfwm--controller-workspaces controller)))
            (items
             (append
+             (unless minimized
+               (delq nil
+                     (list
+                      (cons "Open File in New Tab..."
+                            (lambda ()
+                              (cfwm-dock--schedule-prompt
+                               controller
+                               (lambda ()
+                                 (let ((file (read-file-name "File for new tab: ")))
+                                   (when (and file (cfwm--window-record controller id))
+                                     (childframe-wm-tab-add
+                                      controller id (find-file-noselect file))
+                                     (childframe-wm-focus controller id)))))))
+                      (cons "Open Buffer in New Tab..."
+                            (lambda ()
+                              (cfwm-dock--schedule-prompt
+                               controller
+                               (lambda ()
+                                 (let* ((name (read-buffer "Buffer for the new tab: " nil t))
+                                        (buf (and name (get-buffer name))))
+                                   (when (and (buffer-live-p buf)
+                                              (cfwm--window-record controller id))
+                                     (childframe-wm-tab-add controller id buf)
+                                     (childframe-wm-focus controller id)))))))
+                      (when multi-tab
+                        (cons "Close Tab"
+                              (lambda () (childframe-wm-tab-close controller id tab-id))))
+                      (when multi-tab
+                        (cons "Close Other Tabs"
+                              (lambda ()
+                                (let ((childframe-wm-default-controller controller))
+                                  (childframe-wm-focus controller id)
+                                  (when tab-id
+                                    (childframe-wm-tab-select controller id tab-id))
+                                  (childframe-wm-tab-close-others-focused)))))
+                      :sep
+                      (cons "Split Right"
+                            (lambda () (childframe-wm-split controller id 'right)))
+                      (cons "Split Below"
+                            (lambda () (childframe-wm-split controller id 'bottom)))
+                      :sep)))
              (list
               (cons (if minimized "Restore and Focus" "Minimize Pane")
                     (lambda ()
@@ -1030,7 +1075,7 @@ Layout order follows container-to-content hierarchy:
        (when controller
          (let ((next (if (eq (cfwm--controller-layout controller) 'tiled) 'floating 'tiled)))
            (childframe-wm-set-layout controller next)
-           (message "Layout: %s" (cfwm-layout-label next)))))
+           (message "Layout: %s" (cfwm--layout-label next)))))
       ('layout-menu (when controller (cfwm-dock--layout-menu event controller)))
       ('home
        (let ((childframe-wm-default-controller (or controller childframe-wm-default-controller)))
@@ -1070,7 +1115,7 @@ Layout order follows container-to-content hierarchy:
      ((fboundp 'tab-bar-mouse-move-tab)
       (tab-bar-mouse-move-tab event)))))
 
-(defun childframe-wm-dock-close-clicked (event)
+(defun cfwm-dock--close-clicked (event)
   "Handle middle-click on dock buttons, or pass through to native tab bar."
   (interactive "e")
   (let ((info (cfwm-dock--event-info event)))
@@ -1119,16 +1164,15 @@ Layout order follows container-to-content hierarchy:
       (setq cfwm-dock--consumed-mouse-3 nil)
     (ignore event)))
 
-(defvar childframe-wm-dock-mode-map
-  (let ((map (make-sparse-keymap)))
-    (define-key map [tab-bar down-mouse-1] #'cfwm-dock--mouse-down-1)
-    (define-key map [tab-bar mouse-1] #'cfwm-dock--mouse-1)
-    (define-key map [tab-bar drag-mouse-1] #'cfwm-dock--drag-mouse-1)
-    (define-key map [tab-bar mouse-2] #'childframe-wm-dock-close-clicked)
-    (define-key map [tab-bar down-mouse-3] #'cfwm-dock--context-menu)
-    (define-key map [tab-bar mouse-3] #'cfwm-dock--mouse-3-up)
-    map)
-  "Keymap active while `childframe-wm-dock-mode' is enabled.")
+(defun cfwm-dock--bind-mouse (map)
+  "Bind `tab-bar' taskbar mouse handlers onto MAP and return MAP."
+  (define-key map [tab-bar down-mouse-1] #'cfwm-dock--mouse-down-1)
+  (define-key map [tab-bar mouse-1] #'cfwm-dock--mouse-1)
+  (define-key map [tab-bar drag-mouse-1] #'cfwm-dock--drag-mouse-1)
+  (define-key map [tab-bar mouse-2] #'cfwm-dock--close-clicked)
+  (define-key map [tab-bar down-mouse-3] #'cfwm-dock--context-menu)
+  (define-key map [tab-bar mouse-3] #'cfwm-dock--mouse-3-up)
+  map)
 
 ;;;; Enable / disable lifecycle
 
@@ -1220,10 +1264,11 @@ Does nothing when already installed unless FORCE is non-nil."
         cfwm-dock--consumed-mouse-3 nil))
 
 (defun cfwm-dock-sync (&optional remount)
-  "Mount or unmount the dock on demand according to mode and active panes.
+  "Mount or unmount the dock on demand according to mode, style, and panes.
 When REMOUNT is non-nil and the dock is already mounted, reinstall it to
 apply style or format changes without losing tab-bar ownership."
-  (if (and (bound-and-true-p childframe-wm-dock-mode)
+  (if (and (bound-and-true-p childframe-wm-mode)
+           childframe-wm-dock-style
            (cfwm-dock--has-panes-p))
       (cond
        ((not (childframe-wm-dock-enabled-p))
@@ -1236,11 +1281,11 @@ apply style or format changes without losing tab-bar ownership."
           (cfwm-dock--mount t))))
     (cfwm-dock--unmount)))
 
-(defun childframe-wm-dock-enable ()
+(defun cfwm-dock--enable ()
   "Arm the on-demand taskbar and mount immediately if panes are already open."
   (cfwm-dock-sync 'remount))
 
-(defun childframe-wm-dock-disable ()
+(defun cfwm-dock--disable ()
   "Disarm and unmount the taskbar, restoring the prior tab-bar setup."
   (cfwm-dock--unmount))
 

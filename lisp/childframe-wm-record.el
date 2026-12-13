@@ -32,9 +32,6 @@
 (defvar cfwm--suppress-undo nil
   "Non-nil while internal restore or undo operations skip recording undo.")
 
-(defvar cfwm-home-state nil
-  "Parked home state: (FRAME CONTROLLER IDS TREE LOCK FOCUSED WORKSPACE).")
-
 (defvar-local cfwm--pane-controller nil
   "Controller owning the pane showing this buffer, if any.")
 
@@ -112,7 +109,8 @@ the same command can otherwise signal on some ports."
 (cl-defstruct (cfwm--controller (:constructor cfwm--controller-create))
   "Window manager controller owning workspaces, panes, trees and focus order."
   name workspaces active presenter windows stack history parent layout serial
-  tree tree-locked workspace-trees workspace-solo undo-stack)
+  tree tree-locked workspace-trees workspace-solo undo-stack redo-stack
+  home-state)
 
 ;;;; Pure controller and window queries
 
@@ -177,10 +175,11 @@ the same command can otherwise signal on some ports."
 
 (defun cfwm--home-active-p (controller)
   "Return non-nil when `childframe-wm-home' parked panes for CONTROLLER."
-  (and (consp cfwm-home-state)
-       (eq (nth 1 cfwm-home-state) controller)
-       (cfwm--live-frame-p (nth 0 cfwm-home-state))
-       (eq (cfwm--controller-active controller) (nth 6 cfwm-home-state))))
+  (let ((home (and (cfwm--controller-p controller)
+                   (cfwm--controller-home-state controller))))
+    (and (consp home)
+         (cfwm--live-frame-p (nth 0 home))
+         (eq (cfwm--controller-active controller) (nth 6 home)))))
 
 ;;;; Window and tab record operations
 

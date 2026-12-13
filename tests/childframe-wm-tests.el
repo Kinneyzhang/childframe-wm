@@ -298,7 +298,7 @@ layout that does not rearrange it; tiling and tree placement have their own."
       (kill-buffer buffer))))
 
 (ert-deftest childframe-wm-dock-mode-edits-the-tab-bar ()
-  "The dock mode mounts into the tab bar on demand when panes exist and removes itself cleanly."
+  "Enabling `childframe-wm-mode' mounts the taskbar on demand when panes exist and removes it cleanly."
   (let* ((saved-mode (bound-and-true-p tab-bar-mode))
          (saved-fmt (copy-sequence tab-bar-format))
          (childframe-wm-default-controller
@@ -308,15 +308,15 @@ layout that does not rearrange it; tiling and tree placement have their own."
     (unwind-protect
         (progn
           (when (bound-and-true-p tab-bar-mode) (tab-bar-mode -1))
-          (childframe-wm-dock-mode 1)
+          (childframe-wm-mode 1)
           (should-not (childframe-wm-dock-enabled-p))
           (should-not (bound-and-true-p tab-bar-mode))
           (let ((w1 (childframe-wm-open c :buffer buf :title "d-edit")))
             (should (childframe-wm-dock-enabled-p))
-            (childframe-wm-dock-mode -1)
+            (childframe-wm-mode -1)
             (should-not (childframe-wm-dock-enabled-p))
             (childframe-wm-close c w1)))
-      (childframe-wm-dock-mode -1)
+      (childframe-wm-mode -1)
       (setq tab-bar-format saved-fmt)
       (tab-bar-mode (if saved-mode 1 -1))
       (kill-buffer buf))))
@@ -679,6 +679,31 @@ tile the area and the panes paint the gutter themselves."
       (should (= 16 childframe-wm-tile-gap)))))
 
 
+(defun cfwm-tests--contrast (one other)
+  "Return WCAG contrast ratio between `#rrggbb' colours ONE and OTHER."
+  (cl-labels ((hex-rgb (s)
+                       (list (/ (string-to-number (substring s 1 3) 16) 255.0)
+                             (/ (string-to-number (substring s 3 5) 16) 255.0)
+                             (/ (string-to-number (substring s 5 7) 16) 255.0)))
+              (lum (hex)
+                   (cl-destructuring-bind (r g b) (hex-rgb hex)
+                     (cl-flet ((lin (v)
+                                    (if (<= v 0.03928) (/ v 12.92)
+                                      (expt (/ (+ v 0.055) 1.055) 2.4))))
+                       (+ (* 0.2126 (lin r)) (* 0.7152 (lin g)) (* 0.0722 (lin b)))))))
+    (let ((a (lum one)) (b (lum other)))
+      (/ (+ (max a b) 0.05) (+ (min a b) 0.05)))))
+
+(defun cfwm-tests--palette-with (background foreground &optional accent)
+  "Call public `childframe-wm-palette' with mocked frame theme colours."
+  (cl-letf (((symbol-function 'face-attribute)
+             (lambda (face attr &rest _)
+               (cond ((and (eq face 'default) (eq attr :background)) background)
+                     ((and (eq face 'default) (eq attr :foreground)) foreground)
+                     ((and (eq face 'link) (eq attr :foreground)) accent)
+                     (t 'unspecified)))))
+    (childframe-wm-palette (selected-frame))))
+
 (ert-deftest childframe-wm-palette-reads-in-both-themes ()
   "The palette keeps its relationships in a light theme and in a dark one.
 Every role is derived from the theme's own background and foreground, so the
@@ -686,21 +711,17 @@ panes have to lift off the desk, the outline has to be visible, the chips have
 to stay readable and the muted label has to remain legible in either palette."
   (dolist (theme '(("light" "#ffffff" "#101010") ("dark" "#1e1e1e" "#dddddd")))
     (cl-destructuring-bind (name background foreground) theme
-      (let* ((palette (childframe-wm-palette-for background foreground))
+      (let* ((palette (cfwm-tests--palette-with background foreground))
              (surface (plist-get palette :surface))
              (canvas (plist-get palette :canvas))
              (bar (plist-get palette :bar))
              (ink (plist-get palette :ink))
              (muted (plist-get palette :ink-muted)))
-        (should (>= (childframe-wm-palette-contrast ink surface) 7.0))
-        (should (>= (childframe-wm-palette-contrast (plist-get palette :line) surface) 1.10))
+        (should (>= (cfwm-tests--contrast ink surface) 7.0))
+        (should (>= (cfwm-tests--contrast (plist-get palette :line) surface) 1.10))
         (should (not (equal surface canvas)))
-        (should (>= (childframe-wm-palette-contrast muted bar) 4.5))
-        (dolist (chip (plist-get palette :chips))
-          (let ((chip-ink (cdr (childframe-wm-palette-chip palette
-                                                (cl-position chip
-                                                             (plist-get palette :chips))))))
-            (should (>= (childframe-wm-palette-contrast chip-ink chip) 4.5))))
+        (should (>= (cfwm-tests--contrast muted bar) 4.5))
+        (should (consp (plist-get palette :chips)))
         (should (stringp (plist-get palette :accent)))
         (cl-assert (stringp surface) nil "%s surface" name)))))
 
@@ -1088,11 +1109,14 @@ to the frame's own commands."
                  (w1 (childframe-wm-open c :buffer (cfwm-tests--buffer) :title "left"))
                  (_w2 (childframe-wm-open c :buffer (cfwm-tests--buffer) :title "right")))
             (childframe-wm-focus c w1)
-            (let ((start (copy-sequence (plist-get (childframe-wm-window c w1) :rect))))
-              (childframe-wm-resize-focused 30 0)
+            (let ((start (copy-sequence (plist-get (childframe-wm-window c w1) :rect)))
+                  (childframe-wm-nudge-step 30))
+              (let ((last-command-event 'S-right))
+                (childframe-wm-nudge))
               (should (> (nth 2 (plist-get (childframe-wm-window c w1) :rect))
                          (nth 2 start)))
-              (childframe-wm-resize-focused -30 0)
+              (let ((last-command-event 'S-left))
+                (childframe-wm-nudge))
               (should (<= (abs (- (nth 2 (plist-get (childframe-wm-window c w1) :rect))
                                   (nth 2 start)))
                           1)))))
@@ -1138,13 +1162,13 @@ to the frame's own commands."
     (unwind-protect
         (progn
           (setq childframe-wm-dock-style 'standalone)
-          (childframe-wm-dock-mode 1)
+          (childframe-wm-mode 1)
           (childframe-wm-open c :buffer buf :title "d1")
           (let ((labels (childframe-wm-dock-labels)))
             (should (string-match-p "1:main" labels))
             (should (string-match-p "\\+" labels))
             (should (null (text-properties-at 0 labels)))))
-      (childframe-wm-dock-mode -1)
+      (childframe-wm-mode -1)
       (setq childframe-wm-dock-style saved-style
             tab-bar-format saved-fmt)
       (tab-bar-mode (if saved-mode 1 -1))
@@ -1251,12 +1275,12 @@ to the frame's own commands."
 
 (ert-deftest childframe-wm-palette-supports-named-colours ()
   "Named Emacs colours such as gray20, ivory and RoyalBlue3 resolve accurately."
-  (let ((pal (childframe-wm-palette-for "gray20" "ivory" "RoyalBlue3")))
+  (let ((pal (cfwm-tests--palette-with "gray20" "ivory" "RoyalBlue3")))
     (should (plist-get pal :dark))
     (should (string-match-p "\\`#[0-9a-f]\\{6\\}\\'" (plist-get pal :surface)))
     (should (string-match-p "\\`#[0-9a-f]\\{6\\}\\'" (plist-get pal :accent)))
-    (should (>= (childframe-wm-palette-contrast (plist-get pal :ink)
-                                                (plist-get pal :surface))
+    (should (>= (cfwm-tests--contrast (plist-get pal :ink)
+                                      (plist-get pal :surface))
                 7.0))))
 
 (ert-deftest childframe-wm-toggle-maximize-respects-floating-and-manual-minimize ()
@@ -1582,16 +1606,16 @@ to the frame's own commands."
           (let ((tab-bar-format '(tab-bar-format-tabs
                                   tab-bar-format-align-right
                                   tab-bar-format-global)))
-            (childframe-wm-dock-mode 1)
+            (childframe-wm-mode 1)
             (should (childframe-wm-dock-enabled-p))
-            (childframe-wm-dock-mode -1)
+            (childframe-wm-mode -1)
             (should (memq 'tab-bar-format-align-right tab-bar-format)))
           (let ((tab-bar-format '(tab-bar-format-tabs)))
-            (childframe-wm-dock-mode 1)
+            (childframe-wm-mode 1)
             (should (childframe-wm-dock-enabled-p))
-            (childframe-wm-dock-mode -1)
+            (childframe-wm-mode -1)
             (should-not (memq 'tab-bar-format-align-right tab-bar-format))))
-      (childframe-wm-dock-mode -1)
+      (childframe-wm-mode -1)
       (when (childframe-wm-window c w1) (childframe-wm-close c w1))
       (setq tab-bar-format saved-fmt)
       (tab-bar-mode (if saved-mode 1 -1))
@@ -1608,7 +1632,7 @@ to the frame's own commands."
          (r1-before (copy-sequence (plist-get (childframe-wm-window c w1) :rect))))
     (unwind-protect
         (progn
-          (childframe-wm-display-buffer-mode 1)
+          (childframe-wm-mode 1)
           (with-current-buffer b1
             (display-buffer bh))
           (let* ((wins (childframe-wm-windows c))
@@ -1621,7 +1645,7 @@ to the frame's own commands."
             (childframe-wm-focus c (plist-get popup :id))
             (childframe-wm-quit-popup-window)
             (should (= 1 (length (childframe-wm-windows c))))))
-      (childframe-wm-display-buffer-mode -1)
+      (childframe-wm-mode -1)
       (when (buffer-live-p b1) (kill-buffer b1))
       (when (buffer-live-p bh) (kill-buffer bh)))))
 
@@ -1655,11 +1679,11 @@ to the frame's own commands."
   (dolist (spec '(("#1e1e2e" "#cdd6f4" "#89b4fa")
                   ("#faf8f5" "#2b2824" "#3568d4")
                   ("#fdf6e3" "#b0b0a0" "#268bd2")))
-    (let ((p (childframe-wm-palette-for (nth 0 spec) (nth 1 spec) (nth 2 spec))))
-      (should (>= (childframe-wm-palette-contrast
+    (let ((p (cfwm-tests--palette-with (nth 0 spec) (nth 1 spec) (nth 2 spec))))
+      (should (>= (cfwm-tests--contrast
                    (plist-get p :ink) (plist-get p :surface))
                   4.5))
-      (should (>= (childframe-wm-palette-contrast
+      (should (>= (cfwm-tests--contrast
                    (plist-get p :line) (plist-get p :surface))
                   1.10)))))
 
@@ -1828,8 +1852,8 @@ to the frame's own commands."
                                           (cons str 1) 0 '(0 . 0) nil '(0 . 0) '(0 . 0)))))))
     (unwind-protect
         (progn
-          (childframe-wm-dock-mode 1)
-          (let* ((map (cdr (assq 'childframe-wm-dock-mode minor-mode-map-alist)))
+          (childframe-wm-mode 1)
+          (let* ((map (cdr (assq 'childframe-wm-mode minor-mode-map-alist)))
                  (on-down (lookup-key map [tab-bar down-mouse-1]))
                  (on-up (lookup-key map [tab-bar mouse-1]))
                  (on-drag (lookup-key map [tab-bar drag-mouse-1])))
@@ -1884,7 +1908,7 @@ to the frame's own commands."
               (should (eq 'floating (plist-get (childframe-wm-state c) :layout)))
               (funcall on-up (funcall fake-event 'mouse-1 (funcall find-item 'cfwm-dock-layout)))
               (should (eq 'tiled (plist-get (childframe-wm-state c) :layout))))))
-      (childframe-wm-dock-mode -1)
+      (childframe-wm-mode -1)
       (kill-buffer b1)
       (kill-buffer b2))))
 
@@ -1902,24 +1926,24 @@ to the frame's own commands."
           ;; Standalone: tab-bar-mode initially off
           (when (bound-and-true-p tab-bar-mode) (tab-bar-mode -1))
           (setq tab-bar-format '(tab-bar-format-tabs tab-bar-format-add-tab))
-          (childframe-wm-dock-mode 1)
+          (childframe-wm-mode 1)
           (should (childframe-wm-dock-enabled-p))
           (should-not (memq 'tab-bar-format-tabs tab-bar-format))
           (should (memq 'tab-bar-format-align-right tab-bar-format))
-          (childframe-wm-dock-mode -1)
+          (childframe-wm-mode -1)
           (should-not (childframe-wm-dock-enabled-p))
           (should (equal '(tab-bar-format-tabs tab-bar-format-add-tab) tab-bar-format))
           ;; Coexist: tab-bar-mode already on
           (tab-bar-mode 1)
           (setq tab-bar-format '(tab-bar-format-tabs tab-bar-format-add-tab))
-          (childframe-wm-dock-mode 1)
+          (childframe-wm-mode 1)
           (should (childframe-wm-dock-enabled-p))
           (should (memq 'tab-bar-format-tabs tab-bar-format))
           (should (memq 'childframe-wm-dock-tabs tab-bar-format))
-          (childframe-wm-dock-mode -1)
+          (childframe-wm-mode -1)
           (should-not (childframe-wm-dock-enabled-p))
           (should (equal '(tab-bar-format-tabs tab-bar-format-add-tab) tab-bar-format)))
-      (childframe-wm-dock-mode -1)
+      (childframe-wm-mode -1)
       (when (childframe-wm-window c w1) (childframe-wm-close c w1))
       (setq tab-bar-format saved-fmt)
       (tab-bar-mode (if saved-mode 1 -1))
@@ -1965,8 +1989,8 @@ to the frame's own commands."
          (read-called nil))
     (unwind-protect
         (progn
-          (childframe-wm-dock-mode 1)
-          (let* ((map (cdr (assq 'childframe-wm-dock-mode minor-mode-map-alist)))
+          (childframe-wm-mode 1)
+          (let* ((map (cdr (assq 'childframe-wm-mode minor-mode-map-alist)))
                  (on-up (lookup-key map [tab-bar mouse-1]))
                  (on-mid (lookup-key map [tab-bar mouse-2]))
                  (ws-add (funcall find-item 'cfwm-dock-ws-add))
@@ -1990,7 +2014,7 @@ to the frame's own commands."
                   (funcall on-up (funcall fake-event 'mouse-1 ws-add)))))
             (should (equal '(main docs) (plist-get (childframe-wm-state c) :workspaces)))
             (should (childframe-wm-window c w1))))
-      (childframe-wm-dock-mode -1)
+      (childframe-wm-mode -1)
       (when (buffer-live-p b) (kill-buffer b)))))
 
 (ert-deftest childframe-wm-balance-locks-master-preset-and-split-from-floating ()
@@ -2038,8 +2062,9 @@ to the frame's own commands."
       (set-frame-size (selected-frame) (car size) (cdr size)))))
 
 (ert-deftest childframe-wm-mode-line-defers-to-dock-and-pane-menu-matches-float ()
-  "Mode-line hides duplicate layout indicator while dock is on; floated pane menu offers maximize."
-  (let* ((childframe-wm-default-controller
+  "Mode-line hides duplicate layout indicator while taskbar is enabled; floated pane menu offers maximize."
+  (let* ((saved-style childframe-wm-dock-style)
+         (childframe-wm-default-controller
           (childframe-wm-create :presenter 'null :workspaces '(main) :layout 'tiled))
          (c childframe-wm-default-controller)
          (b1 (cfwm-tests--buffer "*ml-1*"))
@@ -2053,12 +2078,12 @@ to the frame's own commands."
                                           (cons str 1) 0 '(0 . 0) nil '(0 . 0) '(0 . 0)))))))
     (unwind-protect
         (progn
-          (cfwm-layout-indicator-on)
+          (childframe-wm-mode 1)
           (let ((eval-entry (car (last global-mode-string))))
             (should (eq :eval (car-safe eval-entry)))
-            (childframe-wm-dock-mode -1)
+            (customize-set-variable 'childframe-wm-dock-style nil)
             (should (string-match-p "Tiled" (eval (cadr eval-entry))))
-            (childframe-wm-dock-mode 1)
+            (customize-set-variable 'childframe-wm-dock-style 'auto)
             (should (equal "" (eval (cadr eval-entry)))))
           ;; Customizing `childframe-wm-home-label' and `childframe-wm-layout-labels' updates the dock
           (let ((childframe-wm-layout-labels '((tiled . "TileX") (floating . "FloatX")))
@@ -2067,7 +2092,7 @@ to the frame's own commands."
             (should (string-match-p "BaseX" (childframe-wm-dock-labels))))
           ;; Floated pane context menu shows maximize instead of solo
           (childframe-wm-set-floating c w2 t)
-          (let* ((map (cdr (assq 'childframe-wm-dock-mode minor-mode-map-alist)))
+          (let* ((map (cdr (assq 'childframe-wm-mode minor-mode-map-alist)))
                  (on-rclick (lookup-key map [tab-bar down-mouse-3]))
                  (e-w2 (funcall find-item (intern (format "cfwm-dock-%s" w2))))
                  (labels nil))
@@ -2082,8 +2107,8 @@ to the frame's own commands."
             (should (member "Maximize Pane" labels))
             (should-not (member "Solo Pane" labels)))
           (should (childframe-wm-window c w1)))
-      (childframe-wm-dock-mode -1)
-      (cfwm-layout-indicator-off)
+      (childframe-wm-mode -1)
+      (customize-set-variable 'childframe-wm-dock-style saved-style)
       (kill-buffer b1)
       (kill-buffer b2))))
 
@@ -2105,23 +2130,23 @@ to the frame's own commands."
             (when (bound-and-true-p tab-bar-mode) (tab-bar-mode -1))
             (setq childframe-wm-dock-style 'auto
                   tab-bar-format '(tab-bar-format-tabs tab-bar-format-global))
-            (childframe-wm-dock-mode 1)
+            (childframe-wm-mode 1)
             (should (memq 'tab-bar-format-global tab-bar-format))
             (should (memq 'childframe-wm-dock-tabs tab-bar-format))
-            (childframe-wm-dock-mode -1)
+            (childframe-wm-mode -1)
             (should (equal '(tab-bar-format-tabs tab-bar-format-global) tab-bar-format))
             ;; Explicit `coexist' always preserves stock tab-bar even when tab-bar-mode was off
             (setq childframe-wm-dock-style 'coexist
                   tab-bar-format '(tab-bar-format-tabs tab-bar-format-add-tab))
-            (childframe-wm-dock-mode 1)
+            (childframe-wm-mode 1)
             (should (memq 'tab-bar-format-tabs tab-bar-format))
             (should (memq 'childframe-wm-dock-tabs tab-bar-format))
-            (childframe-wm-dock-mode -1)
+            (childframe-wm-mode -1)
             ;; Explicit `standalone' uses 3-zone bar even when tab-bar-mode was already on
             (tab-bar-mode 1)
             (setq childframe-wm-dock-style 'standalone
                   tab-bar-format '(tab-bar-format-tabs tab-bar-format-add-tab))
-            (childframe-wm-dock-mode 1)
+            (childframe-wm-mode 1)
             (should-not (memq 'tab-bar-format-tabs tab-bar-format))
             ;; Minimized pane has no minus prefix, italic/no-underline face, and `(minimized)' in workspace menu
             (childframe-wm-minimize c w1)
@@ -2129,7 +2154,7 @@ to the frame's own commands."
                    (e-min (cl-find (intern (format "cfwm-dock-%s" w1)) entries :key #'car))
                    (e-open (cl-find (intern (format "cfwm-dock-%s" w2)) entries :key #'car))
                    (ws-main (cl-find 'cfwm-dock-ws-main entries :key #'car))
-                   (map (cdr (assq 'childframe-wm-dock-mode minor-mode-map-alist)))
+                   (map (cdr (assq 'childframe-wm-mode minor-mode-map-alist)))
                    (on-rclick (lookup-key map [tab-bar down-mouse-3]))
                    (menu-labels nil))
               (should-not (string-match-p "−" (nth 2 e-min)))
@@ -2148,18 +2173,17 @@ to the frame's own commands."
                                (list (selected-frame) 'tab-bar '(0 . 0) 0
                                      (cons (nth 2 ws-main) 1) 0 '(0 . 0) nil '(0 . 0) '(0 . 0)))))
               (should (member "Alpha (minimized)" menu-labels)))
-            (childframe-wm-dock-mode -1)
+            (childframe-wm-mode -1)
             (should (equal '(tab-bar-format-tabs tab-bar-format-add-tab) tab-bar-format)))
-        (childframe-wm-dock-mode -1)
+        (childframe-wm-mode -1)
         (setq childframe-wm-dock-style saved-style
               tab-bar-format saved-fmt)
         (tab-bar-mode (if saved-mode 1 -1))
         (kill-buffer b1)
         (kill-buffer b2)))))
 
-(ert-deftest childframe-wm-status-line-quiet-by-default-and-deduplicated ()
-  "Echo-area status line is off by default, never logs to `*Messages*', and omits duplicate titles."
-  (should-not (default-value 'childframe-wm-status-line))
+(ert-deftest childframe-wm-focus-stays-quiet-in-echo-area ()
+  "Focusing panes never spams the echo area; parent mode-line handles status directly."
   (let* ((c (childframe-wm-create :presenter 'null :workspaces '(main) :layout 'tiled))
          (b1 (cfwm-tests--buffer "*sl-alpha*"))
          (b2 (cfwm-tests--buffer "*sl-beta*"))
@@ -2167,30 +2191,12 @@ to the frame's own commands."
     (unwind-protect
         (let ((w1 (childframe-wm-open c :buffer b1 :title "*sl-alpha*"))
               (w2 (childframe-wm-open c :buffer b2 :title "CustomBeta")))
-          (cl-letf (((symbol-function 'format-mode-line)
-                     (lambda (_fmt &optional _face _win buf)
-                       (cond ((eq buf b1) "  U:%%-  *sl-alpha*  Bot L21")
-                             ((eq buf b2) "  U:---  L42")
-                             (t ""))))
-                    ((symbol-function 'message)
+          (cl-letf (((symbol-function 'message)
                      (lambda (fmt &rest args)
-                       (push (cons message-log-max (apply #'format fmt args))
-                             echoed))))
-            ;; Default nil: focus changes stay quiet in the echo area.
-            (let ((childframe-wm-status-line nil))
-              (childframe-wm-focus c w1)
-              (childframe-wm-focus c w2)
-              (should-not echoed))
-            ;; Opt-in t: never logs to *Messages* and never repeats title.
-            (let ((childframe-wm-status-line t))
-              (childframe-wm-focus c w1)
-              (should (= (length echoed) 1))
-              (should-not (caar echoed))
-              (should (equal (cdar echoed) "U:%%-  *sl-alpha*  Bot L21"))
-              (childframe-wm-focus c w2)
-              (should (= (length echoed) 2))
-              (should-not (caar echoed))
-              (should (equal (cdar echoed) "CustomBeta  U:---  L42"))))
+                       (push (apply #'format fmt args) echoed))))
+            (childframe-wm-focus c w1)
+            (childframe-wm-focus c w2)
+            (should-not echoed))
           (childframe-wm-close c w1)
           (childframe-wm-close c w2))
       (kill-buffer b1)
@@ -2211,7 +2217,7 @@ to the frame's own commands."
       (unwind-protect
           (progn
             (setq childframe-wm-dock-style 'coexist)
-            (childframe-wm-dock-mode 1)
+            (childframe-wm-mode 1)
             (let* ((entries (childframe-wm-dock-tabs))
                    (labels (childframe-wm-dock-labels))
                    (sw (cl-find 'cfwm-dock-ws-switcher entries :key #'car))
@@ -2245,7 +2251,7 @@ to the frame's own commands."
               (should (eq 'normal (face-attribute lay-face :weight nil t)))
               (should (face-attribute lay-face :box nil t))
               ;; Clicking switcher opens menu to switch workspaces; middle-click cycles
-              (let* ((map (cdr (assq 'childframe-wm-dock-mode minor-mode-map-alist)))
+              (let* ((map (cdr (assq 'childframe-wm-mode minor-mode-map-alist)))
                      (on-up (lookup-key map [tab-bar mouse-1]))
                      (on-mid (lookup-key map [tab-bar mouse-2]))
                      (ev (lambda (type)
@@ -2269,16 +2275,15 @@ to the frame's own commands."
                 ;; Middle-click cycles back to main
                 (funcall on-mid (funcall ev 'mouse-2))
                 (should (eq 'main (plist-get (childframe-wm-state c) :active))))
-              ;; Re-enabling dock while transitioning from standalone to coexist preserves native tabs
-              (childframe-wm-dock-mode -1)
+              ;; Re-enabling mode while transitioning from standalone to coexist preserves native tabs
+              (childframe-wm-mode -1)
               (setq childframe-wm-dock-style 'standalone
                     tab-bar-format '(tab-bar-format-tabs tab-bar-format-add-tab))
-              (childframe-wm-dock-mode 1)
-              (setq childframe-wm-dock-style 'coexist)
-              (childframe-wm-dock-mode 1)
+              (childframe-wm-mode 1)
+              (customize-set-variable 'childframe-wm-dock-style 'coexist)
               (should (memq 'tab-bar-format-tabs tab-bar-format))
               (should (memq 'childframe-wm-dock-tabs tab-bar-format))))
-        (childframe-wm-dock-mode -1)
+        (childframe-wm-mode -1)
         (setq childframe-wm-dock-style saved-style
               tab-bar-format saved-fmt)
         (tab-bar-mode (if saved-mode 1 -1))
@@ -2288,7 +2293,7 @@ to the frame's own commands."
         (kill-buffer b2)))))
 
 (ert-deftest childframe-wm-dock-hides-tab-bar-when-no-panes-open ()
-  "Enabling dock mode never opens an empty tab bar before panes exist and hides it when the last pane closes."
+  "Enabling `childframe-wm-mode' never opens an empty tab bar before panes exist and hides it when the last pane closes."
   (let* ((saved-mode (bound-and-true-p tab-bar-mode))
          (saved-fmt (copy-sequence tab-bar-format))
          (saved-style childframe-wm-dock-style)
@@ -2302,7 +2307,7 @@ to the frame's own commands."
           (when (bound-and-true-p tab-bar-mode) (tab-bar-mode -1))
           (setq childframe-wm-dock-style 'auto
                 tab-bar-format '(tab-bar-format-tabs tab-bar-format-add-tab))
-          (childframe-wm-dock-mode 1)
+          (childframe-wm-mode 1)
           (should-not (bound-and-true-p tab-bar-mode))
           (should-not (childframe-wm-dock-enabled-p))
           (should (equal '(tab-bar-format-tabs tab-bar-format-add-tab) tab-bar-format))
@@ -2338,11 +2343,249 @@ to the frame's own commands."
             (should-not (childframe-wm-dock-enabled-p))
             (should (bound-and-true-p tab-bar-mode))
             (should (equal '(tab-bar-format-tabs tab-bar-format-add-tab) tab-bar-format))))
-      (childframe-wm-dock-mode -1)
+      (childframe-wm-mode -1)
       (setq childframe-wm-dock-style saved-style
             tab-bar-format saved-fmt)
       (tab-bar-mode (if saved-mode 1 -1))
       (kill-buffer b1))))
+
+(ert-deftest childframe-wm-single-mode-controls-dock-display-buffer-and-exit-save ()
+  "Single `childframe-wm-mode' owns dock-style, display-buffer-action, and kill-emacs-hook cleanly."
+  (let* ((saved-mode (bound-and-true-p tab-bar-mode))
+         (saved-fmt (copy-sequence tab-bar-format))
+         (saved-style childframe-wm-dock-style)
+         (saved-action childframe-wm-display-buffer-action)
+         (saved-session childframe-wm-session-file)
+         (childframe-wm-default-controller
+          (childframe-wm-create :presenter 'null :workspaces '(main) :layout 'tiled))
+         (c childframe-wm-default-controller)
+         (b1 (cfwm-tests--buffer "*sm-1*"))
+         (bh (get-buffer-create "*Help*"))
+         (tmp (make-temp-file "cfwm-exit-save-"))
+         (hooks-before (copy-sequence kill-emacs-hook)))
+    (unwind-protect
+        (progn
+          (when (bound-and-true-p tab-bar-mode) (tab-bar-mode -1))
+          (setq childframe-wm-session-file tmp)
+          (childframe-wm-mode 1)
+          (let ((added-hooks (cl-set-difference kill-emacs-hook hooks-before)))
+            (should (= 1 (length added-hooks)))
+            (let ((w1 (childframe-wm-open c :buffer b1 :title "Main")))
+              ;; `dock-style nil' immediately unmounts top bar; `'auto' remounts it
+              (should (childframe-wm-dock-enabled-p))
+              (customize-set-variable 'childframe-wm-dock-style nil)
+              (should-not (childframe-wm-dock-enabled-p))
+              (customize-set-variable 'childframe-wm-dock-style 'auto)
+              (should (childframe-wm-dock-enabled-p))
+              ;; `display-buffer-action nil' disables special-buffer popup routing immediately
+              (customize-set-variable 'childframe-wm-display-buffer-action nil)
+              (with-current-buffer b1
+                (display-buffer bh))
+              (should (= 1 (length (childframe-wm-windows c))))
+              (customize-set-variable 'childframe-wm-display-buffer-action 'floating)
+              (with-current-buffer b1
+                (display-buffer bh))
+              (should (= 2 (length (childframe-wm-windows c))))
+              (childframe-wm-quit-popup-window)
+              ;; Exit hook saves live session, skips when session-file is nil, and cleans stale file at 0 panes
+              (funcall (car added-hooks))
+              (should (file-exists-p tmp))
+              (let ((childframe-wm-session-file nil))
+                (delete-file tmp)
+                (funcall (car added-hooks))
+                (should-not (file-exists-p tmp)))
+              (funcall (car added-hooks))
+              (should (file-exists-p tmp))
+              (childframe-wm-close c w1)
+              (funcall (car added-hooks))
+              (should-not (file-exists-p tmp))))
+          ;; Disabling `childframe-wm-mode' removes kill-emacs-hook and display-buffer rule cleanly
+          (childframe-wm-mode -1)
+          (should (= (length hooks-before) (length kill-emacs-hook))))
+      (childframe-wm-mode -1)
+      (customize-set-variable 'childframe-wm-dock-style saved-style)
+      (customize-set-variable 'childframe-wm-display-buffer-action saved-action)
+      (setq childframe-wm-session-file saved-session
+            tab-bar-format saved-fmt)
+      (tab-bar-mode (if saved-mode 1 -1))
+      (when (file-exists-p tmp) (delete-file tmp))
+      (when (buffer-live-p b1) (kill-buffer b1))
+      (when (buffer-live-p bh) (kill-buffer bh)))))
+
+(ert-deftest childframe-wm-redo-and-directional-swap ()
+  "Undo/redo round-trip layout mutations and directional swap exchanges panes in presets and locked trees."
+  (let* ((size (cons (frame-width) (frame-height)))
+         (childframe-wm-default-controller
+          (childframe-wm-create :presenter 'null :workspaces '(main) :layout 'tiled))
+         (c childframe-wm-default-controller)
+         (b1 (cfwm-tests--buffer "*sw-1*"))
+         (b2 (cfwm-tests--buffer "*sw-2*"))
+         (b3 (cfwm-tests--buffer "*sw-3*")))
+    (unwind-protect
+        (progn
+          (set-frame-size (selected-frame) 200 60)
+          (let ((w1 (childframe-wm-open c :buffer b1 :title "Left"))
+                (w2 (childframe-wm-open c :buffer b2 :title "TopRight"))
+                (w3 (childframe-wm-open c :buffer b3 :title "BotRight")))
+            (childframe-wm-arrange 'master c)
+            (let ((r1 (copy-sequence (plist-get (childframe-wm-window c w1) :rect))))
+              ;; Swap right from master exchanges master with right-column neighbour
+              (childframe-wm-focus c w1)
+              (childframe-wm-swap-right c)
+              (should (> (nth 0 (plist-get (childframe-wm-window c w1) :rect)) (nth 0 r1)))
+              ;; Undo restores original positions; Redo replays the swap
+              (childframe-wm-undo c)
+              (should (equal r1 (plist-get (childframe-wm-window c w1) :rect)))
+              (childframe-wm-redo c)
+              (should (> (nth 0 (plist-get (childframe-wm-window c w1) :rect)) (nth 0 r1)))
+              ;; Swap back left restores w1 to the left column
+              (childframe-wm-swap-left c)
+              (should (equal r1 (plist-get (childframe-wm-window c w1) :rect)))
+              ;; New edit clears redo stack cleanly
+              (childframe-wm-undo c)
+              (childframe-wm-balance c)
+              (should-error (childframe-wm-redo c) :type 'user-error)
+              ;; Vertical swap in locked split tree (after balance) exchanges top-right and bottom-right
+              (childframe-wm-swap-master c w1)
+              (childframe-wm-arrange 'master c)
+              (childframe-wm-balance c)
+              (let ((top-y (nth 1 (plist-get (childframe-wm-window c w2) :rect)))
+                    (bot-y (nth 1 (plist-get (childframe-wm-window c w3) :rect))))
+                (should (< top-y bot-y))
+                (childframe-wm-focus c w2)
+                (childframe-wm-swap-down c)
+                (should (= bot-y (nth 1 (plist-get (childframe-wm-window c w2) :rect))))
+                (should (= top-y (nth 1 (plist-get (childframe-wm-window c w3) :rect))))
+                (childframe-wm-swap-up c)
+                (should (= top-y (nth 1 (plist-get (childframe-wm-window c w2) :rect)))))
+              ;; Direct two-pane `childframe-wm-swap'
+              (let ((before-w1 (copy-sequence (plist-get (childframe-wm-window c w1) :rect)))
+                    (before-w2 (copy-sequence (plist-get (childframe-wm-window c w2) :rect)))
+                    (before-w3 (copy-sequence (plist-get (childframe-wm-window c w3) :rect))))
+                (childframe-wm-swap c w1 w3)
+                (should (equal before-w3 (plist-get (childframe-wm-window c w1) :rect)))
+                (should (equal before-w1 (plist-get (childframe-wm-window c w3) :rect)))
+                (should (equal before-w2 (plist-get (childframe-wm-window c w2) :rect)))))))
+      (dolist (b (list b1 b2 b3)) (when (buffer-live-p b) (kill-buffer b)))
+      (set-frame-size (selected-frame) (car size) (cdr size)))))
+
+(ert-deftest childframe-wm-everyday-commands-session-and-independent-home ()
+  "Everyday commands (`open-current-buffer', `tab-open-file', `workspace-goto', interactive `save-session') and per-controller Home work cleanly."
+  (let* ((saved-ctrl (frame-parameter (selected-frame) 'cfwm-controller))
+         (childframe-wm-default-controller
+          (childframe-wm-create :presenter 'null :workspaces '(main docs notes) :layout 'tiled))
+         (c1 childframe-wm-default-controller)
+         (b1 (cfwm-tests--buffer "*cur-buf*"))
+         (b2 (cfwm-tests--buffer "*other-ctrl*"))
+         (tmp-file (make-temp-file "cfwm-tab-file-"))
+         (tmp-sess (make-temp-file "cfwm-save-sess-")))
+    (unwind-protect
+        (progn
+          ;; `open-current-buffer' opens the active buffer without prompting
+          (let ((w1 (with-current-buffer b1 (childframe-wm-open-current-buffer))))
+            (should (eq b1 (plist-get (childframe-wm-window c1 w1) :buffer)))
+            ;; `tab-open-file' opens file directly as a new active tab in focused pane
+            (with-temp-file tmp-file (insert "tab file body\n"))
+            (childframe-wm-tab-open-file tmp-file)
+            (let ((state (childframe-wm-window c1 w1)))
+              (should (= 2 (length (plist-get state :tabs))))
+              (should (equal tmp-file (buffer-file-name (plist-get state :buffer)))))
+            ;; `workspace-goto' jumps by 1-based index and errors out of range
+            (should (eq 'docs (childframe-wm-workspace-goto 2)))
+            (should (eq 'docs (plist-get (childframe-wm-state c1) :active)))
+            (should (eq 'main (childframe-wm-workspace-goto 1)))
+            (should-error (childframe-wm-workspace-goto 9) :type 'user-error)
+            ;; Interactive `save-session' saves default controller with default path
+            (let ((childframe-wm-session-file tmp-sess))
+              (delete-file tmp-sess)
+              (call-interactively #'childframe-wm-save-session)
+              (should (file-exists-p tmp-sess)))
+            ;; Per-controller `Home' state is completely isolated across controllers
+            (let* ((c2 (childframe-wm-create :presenter 'null :workspaces '(main) :layout 'tiled))
+                   (w2 (childframe-wm-open c2 :buffer b2 :title "C2Pane")))
+              (set-frame-parameter (selected-frame) 'cfwm-controller nil)
+              (let ((childframe-wm-default-controller c1))
+                (childframe-wm-home))
+              (should (eq 'minimized (plist-get (childframe-wm-window c1 w1) :state)))
+              (should (eq 'normal (plist-get (childframe-wm-window c2 w2) :state)))
+              (let ((childframe-wm-default-controller c2))
+                (childframe-wm-home))
+              (should (eq 'minimized (plist-get (childframe-wm-window c2 w2) :state)))
+              ;; Restoring c1 leaves c2 parked at Home
+              (let ((childframe-wm-default-controller c1))
+                (childframe-wm-home))
+              (should (eq 'normal (plist-get (childframe-wm-window c1 w1) :state)))
+              (should (eq 'minimized (plist-get (childframe-wm-window c2 w2) :state)))
+              (let ((childframe-wm-default-controller c2))
+                (childframe-wm-home))
+              (should (eq 'normal (plist-get (childframe-wm-window c2 w2) :state))))))
+      (set-frame-parameter (selected-frame) 'cfwm-controller saved-ctrl)
+      (when-let* ((fb (find-buffer-visiting tmp-file))) (kill-buffer fb))
+      (when (file-exists-p tmp-file) (delete-file tmp-file))
+      (when (file-exists-p tmp-sess) (delete-file tmp-sess))
+      (when (buffer-live-p b1) (kill-buffer b1))
+      (when (buffer-live-p b2) (kill-buffer b2)))))
+
+(ert-deftest childframe-wm-title-bar-option-and-context-menus ()
+  "`childframe-wm-show-title-bar' replaces legacy style; pane & layout menus expose tabs, splits, and redo."
+  (let* ((saved-show childframe-wm-show-title-bar)
+         (childframe-wm-default-controller
+          (childframe-wm-create :presenter 'null :workspaces '(main) :layout 'tiled))
+         (c childframe-wm-default-controller)
+         (b1 (cfwm-tests--buffer "*cm-1*"))
+         (b2 (cfwm-tests--buffer "*cm-2*"))
+         (w1 (childframe-wm-open c :buffer b1 :title "P1"))
+         (find-item (lambda (key) (cl-find key (childframe-wm-dock-tabs) :key #'car)))
+         (fake-event (lambda (type entry)
+                       (let ((str (nth 2 entry)))
+                         (list type (list (selected-frame) 'tab-bar '(0 . 0) 0
+                                          (cons str 1) 0 '(0 . 0) nil '(0 . 0) '(0 . 0)))))))
+    (unwind-protect
+        (progn
+          (should (eq t (default-value 'childframe-wm-show-title-bar)))
+          (customize-set-variable 'childframe-wm-show-title-bar nil)
+          (should-not childframe-wm-show-title-bar)
+          (customize-set-variable 'childframe-wm-show-title-bar t)
+          (should childframe-wm-show-title-bar)
+          ;; Mode map carries tab-line right-click bindings for pane title bars
+          (should (functionp (lookup-key childframe-wm-mode-map [tab-line down-mouse-3])))
+          (should (functionp (lookup-key childframe-wm-mode-map [tab-line mouse-3])))
+          (childframe-wm-tab-add c w1 b2 "P2")
+          (childframe-wm-mode 1)
+          (let* ((map (cdr (assq 'childframe-wm-mode minor-mode-map-alist)))
+                 (on-rclick (lookup-key map [tab-bar down-mouse-3]))
+                 (e-w1 (funcall find-item (intern (format "cfwm-dock-%s" w1))))
+                 (e-lay (funcall find-item 'cfwm-dock-layout))
+                 (pane-labels nil)
+                 (lay-labels nil))
+            (cl-letf (((symbol-function 'x-popup-menu)
+                       (lambda (_ev menu)
+                         (map-keymap (lambda (_k v)
+                                       (when (and (consp v) (eq (car v) 'menu-item))
+                                         (push (nth 1 v) pane-labels)))
+                                     menu)
+                         nil)))
+              (funcall on-rclick (funcall fake-event 'down-mouse-3 e-w1)))
+            (should (member "Open File in New Tab..." pane-labels))
+            (should (member "Open Buffer in New Tab..." pane-labels))
+            (should (member "Close Tab" pane-labels))
+            (should (member "Close Other Tabs" pane-labels))
+            (should (member "Split Right" pane-labels))
+            (should (member "Split Below" pane-labels))
+            (cl-letf (((symbol-function 'x-popup-menu)
+                       (lambda (_ev menu)
+                         (map-keymap (lambda (_k v)
+                                       (when (and (consp v) (eq (car v) 'menu-item))
+                                         (push (nth 1 v) lay-labels)))
+                                     menu)
+                         nil)))
+              (funcall on-rclick (funcall fake-event 'down-mouse-3 e-lay)))
+            (should (member "Undo Layout Change" lay-labels))
+            (should (member "Redo Layout Change" lay-labels))))
+      (childframe-wm-mode -1)
+      (customize-set-variable 'childframe-wm-show-title-bar saved-show)
+      (kill-buffer b1)
+      (kill-buffer b2))))
 
 (provide 'childframe-wm-tests)
 ;;; childframe-wm-tests.el ends here

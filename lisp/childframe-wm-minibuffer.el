@@ -23,25 +23,19 @@
                  (const :tag "Parent frame minibuffer" parent))
   :group 'childframe-wm)
 
-(defcustom childframe-wm-input-width-share 0.5
-  "Fraction of the parent frame's width the input popup takes."
-  :type 'number
-  :group 'childframe-wm)
-
-(defcustom childframe-wm-input-min-width 400
-  "Smallest pixel width of the input popup frame."
-  :type 'integer
-  :group 'childframe-wm)
-
-(defcustom childframe-wm-input-max-width 900
-  "Largest pixel width of the input popup frame."
-  :type 'integer
-  :group 'childframe-wm)
-
 (defcustom childframe-wm-input-lines 10
   "Minimum candidate rows shown below the prompt in the input popup."
   :type 'integer
   :group 'childframe-wm)
+
+(defconst cfwm-input--width-share 0.5
+  "Fraction of the parent frame's width the input popup takes.")
+
+(defconst cfwm-input--min-width 400
+  "Smallest pixel width of the input popup frame.")
+
+(defconst cfwm-input--max-width 900
+  "Largest pixel width of the input popup frame.")
 
 (defvar cfwm-input--popup nil
   "Reused input popup frame, or nil.")
@@ -96,9 +90,9 @@
   (let* ((parent-w (frame-pixel-width parent))
          (parent-h (frame-pixel-height parent))
          (width (min (max 1 (- parent-w 16))
-                     (max childframe-wm-input-min-width
-                          (min childframe-wm-input-max-width
-                               (round (* childframe-wm-input-width-share parent-w))))))
+                     (max cfwm-input--min-width
+                          (min cfwm-input--max-width
+                               (round (* cfwm-input--width-share parent-w))))))
          (line (frame-char-height parent))
          (rows (cfwm-input--candidate-rows))
          (height (min (max (* line 4) (- parent-h 48))
@@ -299,9 +293,8 @@
     (cfwm-input--abort-active))
    (t (apply orig args))))
 
-(defun childframe-wm-input-enable ()
+(defun cfwm-input-enable ()
   "Enable the centred input popup lifecycle for pane minibuffer prompts."
-  (interactive)
   (add-hook 'minibuffer-setup-hook #'cfwm-input--reveal -50)
   (add-hook 'minibuffer-exit-hook #'cfwm-input--conceal 90)
   (add-hook 'post-command-hook #'cfwm-input--sync)
@@ -309,9 +302,8 @@
   (advice-add 'keyboard-quit :around #'cfwm-input--quit-advice)
   (advice-add 'minibuffer-keyboard-quit :around #'cfwm-input--mb-quit-advice))
 
-(defun childframe-wm-input-disable ()
+(defun cfwm-input-disable ()
   "Disable the centred input popup lifecycle and hide any open popup."
-  (interactive)
   (remove-hook 'minibuffer-setup-hook #'cfwm-input--reveal)
   (remove-hook 'minibuffer-exit-hook #'cfwm-input--conceal)
   (remove-hook 'post-command-hook #'cfwm-input--sync)
@@ -366,7 +358,7 @@ disabled, catches `quit' and `user-error' so timer callers never report
            (use-popup (and (not noninteractive) top (cfwm-input--popup-supported-p)))
            (cfwm-input--force-popup (when use-popup top)))
       (when (and use-popup (not already-enabled))
-        (childframe-wm-input-enable))
+        (cfwm-input-enable))
       (unwind-protect
           (condition-case err
               (apply fn args)
@@ -400,7 +392,7 @@ Replaces any previously scheduled pending prompt so rapid clicks never collide."
 (defun cfwm-input--cleanup ()
   "Tear down the input popup once all panes close and no prompt is active."
   (when (<= (minibuffer-depth) 0)
-    (childframe-wm-input-disable)
+    (cfwm-input-disable)
     (cfwm-input--close)))
 
 (provide 'childframe-wm-minibuffer)

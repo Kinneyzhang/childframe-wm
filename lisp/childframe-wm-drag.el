@@ -75,13 +75,20 @@
   (cond ((window-live-p target) target)
         ((cfwm--live-frame-p target) (cfwm--live-window target))))
 
+(declare-function cfwm-dock--pane-menu "childframe-wm-dock" (event controller id &optional tab-id))
+
+(defvar cfwm-drag--consumed-mouse-3 nil
+  "Non-nil when `down-mouse-3' opened a pane menu so `mouse-3' is ignored.")
+
 (defun cfwm-drag--bind-chrome-mouse (map &optional include-margins)
   "Install pane chrome and border mouse bindings onto keymap MAP.
 When INCLUDE-MARGINS is non-nil, also bind left/right window margins."
   (define-key map [tab-line down-mouse-1] #'cfwm-drag--press)
   (define-key map [tab-line down-mouse-2] #'cfwm-drag--press)
+  (define-key map [tab-line down-mouse-3] #'cfwm-drag--context-menu)
   (define-key map [tab-line mouse-1] #'cfwm-drag--tab-line-up)
   (define-key map [tab-line mouse-2] #'cfwm-drag--mouse-2-up)
+  (define-key map [tab-line mouse-3] #'cfwm-drag--mouse-3-up)
   (dolist (area (append '(left-fringe right-fringe
                           left-edge right-edge top-edge bottom-edge
                           top-left-corner top-right-corner
@@ -209,7 +216,7 @@ When INCLUDE-MARGINS is non-nil, also bind left/right window margins."
   "Render LABEL inside FRAME's drop preview buffer in readable ink."
   (let* ((buffer (get-buffer-create cfwm-drag--preview-buffer-name))
          (accent (cfwm-drag--accent (or (frame-parent frame) frame)))
-         (ink (cdr (childframe-wm-palette-chip (list :chips (list accent)) 0)))
+         (ink (cfwm-theme--contrast-ink accent))
          (columns (max 1 (- (window-body-width (or (cfwm--live-window frame)
                                                    (frame-root-window frame)))
                             2))))
@@ -694,7 +701,7 @@ When INCLUDE-MARGINS is non-nil, also bind left/right window margins."
       (let ((inhibit-read-only t))
         (erase-buffer)
         (insert (format "layout: %s  preset: %s  gap: %d\n"
-                        (cfwm-layout-label (cfwm--controller-layout controller))
+                        (cfwm--layout-label (cfwm--controller-layout controller))
                         childframe-wm-tile-style childframe-wm-tile-gap))
         (insert (format "tree: %S  locked: %S\n"
                         (cfwm--controller-tree controller)
@@ -736,7 +743,7 @@ When INCLUDE-MARGINS is non-nil, also bind left/right window margins."
                           (setq undo-pushed t)
                           (cfwm--push-undo controller))
                         (cfwm-drag--note (list :point point :sides sides))
-                        (childframe-wm-resize-to controller id sides point)))))
+                        (cfwm--resize-to controller id sides point)))))
               (quit (setq stop 'cancel)))
             (when (and (eq stop 'cancel) undo-pushed)
               (ignore-errors (childframe-wm-undo controller))))
@@ -871,7 +878,9 @@ When INCLUDE-MARGINS is non-nil, also bind left/right window margins."
                   (key-binding key nil t)))))
     (cond
      ((and (commandp cmd)
-           (not (memq cmd '(cfwm-drag--press cfwm-drag--mouse-2-up cfwm-drag--tab-line-up))))
+           (not (memq cmd '(cfwm-drag--press cfwm-drag--mouse-2-up
+                            cfwm-drag--tab-line-up cfwm-drag--context-menu
+                            cfwm-drag--mouse-3-up))))
       (call-interactively cmd))
      ((and (null area) (eq ev-type 'mouse-2))
       (when (fboundp 'mouse-yank-primary) (mouse-yank-primary event)))
@@ -890,6 +899,31 @@ When INCLUDE-MARGINS is non-nil, also bind left/right window margins."
   (interactive "e")
   (if cfwm-drag--consumed-mouse-2
       (setq cfwm-drag--consumed-mouse-2 nil)
+    (let ((frame (cfwm-drag--event-frame (posn-window (event-start event)))))
+      (unless (and frame (frame-parameter frame 'cfwm-window-id)
+                   (eq (posn-area (event-start event)) 'tab-line))
+        (cfwm-drag--fallback-mouse event)))))
+
+(defun cfwm-drag--context-menu (event)
+  "Open a pane context menu on right-click of its `tab-line', else fall back."
+  (interactive "e")
+  (let* ((start (event-start event))
+         (frame (cfwm-drag--event-frame (posn-window start)))
+         (controller (and frame (frame-parameter frame 'cfwm-controller)))
+         (id (and frame (frame-parameter frame 'cfwm-window-id))))
+    (if (and controller id (fboundp 'cfwm-dock--pane-menu))
+        (let* ((hit (cfwm-drag--tab-line-hit start))
+               (tab-id (and (eq (car-safe hit) 'tab) (cdr hit))))
+          (setq cfwm-drag--consumed-mouse-3 t)
+          (cfwm-dock--pane-menu event controller id tab-id))
+      (setq cfwm-drag--consumed-mouse-3 nil)
+      (cfwm-drag--fallback-mouse event))))
+
+(defun cfwm-drag--mouse-3-up (event)
+  "Consume `mouse-3' release after opening a pane title-bar menu, else fall back."
+  (interactive "e")
+  (if cfwm-drag--consumed-mouse-3
+      (setq cfwm-drag--consumed-mouse-3 nil)
     (let ((frame (cfwm-drag--event-frame (posn-window (event-start event)))))
       (unless (and frame (frame-parameter frame 'cfwm-window-id)
                    (eq (posn-area (event-start event)) 'tab-line))
